@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#071d12" />
-  <title>Pitch Wave v20 — Slingshot Libre & Une-Deux</title>
+  <title>Pitch Wave v21 — Tir Fiable, Appel Match & Slingshot Miroir</title>
   <style>
     :root {
       --bg: #05120c;
@@ -225,6 +225,7 @@
           <h2 id="tutoModalTitle">La passe simple</h2>
           <p id="tutoModalDesc">Appuie une fois sur un coéquipier pour lui envoyer une passe rasante.</p>
           <button class="primary" id="tutoModalBtn">Essayer</button>
+          <button id="tutoModalRetryBtn" style="display:none;">Recommencer ce stage</button>
           <button id="tutoModalQuitBtn">Retour à l'accueil</button>
         </div>
       </div>
@@ -357,7 +358,7 @@
       { id: 'LOB', title: 'Passe lobée', desc: 'Appuie deux fois rapidement sur un coéquipier pour lober par-dessus le défenseur.', hud: 'Double-tap sur le coéquipier' },
       { id: 'CALL_RUN', title: 'Appel en profondeur', desc: 'Fais un glisser vertical vers le haut sur un coéquipier pour lancer son appel.', hud: 'Glisser haut sur un coéquipier' },
       { id: 'DRIBBLE', title: 'Dribble / Crochet', desc: 'Swipe nettement à gauche ou à droite pour effectuer un crochet court.', hud: 'Swipe gauche ou droite' },
-      { id: 'THROUGH', title: 'Passe en profondeur (Slingshot)', desc: 'Tire vers le bas (la visée s\'affiche devant), tap pour switch lob si besoin, puis relâche.', hud: 'Slingshot vers le bas' },
+      { id: 'THROUGH', title: 'Passe en profondeur (Slingshot)', desc: 'Tire vers le bas (la visée part en miroir devant), tap pour switch lob si besoin, puis relâche.', hud: 'Slingshot vers le bas' },
       { id: 'ONE_TWO', title: 'Une-Deux', desc: 'Maintiens un doigt n\'importe où sur l\'écran, puis double-tape un coéquipier avec un 2e doigt.', hud: 'Maintien écran + 2e doigt double-tap' },
       { id: 'SHOT', title: 'Tir ciblé', desc: 'Swipe vers le haut en direction de la cage pour frapper.', hud: 'Swipe vers le but' },
     ];
@@ -439,8 +440,8 @@
       ball: { x: 0, y: 0, z: 0, startX: 0, startY: 0, targetX: 0, targetY: 0, ownerId: null, ownerTeam: null, targetPlayerId: null, mode: 'NONE', flightTime: 0, flightDur: 0.6, lobApex: 0, pendingOffside: false, trail: [] },
       gkDiveY: 0, netShake: 0, selectedMateId: null, pendingPass: null, lastTapTime: 0,
       activePointers: new Map(),
-      slingshot: null, // { pointerId, startX, startY, dx, dy, lob }
-      oneTwoArm: null, // { mateId, lastTap, timer }
+      slingshot: null,
+      oneTwoArm: null,
       subPick: { pitchIdx: null, benchIdx: null },
     };
 
@@ -498,44 +499,47 @@
       document.getElementById('tutoStepHud').classList.add('show');
     }
 
+    function launchTutoStep(stepIdx) {
+      game.tuto.stepIdx = stepIdx;
+      document.getElementById('tutoModal').classList.remove('open');
+      setupTutoDrill(stepIdx);
+      game.tuto.awaitingAction = true;
+    }
+
     function showTutoModal(mode, reason = '') {
       const st = TUTO_STEPS[game.tuto.stepIdx];
       const box = document.getElementById('tutoBox');
+      const retryBtn = document.getElementById('tutoModalRetryBtn');
       game.tuto.awaitingAction = false;
       document.getElementById('tutoStepHud').classList.remove('show');
       box.classList.remove('fail');
+      retryBtn.style.display = 'none';
 
       if (mode === 'INTRO') {
         document.getElementById('tutoModalBadge').textContent = `STAGE ${game.tuto.stepIdx + 1} / ${TUTO_STEPS.length}`;
         document.getElementById('tutoModalTitle').textContent = st.title;
         document.getElementById('tutoModalDesc').textContent = st.desc;
         document.getElementById('tutoModalBtn').textContent = 'Essayer';
-        document.getElementById('tutoModalBtn').onclick = () => {
-          document.getElementById('tutoModal').classList.remove('open');
-          setupTutoDrill(game.tuto.stepIdx);
-          game.tuto.awaitingAction = true;
-        };
+        document.getElementById('tutoModalBtn').onclick = () => launchTutoStep(game.tuto.stepIdx);
       } else if (mode === 'FAIL') {
         box.classList.add('fail');
         document.getElementById('tutoModalBadge').textContent = `STAGE ${game.tuto.stepIdx + 1} · RATÉ`;
         document.getElementById('tutoModalTitle').textContent = 'Raté !';
         document.getElementById('tutoModalDesc').textContent = reason || `Ce n'était pas le bon geste. Consigne : ${st.hud}.`;
         document.getElementById('tutoModalBtn').textContent = 'Relancer le stage';
-        document.getElementById('tutoModalBtn').onclick = () => {
-          document.getElementById('tutoModal').classList.remove('open');
-          setupTutoDrill(game.tuto.stepIdx);
-          game.tuto.awaitingAction = true;
-        };
+        document.getElementById('tutoModalBtn').onclick = () => launchTutoStep(game.tuto.stepIdx);
       } else if (mode === 'PASS') {
         const isLast = game.tuto.stepIdx >= TUTO_STEPS.length - 1;
         document.getElementById('tutoModalBadge').textContent = isLast ? 'TUTORIEL TERMINÉ' : `STAGE ${game.tuto.stepIdx + 1} VALIDÉ`;
         document.getElementById('tutoModalTitle').textContent = isLast ? 'Bravo !' : 'Validé !';
-        document.getElementById('tutoModalDesc').textContent = isLast ? 'Tous les gestes sont validés.' : 'Passe au stage suivant.';
+        document.getElementById('tutoModalDesc').textContent = isLast ? 'Tous les gestes sont validés.' : 'Passe au stage suivant ou recommence celui-ci.';
         document.getElementById('tutoModalBtn').textContent = isLast ? 'Match rapide' : 'Stage suivant';
         document.getElementById('tutoModalBtn').onclick = () => {
           if (isLast) { endTutorial(); openTeamSelect(); }
           else { game.tuto.stepIdx += 1; showTutoModal('INTRO'); }
         };
+        retryBtn.style.display = 'block';
+        retryBtn.onclick = () => launchTutoStep(game.tuto.stepIdx);
       }
       document.getElementById('tutoModal').classList.add('open');
     }
@@ -858,17 +862,21 @@
       if (!game.tuto.active && game.waveTime >= game.waveMax && game.ball.ownerTeam === 'home') simDefense();
     }
 
+    // Miroir exact du vecteur tiré vers l'arrière (-dx, -dy) en repère terrain
     function computeSlingshotAim(sl) {
       const owner = game.home.find((m) => m.id === game.ball.ownerId);
       if (!owner || !sl) return null;
-      const pullX = -sl.dx;
-      const pullY = -sl.dy;
-      const distPx = Math.hypot(pullX, pullY);
-      const scale = clamp(distPx / 4.2, 4, 48);
-      const ang = Math.atan2(pullY, pullX);
+      const f = getFieldRect();
+      const mirrorSx = sl.startX - sl.dx;
+      const mirrorSy = sl.startY - sl.dy;
+      const canonMirror = toCanon(mirrorSx, mirrorSy);
+      const vX = canonMirror.x - owner.x;
+      const vY = canonMirror.y - owner.y;
+      const len = Math.max(1, Math.hypot(vX, vY));
+      const distMeters = clamp(len * 1.15, 6, 52);
       return {
-        x: clamp(owner.x + Math.cos(ang) * scale, -HALF_L + 2, HALF_L + 1),
-        y: clamp(owner.y + Math.sin(ang) * scale, -HALF_W + 1, HALF_W - 1),
+        x: clamp(owner.x + (vX / len) * distMeters, -HALF_L + 2, HALF_L + 1),
+        y: clamp(owner.y + (vY / len) * distMeters, -HALF_W + 1, HALF_W - 1),
       };
     }
 
@@ -914,7 +922,6 @@
       game.home.forEach((p) => drawPlayerFigure(p, homePreset, true, p.id === game.ball.ownerId, p.id === game.selectedMateId));
       if (game.ball.trail.length > 1) { ctx.strokeStyle = game.ball.mode === 'LOB' ? 'rgba(56, 189, 248, 0.95)' : 'rgba(250, 204, 21, 0.65)'; ctx.lineWidth = game.ball.mode === 'LOB' ? 3.2 : 2.2; ctx.beginPath(); game.ball.trail.forEach((pt, idx) => { const sp = toScreen(pt.x, pt.y, pt.z); if (idx === 0) ctx.moveTo(sp.sx, sp.sy); else ctx.lineTo(sp.sx, sp.sy); }); ctx.stroke(); }
 
-      // Visée slingshot vers l'avant (jamais sur la cage)
       const owner = game.home.find((m) => m.id === game.ball.ownerId);
       if (owner && game.slingshot) {
         const aim = computeSlingshotAim(game.slingshot);
@@ -947,30 +954,23 @@
       const r = canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, now = performance.now();
       const owner = game.home.find((m) => m.id === game.ball.ownerId), canon = toCanon(sx, sy);
 
-      // Si slingshot actif : un tap switch sur lob
       if (game.slingshot && e.pointerId !== game.slingshot.pointerId) {
         game.slingshot.lob = !game.slingshot.lob;
         return;
       }
 
-      // Une-deux : maintien d'un doigt n'importe où sur l'écran + 2e doigt double-tap sur un coéquipier
       const hasAnyHold = game.activePointers.size > 0;
       if (hasAnyHold && owner && game.ball.ownerTeam === 'home') {
         const mate = findTappedMate(canon, owner.id);
         if (mate) {
-          if (game.oneTwoArm && game.oneTwoArm.mateId === mate.id && now - game.oneTwoArm.lastTap < 500) {
-            doPassTo(mate, 'PASS', true);
-            game.oneTwoArm = null;
-            return;
-          }
-          game.oneTwoArm = { mateId: mate.id, lastTap: now, timer: 0.65 };
-          return;
+          if (game.oneTwoArm && game.oneTwoArm.mateId === mate.id && now - game.oneTwoArm.lastTap < 500) { doPassTo(mate, 'PASS', true); game.oneTwoArm = null; return; }
+          game.oneTwoArm = { mateId: mate.id, lastTap: now, timer: 0.65 }; return;
         }
       }
 
       const tappedMate = game.ball.ownerTeam === 'home' && owner ? findTappedMate(canon, owner.id) : null;
       const runCandidateId = tappedMate ? tappedMate.id : null;
-      game.activePointers.set(e.pointerId, { sx, sy, startX: sx, startY: sy, runCandidateId, slingshotActive: false });
+      game.activePointers.set(e.pointerId, { sx, sy, startX: sx, startY: sy, runCandidateId });
 
       if (game.ball.ownerTeam === 'home' && owner) {
         game.selectedMateId = tappedMate ? tappedMate.id : null;
@@ -986,9 +986,7 @@
       const dx = pt.sx - pt.startX, dy = pt.sy - pt.startY;
       if (Math.hypot(dx, dy) > 20) game.pendingPass = null;
 
-      // Slingshot : tirer vers le bas active la visée persistante tant que le doigt reste posé
       if (dy > 18 && Math.abs(dy) > Math.abs(dx) * 0.6) {
-        pt.slingshotActive = true;
         if (!game.slingshot || game.slingshot.pointerId === e.pointerId) {
           game.slingshot = { pointerId: e.pointerId, startX: pt.startX, startY: pt.startY, dx, dy, lob: game.slingshot?.lob || false };
         }
@@ -1012,18 +1010,22 @@
 
       if (owner) {
         owner.sprintHeld = false;
+        // 1. Dribble horizontal net
         if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.35) { doDribble(dx > 0 ? 1 : -1); game.selectedMateId = null; return; }
-        if (pt.runCandidateId && dy < -22 && Math.abs(dx) < 38 && len < 115 && (game.tuto.active && TUTO_STEPS[game.tuto.stepIdx].id === 'CALL_RUN')) {
+        // 2. Appel en profondeur sur un coéquipier (en match et en tuto)
+        if (pt.runCandidateId && dy < -24 && Math.abs(dx) < 34 && len < 120) {
           const mate = game.home.find((m) => m.id === pt.runCandidateId);
           if (mate) { game.pendingPass = null; mate.callRunTimer = 2.8; mate.runOffsetX = 18; reportTutoAction('CALL_RUN'); }
           game.selectedMateId = null; return;
         }
+        // 3. Tap sur un coéquipier => passe (2e tap = lob)
         if (len < 18) {
           const mate = findTappedMate(toCanon(pt.sx, pt.sy), owner.id);
           if (mate) game.pendingPass = { mateId: mate.id, timer: PASS_CONFIRM_WINDOW_SEC };
           game.selectedMateId = null; return;
         }
-        if (dy < -18) {
+        // 4. Tir vers le haut (fiable même près du but)
+        if (dy < -18 && Math.abs(dy) >= Math.abs(dx) * 0.7) {
           const f = getFieldRect(), aimY = (((pt.sx - f.fx) / f.fw) * 2 - 1) * GOAL_HALF_W;
           doShot(aimY, clamp(len / 130, 0.3, 1.0));
         }
