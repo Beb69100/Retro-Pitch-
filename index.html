@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#071d12" />
-  <title>Pitch Wave v10 — 4 Équipes, Lob Réel & Tirs Cadrés</title>
+  <title>Pitch Wave v11 — Lob Fiable & Démarquage</title>
   <style>
     :root {
       --bg: #05120c;
@@ -164,7 +164,7 @@
         <div class="roster-preview" id="rosterPreview"></div>
 
         <p id="ovDesc" style="margin:0; font-size:11px; color:var(--muted); line-height:1.4;">
-          Tap coéquipier = Passe · Double-tap coéquipier = Lobée · Swipe but = Tir rasant · Swipe latéral = Dribble · Slingshot = Profondeur · 2e tap maintenu = Sprint
+          Tap coéquipier (2e tap = Lobée) · Swipe but = Tir rasant · Swipe latéral = Dribble · Slingshot = Profondeur · 2e tap maintenu = Sprint
         </p>
         <button class="primary" id="ovBtn" style="width:100%;">Coup d'envoi</button>
       </div>
@@ -190,6 +190,7 @@
     const HALF_W = 34.0;
     const GOAL_HALF_W = 6.2;
     const PLAYER_RADIUS = 2.05;
+    const PASS_CONFIRM_WINDOW_SEC = 0.27;
 
     const FORMATIONS = [
       { id: '433', label: '4-3-3' },
@@ -269,25 +270,16 @@
         const isGk = role === 'GK';
         return {
           id: `${side}_${i}`,
-          name,
-          num,
-          ovr,
-          role,
+          name, num, ovr, role,
           x: side === 'home' ? -25 : 25,
           y: ((i % 5) - 2) * 10,
           facing: side === 'home' ? 0 : Math.PI,
           stride: i * 1.4,
-          kickTimer: 0,
-          tackleTimer: 0,
-          tackleDirX: 0,
-          tackleDirY: 0,
-          diveTimer: 0,
-          diveDir: 0,
-          stamina: 100,
-          dribbleBoost: 0,
-          sprintHeld: false,
-          graceTimer: 0,
-          contactTimer: 0,
+          kickTimer: 0, tackleTimer: 0, tackleDirX: 0, tackleDirY: 0,
+          diveTimer: 0, diveDir: 0,
+          stamina: 100, dribbleBoost: 0, sprintHeld: false,
+          graceTimer: 0, contactTimer: 0,
+          runOffsetX: 0, runOffsetY: 0,
           stats: {
             pace: isGk ? 48 : clamp(ovr + (role === 'AG' || role === 'AD' || role === 'BU' ? 6 : -3), 50, 97),
             shooting: isGk ? 35 : clamp(ovr + (role === 'BU' ? 6 : -10), 40, 96),
@@ -301,44 +293,28 @@
 
     const game = {
       state: 'PRE_MATCH',
-      half: 1,
-      halfDuration: 90,
-      elapsed: 0,
-      wave: 0,
-      waveTime: 0,
-      waveMax: 24,
-      simTimer: 0,
-      simDuration: 2.1,
-      simOutcome: null,
-      simStartMinute: 0,
-      goalPause: 0,
-      kickOffWaiting: false,
-      homeTeamId: 'ESP',
-      awayTeamId: 'ITA',
-      homeFormation: '433',
-      awayFormation: '532',
-      homeStratIdx: 3,
-      awayStratIdx: 0,
-      stratMenuSide: null,
-      paused: false,
+      half: 1, halfDuration: 90, elapsed: 0,
+      wave: 0, waveTime: 0, waveMax: 24,
+      simTimer: 0, simDuration: 2.1, simOutcome: null, simStartMinute: 0,
+      goalPause: 0, kickOffWaiting: false,
+      homeTeamId: 'ESP', awayTeamId: 'ITA',
+      homeFormation: '433', awayFormation: '532',
+      homeStratIdx: 3, awayStratIdx: 0,
+      stratMenuSide: null, paused: false,
       score: { home: 0, away: 0 },
       home: buildSquadFromPreset('ESP', 'home'),
       away: buildSquadFromPreset('ITA', 'away'),
       ball: {
-        x: 0, y: 0, z: 0,
-        startX: 0, startY: 0, targetX: 0, targetY: 0,
+        x: 0, y: 0, z: 0, startX: 0, startY: 0, targetX: 0, targetY: 0,
         ownerId: null, ownerTeam: null, targetPlayerId: null,
-        mode: 'NONE', // PASS | LOB | THROUGH | SHOT
-        flightTime: 0, flightDur: 0.6, lobApex: 0,
+        mode: 'NONE', flightTime: 0, flightDur: 0.6, lobApex: 0,
         pendingOffside: false, trail: [],
       },
-      gkDiveY: 0,
-      netShake: 0,
+      gkDiveY: 0, netShake: 0,
       selectedMateId: null,
-      aimTargetY: null,
-      aimPower: 0,
+      pendingPass: null, // { mateId, timer } pour laisser le temps au double-tap lobé
+      aimTargetY: null, aimPower: 0,
       lastTapTime: 0,
-      lastTapMateId: null,
       pointer: { active: false, id: null, startX: 0, startY: 0, nowX: 0, nowY: 0, slingshot: false },
     };
 
@@ -387,6 +363,20 @@
       return Math.max(0, secondLast);
     }
 
+    function getPassingOptions(owner) {
+      if (!owner) return [];
+      return game.home
+        .filter((m) => m.id !== owner.id && m.role !== 'GK')
+        .map((m) => {
+          const nearOpp = game.away.reduce((minD, o) => o.role === 'GK' ? minD : Math.min(minD, distPt(m.x, m.y, o.x, o.y)), 99);
+          const forwardGain = m.x - owner.x;
+          const score = nearOpp * 1.4 + forwardGain * 0.7;
+          return { mate: m, nearOpp, score };
+        })
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3);
+    }
+
     function applyKickOffPlacement() {
       const homeSlots = [
         [-49, 0], [-33, -21], [-36, -8], [-36, 8], [-33, 21],
@@ -396,16 +386,18 @@
         [49, 0], [33, -21], [36, -8], [36, 8], [33, 21],
         [15, -16], [13, 0], [15, 16], [12, -12], [12, 0], [12, 12],
       ];
-      game.home.forEach((p, i) => { p.x = homeSlots[i][0]; p.y = homeSlots[i][1]; p.graceTimer = 1.2; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0; });
+      game.home.forEach((p, i) => { p.x = homeSlots[i][0]; p.y = homeSlots[i][1]; p.graceTimer = 1.2; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0; p.runOffsetX = 0; p.runOffsetY = 0; });
       game.away.forEach((p, i) => { p.x = awaySlots[i][0]; p.y = awaySlots[i][1]; p.tackleTimer = 0; p.diveTimer = 0; });
       game.ball.x = -1.4; game.ball.y = 0; game.ball.z = 0; game.ball.trail = [];
       game.ball.ownerId = game.home[9].id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE';
+      game.pendingPass = null;
       game.kickOffWaiting = true; game.state = 'SET_PIECE';
     }
 
     function startWave(isKickOff = false) {
       game.wave += 1; game.waveTime = 0; game.gkDiveY = 0;
       game.ball.z = 0; game.ball.trail = []; game.ball.mode = 'NONE';
+      game.pendingPass = null;
       document.getElementById('simCard').classList.remove('show', 'offside');
       if (isKickOff) { applyKickOffPlacement(); return; }
       game.kickOffWaiting = false;
@@ -420,6 +412,7 @@
         p.x = clamp(shape[i][0] + 6, -49, 38);
         p.y = shape[i][1];
         p.graceTimer = 1.1; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0;
+        p.runOffsetX = 0; p.runOffsetY = 0;
       });
       const carrier = game.home[s.owner];
       carrier.x = s.x; carrier.y = s.y;
@@ -443,8 +436,8 @@
       game.state = 'SIM_DEFENSE';
       game.simDuration = 2.1; game.simTimer = game.simDuration; game.simStartMinute = getMinute();
       game.ball.ownerId = null; game.ball.ownerTeam = 'away'; game.ball.trail = [];
+      game.pendingPass = null;
       const homeStrat = STRATEGIES[game.homeStratIdx];
-      const awayStrat = STRATEGIES[game.awayStratIdx];
       const defAvg = game.home.reduce((a, p) => a + p.stats.defending, 0) / game.home.length;
       const attAvg = game.away.reduce((a, p) => a + p.stats.shooting, 0) / game.away.length;
       const defBonus = homeStrat.defBonus + (game.homeFormation === '541' ? 8 : game.homeFormation === '532' ? 5 : 0);
@@ -462,6 +455,7 @@
       const owner = game.home.find((p) => p.id === game.ball.ownerId);
       if (!owner || mate.id === owner.id) return;
 
+      game.pendingPass = null;
       const offsideX = computeOffsideLineX();
       const isOffside = mate.x > offsideX + 1.2 && mate.x > game.ball.x + 1.5;
 
@@ -492,6 +486,7 @@
       if (game.ball.ownerTeam !== 'home') return;
       const owner = game.home.find((p) => p.id === game.ball.ownerId);
       if (!owner) return;
+      game.pendingPass = null;
       game.kickOffWaiting = false; game.state = 'WAVE_ATTACK';
 
       const pwr = clamp(power, 0.25, 1.0);
@@ -520,7 +515,6 @@
       game.ball.targetX = targetX; game.ball.targetY = targetY;
       game.ball.flightTime = 0;
       game.ball.flightDur = clamp(d / spd, 0.26, 0.88);
-      // Tir rasant / tendu par défaut (léger rebond seulement sur frappe très haute)
       game.ball.lobApex = pwr > 0.92 ? 1.8 : 0.5;
       game.ball.pendingOffside = false;
       game.ball.trail = [];
@@ -529,6 +523,7 @@
     function doDribble(dirY) {
       const owner = game.home.find((p) => p.id === game.ball.ownerId);
       if (!owner) return;
+      game.pendingPass = null;
       game.kickOffWaiting = false; game.state = 'WAVE_ATTACK';
       owner.y = clamp(owner.y + dirY * 3.2, -31, 31);
       owner.x = clamp(owner.x + 2.4, -45, 46);
@@ -552,21 +547,16 @@
 
       if (mode === 'PRE_MATCH') {
         title.textContent = 'Sélection des équipes';
-        grid.style.display = 'grid';
-        roster.style.display = 'block';
-        btn.textContent = "Coup d'envoi";
-        renderTeamPicker();
+        grid.style.display = 'grid'; roster.style.display = 'block';
+        btn.textContent = "Coup d'envoi"; renderTeamPicker();
       } else if (mode === 'HALF_TIME') {
         title.textContent = `Mi-temps (${game.score.home} - ${game.score.away})`;
-        grid.style.display = 'none';
-        roster.style.display = 'none';
+        grid.style.display = 'none'; roster.style.display = 'none';
         btn.textContent = '2e Mi-temps';
       } else {
         title.textContent = `Fin (${game.score.home} - ${game.score.away})`;
-        grid.style.display = 'grid';
-        roster.style.display = 'none';
-        btn.textContent = 'Rejouer';
-        renderTeamPicker();
+        grid.style.display = 'grid'; roster.style.display = 'none';
+        btn.textContent = 'Rejouer'; renderTeamPicker();
       }
       ov.classList.add('open');
     }
@@ -601,6 +591,15 @@
     function step(dt) {
       game.netShake = Math.max(0, game.netShake - dt * 2.5);
       if (game.paused || ['PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) return;
+
+      // Résolution de la passe rasante si le double-tap lobé n'a pas eu lieu dans la fenêtre
+      if (game.pendingPass) {
+        game.pendingPass.timer -= dt;
+        if (game.pendingPass.timer <= 0) {
+          const mate = game.home.find((m) => m.id === game.pendingPass.mateId);
+          doPassTo(mate, 'PASS');
+        }
+      }
 
       if (game.goalPause > 0) {
         game.goalPause -= dt;
@@ -642,7 +641,9 @@
       const owner = game.home.find((p) => p.id === game.ball.ownerId);
       const homeStrat = STRATEGIES[game.homeStratIdx];
       const awayStrat = STRATEGIES[game.awayStratIdx];
+      const offsideLineX = computeOffsideLineX();
 
+      // Mouvement home + démarquage actif des attaquants/milieux offensifs
       game.home.forEach((p, i) => {
         p.dribbleBoost = Math.max(0, p.dribbleBoost - dt);
         p.graceTimer = Math.max(0, p.graceTimer - dt);
@@ -650,6 +651,7 @@
         p.tackleTimer = Math.max(0, p.tackleTimer - dt);
         p.diveTimer = Math.max(0, p.diveTimer - dt);
         const prevX = p.x, prevY = p.y;
+
         if (owner && p.id === owner.id) {
           const sprintMult = p.sprintHeld ? 1.85 : 1.0;
           p.x = clamp(p.x + (7.5 * sprintMult + p.dribbleBoost * 10) * dt, -44, 46);
@@ -657,14 +659,36 @@
           if (p.sprintHeld) p.stamina = clamp(p.stamina - 3.5 * dt, 20, 100);
           return;
         }
+
         const shape = BASE_SHAPES[game.homeFormation] || BASE_SHAPES['433'];
         const [bx, by] = shape[i];
-        const tx = i === 0 ? bx : clamp(bx + game.ball.x * 0.28 + homeStrat.lineShift * 0.35, -44, 46);
-        const ty = i === 0 ? clamp(game.ball.y * 0.25, -4, 4) : clamp(by + game.ball.y * 0.25, -31, 31);
-        p.x += (tx - p.x) * Math.min(1, dt * 2.6);
-        p.y += (ty - p.y) * Math.min(1, dt * 2.6);
+
+        // Démarquage : les attaquants et MOC cherchent l'espace loin du défenseur le plus proche
+        if (i >= 7 && owner) {
+          let closestOpp = null, minD = Infinity;
+          for (const o of game.away) {
+            if (o.role === 'GK') continue;
+            const d = distPt(p.x, p.y, o.x, o.y);
+            if (d < minD) { minD = d; closestOpp = o; }
+          }
+          if (closestOpp && minD < 11) {
+            const awayY = p.y >= closestOpp.y ? 1 : -1;
+            p.runOffsetY = clamp(p.runOffsetY + awayY * 14 * dt, -14, 14);
+            p.runOffsetX = clamp(p.runOffsetX + Math.sin(game.waveTime * 2.2 + i) * 6 * dt, -6, 12);
+          } else {
+            p.runOffsetX += (6 - p.runOffsetX) * dt * 1.4;
+            p.runOffsetY *= (1 - dt * 1.2);
+          }
+        }
+
+        let tx = i === 0 ? bx : clamp(bx + game.ball.x * 0.34 + homeStrat.lineShift * 0.4 + p.runOffsetX, -44, 47);
+        if (i >= 7) tx = Math.min(tx, offsideLineX - 1.2);
+        const ty = i === 0 ? clamp(game.ball.y * 0.25, -4, 4) : clamp(by + game.ball.y * 0.28 + p.runOffsetY, -31, 31);
+
+        p.x += (tx - p.x) * Math.min(1, dt * 3.1);
+        p.y += (ty - p.y) * Math.min(1, dt * 3.1);
         const moved = Math.hypot(p.x - prevX, p.y - prevY);
-        if (moved > 0.01) { p.facing = Math.atan2(p.y - prevY, p.x - prevX); p.stride += moved * 1.6; }
+        if (moved > 0.01) { p.facing = Math.atan2(p.y - prevY, p.x - prevX); p.stride += moved * 1.7; }
         if (i > 0) p.stamina = clamp(p.stamina - 0.35 * dt, 20, 100);
       });
 
@@ -803,7 +827,7 @@
       ctx.restore();
     }
 
-    function drawPlayerFigure(p, preset, isHome, isOwner, isSel) {
+    function drawPlayerFigure(p, preset, isHome, isOwner, isSel, isPendingLob) {
       const { sx, sy } = toScreen(p.x, p.y);
       const swing = Math.sin(p.stride) * 3.8;
       const kickLunge = p.kickTimer > 0 ? Math.sin((p.kickTimer / 0.3) * Math.PI) * 6 : 0;
@@ -818,7 +842,10 @@
       ctx.fillStyle = 'rgba(0,0,0,0.34)';
       ctx.beginPath(); ctx.ellipse(0, 6.5, isDiving ? 15 : 9.5, 4.2, 0, 0, Math.PI * 2); ctx.fill();
 
-      if (isSel) {
+      if (isPendingLob) {
+        ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.ellipse(0, 3, 17.5, 8.8, 0, 0, Math.PI * 2); ctx.stroke();
+      } else if (isSel) {
         ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.ellipse(0, 3, 14.5, 7.2, 0, 0, Math.PI * 2); ctx.stroke();
       }
@@ -840,21 +867,15 @@
       ctx.fillStyle = '#fde68a';
       ctx.beginPath(); ctx.arc(isDiving ? p.diveDir * 14 : 0, -12, 4.6, 0, Math.PI * 2); ctx.fill();
 
-      // Numéro sur le maillot
       ctx.fillStyle = preset.id === 'ENG' && p.role !== 'GK' ? '#0f172a' : '#ffffff';
       ctx.font = 'bold 7.5px sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(String(p.num), 0, 0.5);
-
       ctx.restore();
 
-      // Nom en petit juste sous le joueur (non tourné)
       ctx.save();
-      ctx.font = '600 8px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(5, 16, 11, 0.78)';
-      ctx.fillText(p.name, sx + 0.6, sy + 18.6);
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillText(p.name, sx, sy + 18);
+      ctx.font = '600 8px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillStyle = isPendingLob ? '#38bdf8' : '#f8fafc';
+      ctx.fillText(isPendingLob ? `${p.name} · LOB?` : p.name, sx, sy + 18);
       ctx.restore();
     }
 
@@ -891,10 +912,30 @@
       drawGoalCage(true);
       drawGoalCage(false);
 
+      // Lignes de démarquage / solutions de passe ouvertes
+      const owner = game.home.find((p) => p.id === game.ball.ownerId);
+      if (owner && game.ball.ownerTeam === 'home') {
+        const p0 = toScreen(owner.x, owner.y);
+        const opts = getPassingOptions(owner);
+        opts.forEach((opt, idx) => {
+          const p1 = toScreen(opt.mate.x, opt.mate.y);
+          ctx.strokeStyle = idx === 0 ? 'rgba(56, 217, 119, 0.55)' : 'rgba(255, 255, 255, 0.22)';
+          ctx.lineWidth = idx === 0 ? 2 : 1.2;
+          ctx.setLineDash([4, 5]);
+          ctx.beginPath(); ctx.moveTo(p0.sx, p0.sy); ctx.lineTo(p1.sx, p1.sy); ctx.stroke();
+          ctx.setLineDash([]);
+        });
+      }
+
       const homePreset = PRESET_TEAMS[game.homeTeamId];
       const awayPreset = PRESET_TEAMS[game.awayTeamId];
-      game.away.forEach((p) => drawPlayerFigure(p, awayPreset, false, false, false));
-      game.home.forEach((p) => drawPlayerFigure(p, homePreset, true, p.id === game.ball.ownerId, p.id === game.selectedMateId));
+      game.away.forEach((p) => drawPlayerFigure(p, awayPreset, false, false, false, false));
+      game.home.forEach((p) => drawPlayerFigure(
+        p, homePreset, true,
+        p.id === game.ball.ownerId,
+        p.id === game.selectedMateId,
+        game.pendingPass && game.pendingPass.mateId === p.id
+      ));
 
       if (game.ball.trail.length > 1) {
         ctx.strokeStyle = game.ball.mode === 'LOB' ? 'rgba(56, 189, 248, 0.95)' : 'rgba(250, 204, 21, 0.65)';
@@ -954,15 +995,14 @@
         const mate = findTappedMate(canon, owner.id);
         game.selectedMateId = mate ? mate.id : null;
 
-        // Double-tap sur un coéquipier => passe lobée garantie
-        if (mate && game.lastTapMateId === mate.id && now - game.lastTapTime < 440) {
+        // 2e tap sur le même coéquipier pendant la fenêtre => passe lobée garantie
+        if (mate && game.pendingPass && game.pendingPass.mateId === mate.id) {
           doPassTo(mate, 'LOB');
-          game.lastTapTime = 0; game.lastTapMateId = null;
           game.pointer.active = false;
           return;
         }
         if (!mate && now - game.lastTapTime < 340) owner.sprintHeld = true;
-        game.lastTapTime = now; game.lastTapMateId = mate ? mate.id : null;
+        game.lastTapTime = now;
       }
       game.pointer = { active: true, id: e.pointerId, startX: sx, startY: sy, nowX: sx, nowY: sy, slingshot: false };
       game.aimTargetY = null;
@@ -974,6 +1014,7 @@
       game.pointer.nowX = e.clientX - r.left; game.pointer.nowY = e.clientY - r.top;
       const dx = game.pointer.nowX - game.pointer.startX;
       const dy = game.pointer.nowY - game.pointer.startY;
+      if (dy > 28 || Math.hypot(dx, dy) > 24) game.pendingPass = null;
       if (dy > 28) game.pointer.slingshot = true;
       if (dy < -24 && Math.abs(dy) > Math.abs(dx) * 0.8) {
         const f = getFieldRect();
@@ -1006,7 +1047,10 @@
         } else if (len < 18) {
           const canon = toCanon(p.nowX, p.nowY);
           const mate = findTappedMate(canon, owner.id);
-          if (mate) doPassTo(mate, 'PASS');
+          if (mate) {
+            // Arme la fenêtre double-tap pour passe lobée
+            game.pendingPass = { mateId: mate.id, timer: PASS_CONFIRM_WINDOW_SEC };
+          }
         } else if (dy < -24 && Math.abs(dy) > Math.abs(dx) * 0.8) {
           const aimY = game.aimTargetY ?? 0;
           doShot(aimY, clamp(len / 140, 0.25, 1.0));
@@ -1017,7 +1061,6 @@
       game.pointer.active = false; game.selectedMateId = null; game.aimTargetY = null;
     });
 
-    // Écran de sélection des 4 équipes
     function syncFormationButtons() {
       document.querySelectorAll('#homeFormRow button').forEach((b) => b.classList.toggle('active', b.dataset.fid === game.homeFormation));
       document.querySelectorAll('#awayFormRow button').forEach((b) => b.classList.toggle('active-away', b.dataset.fid === game.awayFormation));
@@ -1035,12 +1078,9 @@
         bh.className = `team-card ${game.homeTeamId === t.id ? 'sel-home' : ''}`;
         bh.innerHTML = `<strong>${t.name}</strong><span>${t.formation.replace('_DIAMOND', ' ♦')} · ${t.style}</span>`;
         bh.onclick = () => {
-          game.homeTeamId = t.id;
-          game.homeFormation = t.formation;
-          game.homeStratIdx = t.stratIdx;
+          game.homeTeamId = t.id; game.homeFormation = t.formation; game.homeStratIdx = t.stratIdx;
           game.home = buildSquadFromPreset(t.id, 'home');
-          syncFormationButtons();
-          renderTeamPicker();
+          syncFormationButtons(); renderTeamPicker();
         };
         homeWrap.appendChild(bh);
 
@@ -1048,12 +1088,9 @@
         ba.className = `team-card ${game.awayTeamId === t.id ? 'sel-away' : ''}`;
         ba.innerHTML = `<strong>${t.name}</strong><span>${t.formation.replace('_DIAMOND', ' ♦')} · ${t.style}</span>`;
         ba.onclick = () => {
-          game.awayTeamId = t.id;
-          game.awayFormation = t.formation;
-          game.awayStratIdx = t.stratIdx;
+          game.awayTeamId = t.id; game.awayFormation = t.formation; game.awayStratIdx = t.stratIdx;
           game.away = buildSquadFromPreset(t.id, 'away');
-          syncFormationButtons();
-          renderTeamPicker();
+          syncFormationButtons(); renderTeamPicker();
         };
         awayWrap.appendChild(ba);
       });
@@ -1091,8 +1128,7 @@
       const row = document.getElementById(rowId);
       FORMATIONS.forEach((f) => {
         const b = document.createElement('button');
-        b.dataset.fid = f.id;
-        b.textContent = f.label;
+        b.dataset.fid = f.id; b.textContent = f.label;
         const isInit = side === 'home' ? f.id === game.homeFormation : f.id === game.awayFormation;
         if (isInit) b.classList.add(activeClass);
         b.onclick = () => {
@@ -1105,8 +1141,7 @@
     }
     buildFormRow('homeFormRow', 'home', 'active');
     buildFormRow('awayFormRow', 'away', 'active-away');
-    syncFormationButtons();
-    renderTeamPicker();
+    syncFormationButtons(); renderTeamPicker();
 
     document.getElementById('homeStratBtn').onclick = () => openStratMenu('home');
     document.getElementById('awayStratBtn').onclick = () => openStratMenu('away');
@@ -1129,8 +1164,7 @@
     function loop(now) {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      step(dt);
-      render();
+      step(dt); render();
       requestAnimationFrame(loop);
     }
     requestAnimationFrame(loop);
