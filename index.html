@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#071d12" />
-  <title>Pitch Wave v21 — Tir Fiable, Appel Match & Slingshot Miroir</title>
+  <title>Pitch Wave v22 — Slingshot Corrigé, Stop & Tuto 9 Stages</title>
   <style>
     :root {
       --bg: #05120c;
@@ -202,7 +202,7 @@
 
     <div class="tuto-step-hud" id="tutoStepHud">
       <div>
-        <strong id="tutoHudTitle">Stage 1/7</strong>
+        <strong id="tutoHudTitle">Stage 1/9</strong>
         <div id="tutoHudGoal" style="color:#f3f8f5;">Touche le coéquipier pour passer</div>
       </div>
       <button id="tutoExitBtn" style="flex:0; min-width:58px; padding:5px 8px;">Quitter</button>
@@ -221,7 +221,7 @@
 
       <div class="tuto-modal" id="tutoModal">
         <div class="tuto-box" id="tutoBox">
-          <span class="badge" id="tutoModalBadge" style="align-self:center;">STAGE 1 / 7</span>
+          <span class="badge" id="tutoModalBadge" style="align-self:center;">STAGE 1 / 9</span>
           <h2 id="tutoModalTitle">La passe simple</h2>
           <p id="tutoModalDesc">Appuie une fois sur un coéquipier pour lui envoyer une passe rasante.</p>
           <button class="primary" id="tutoModalBtn">Essayer</button>
@@ -357,8 +357,10 @@
       { id: 'PASS', title: 'Passe simple', desc: 'Appuie une fois sur un coéquipier pour lui envoyer une passe rasante.', hud: 'Tap sur le coéquipier' },
       { id: 'LOB', title: 'Passe lobée', desc: 'Appuie deux fois rapidement sur un coéquipier pour lober par-dessus le défenseur.', hud: 'Double-tap sur le coéquipier' },
       { id: 'CALL_RUN', title: 'Appel en profondeur', desc: 'Fais un glisser vertical vers le haut sur un coéquipier pour lancer son appel.', hud: 'Glisser haut sur un coéquipier' },
+      { id: 'STOP', title: 'S\'arrêter (Stop)', desc: 'Fais un tap simple n\'importe où dans le vide pour arrêter net le porteur.', hud: 'Tap dans le vide' },
+      { id: 'SPRINT', title: 'Sprint', desc: 'Fais un double-tap dans le vide et maintiens le 2e doigt posé pour sprinter.', hud: 'Double-tap maintenu (vide)' },
       { id: 'DRIBBLE', title: 'Dribble / Crochet', desc: 'Swipe nettement à gauche ou à droite pour effectuer un crochet court.', hud: 'Swipe gauche ou droite' },
-      { id: 'THROUGH', title: 'Passe en profondeur (Slingshot)', desc: 'Tire vers le bas (la visée part en miroir devant), tap pour switch lob si besoin, puis relâche.', hud: 'Slingshot vers le bas' },
+      { id: 'THROUGH', title: 'Passe en profondeur (Slingshot)', desc: 'Tire vers le bas (la visée part en miroir devant, peu importe où tu démarres), tap pour switch lob si besoin, puis relâche.', hud: 'Slingshot vers le bas' },
       { id: 'ONE_TWO', title: 'Une-Deux', desc: 'Maintiens un doigt n\'importe où sur l\'écran, puis double-tape un coéquipier avec un 2e doigt.', hud: 'Maintien écran + 2e doigt double-tap' },
       { id: 'SHOT', title: 'Tir ciblé', desc: 'Swipe vers le haut en direction de la cage pour frapper.', hud: 'Swipe vers le but' },
     ];
@@ -408,7 +410,7 @@
         id, name, num, ovr, role, x: side === 'home' ? -25 : 25, y: ((i % 5) - 2) * 10,
         facing: side === 'home' ? 0 : Math.PI, stride: i * 1.4,
         kickTimer: 0, tackleTimer: 0, tackleDirX: 0, tackleDirY: 0, diveTimer: 0, diveDir: 0,
-        stamina: 100, dribbleBoost: 0, sprintHeld: false, graceTimer: 0, contactTimer: 0,
+        stamina: 100, dribbleBoost: 0, sprintHeld: false, stopped: false, graceTimer: 0, contactTimer: 0,
         runOffsetX: 0, runOffsetY: 0, callRunTimer: 0,
         stats: {
           pace: isGk ? 48 : clamp(ovr + (role === 'AG' || role === 'AD' || role === 'BU' ? 6 : -3), 50, 97),
@@ -479,7 +481,7 @@
       game.pendingPass = null; game.oneTwoArm = null; game.slingshot = null; game.goalPause = 0;
       document.getElementById('goalFlash').classList.remove('show');
       game.home.forEach((p, i) => {
-        p.callRunTimer = 0; p.runOffsetX = 0; p.runOffsetY = 0; p.graceTimer = 5; p.contactTimer = 0; p.dribbleBoost = 0; p.kickTimer = 0;
+        p.callRunTimer = 0; p.runOffsetX = 0; p.runOffsetY = 0; p.graceTimer = 5; p.contactTimer = 0; p.dribbleBoost = 0; p.kickTimer = 0; p.stopped = false; p.sprintHeld = false;
         p.x = -42 + (i % 2) * 5; p.y = (i - 5) * 5.8;
       });
       game.away.forEach((p, i) => {
@@ -491,7 +493,7 @@
       owner.x = 4; owner.y = 0; mate.x = 24; mate.y = -8;
       if (st.id === 'LOB') { game.away[2].x = 15; game.away[2].y = -4; }
       else if (st.id === 'SHOT') { owner.x = 34; owner.y = 0; mate.x = 26; mate.y = -18; }
-      else if (st.id === 'DRIBBLE') { owner.x = 14; owner.y = 0; }
+      else if (st.id === 'DRIBBLE' || st.id === 'STOP' || st.id === 'SPRINT') { owner.x = 10; owner.y = 0; }
       else if (st.id === 'CALL_RUN') { owner.x = -12; owner.y = 0; mate.x = 8; mate.y = 6; }
       game.ball.x = owner.x; game.ball.y = owner.y; game.ball.ownerId = owner.id; game.ball.ownerTeam = 'home';
       document.getElementById('tutoHudTitle').textContent = `Stage ${stepIdx + 1}/${TUTO_STEPS.length} · ${st.title}`;
@@ -553,7 +555,7 @@
         setTimeout(() => { if (game.tuto.active) showTutoModal('PASS'); }, 450);
       } else {
         sfx.tackle();
-        const labels = { PASS: 'une passe simple', LOB: 'une passe lobée', CALL_RUN: 'un appel', DRIBBLE: 'un dribble', THROUGH: 'une passe en profondeur', ONE_TWO: 'un une-deux', SHOT: 'un tir' };
+        const labels = { PASS: 'une passe simple', LOB: 'une passe lobée', CALL_RUN: 'un appel', STOP: 'un arrêt', SPRINT: 'un sprint', DRIBBLE: 'un dribble', THROUGH: 'une passe en profondeur', ONE_TWO: 'un une-deux', SHOT: 'un tir' };
         setTimeout(() => { if (game.tuto.active) showTutoModal('FAIL', `Tu as fait ${labels[actionId] || actionId} au lieu de : ${st.hud}.`); }, 380);
       }
     }
@@ -587,7 +589,7 @@
     function applyKickOffPlacement() {
       const homeSlots = [[-49,0],[-33,-21],[-36,-8],[-36,8],[-33,21],[-14,-14],[-18,0],[-14,14],[0,-11],[-1.4,0],[0,11]];
       const awaySlots = [[49,0],[33,-21],[36,-8],[36,8],[33,21],[15,-16],[13,0],[15,16],[12,-12],[12,0],[12,12]];
-      game.home.forEach((p, i) => { p.x = homeSlots[i][0]; p.y = homeSlots[i][1]; p.graceTimer = 1.2; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0; p.callRunTimer = 0; });
+      game.home.forEach((p, i) => { p.x = homeSlots[i][0]; p.y = homeSlots[i][1]; p.graceTimer = 1.2; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0; p.callRunTimer = 0; p.stopped = false; });
       game.away.forEach((p, i) => { p.x = awaySlots[i][0]; p.y = awaySlots[i][1]; p.tackleTimer = 0; p.diveTimer = 0; });
       game.ball.x = -1.4; game.ball.y = 0; game.ball.z = 0; game.ball.trail = [];
       game.ball.ownerId = game.home[9].id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE';
@@ -602,7 +604,7 @@
       const starts = [{ x: -14, y: -12, owner: 5 }, { x: 4, y: 18, owner: 10 }, { x: 8, y: -16, owner: 8 }];
       const s = starts[game.wave % starts.length];
       const shape = BASE_SHAPES[game.homeFormation] || BASE_SHAPES['433'];
-      game.home.forEach((p, i) => { p.x = clamp(shape[i][0] + 6, -49, 38); p.y = shape[i][1]; p.graceTimer = 1.1; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0; p.callRunTimer = 0; });
+      game.home.forEach((p, i) => { p.x = clamp(shape[i][0] + 6, -49, 38); p.y = shape[i][1]; p.graceTimer = 1.1; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0; p.callRunTimer = 0; p.stopped = false; });
       const carrier = game.home[s.owner]; carrier.x = s.x; carrier.y = s.y;
       game.ball.x = s.x; game.ball.y = s.y; game.ball.ownerId = carrier.id; game.ball.ownerTeam = 'home'; game.state = 'WAVE_ATTACK';
     }
@@ -638,7 +640,7 @@
       const dx = clampedX - game.ball.x, dy = clampedY - game.ball.y, d = Math.max(1, Math.hypot(dx, dy));
       const spd = isLob ? 54 : 78;
       if (isLob) sfx.lob(); else sfx.pass();
-      owner.kickTimer = 0.3; owner.facing = Math.atan2(dy, dx);
+      owner.kickTimer = 0.3; owner.facing = Math.atan2(dy, dx); owner.stopped = false;
       game.kickOffWaiting = false; if (!game.tuto.active) game.state = 'WAVE_ATTACK';
       game.ball.ownerId = null; game.ball.ownerTeam = null; game.ball.targetPlayerId = null;
       game.ball.mode = isLob ? 'LOB' : 'THROUGH';
@@ -663,7 +665,7 @@
       const dx = tx - game.ball.x, dy = ty - game.ball.y, d = Math.max(1, Math.hypot(dx, dy));
       const spd = mode === 'THROUGH' ? 82 : mode === 'LOB' ? 50 : 62;
       if (mode === 'LOB') sfx.lob(); else sfx.pass();
-      owner.kickTimer = 0.28; owner.facing = Math.atan2(dy, dx);
+      owner.kickTimer = 0.28; owner.facing = Math.atan2(dy, dx); owner.stopped = false;
       if (isOneTwo) { owner.callRunTimer = 2.6; owner.runOffsetX = 18; }
       game.ball.ownerId = null; game.ball.ownerTeam = null; game.ball.targetPlayerId = mate.id; game.ball.mode = mode;
       game.ball.startX = game.ball.x; game.ball.startY = game.ball.y; game.ball.targetX = tx; game.ball.targetY = ty;
@@ -686,7 +688,7 @@
       game.gkDiveY = clamp(clampedAim * 0.85 + (Math.random() - 0.5) * 2.2, -GOAL_HALF_W, GOAL_HALF_W);
       gk.diveTimer = 0.65; gk.diveDir = game.gkDiveY >= gk.y ? 1 : -1;
       const dx = targetX - game.ball.x, dy = targetY - game.ball.y, d = Math.max(1, Math.hypot(dx, dy)), spd = 92 + pwr * 40;
-      owner.kickTimer = 0.34; owner.facing = Math.atan2(dy, dx);
+      owner.kickTimer = 0.34; owner.facing = Math.atan2(dy, dx); owner.stopped = false;
       game.ball.ownerId = null; game.ball.ownerTeam = null; game.ball.targetPlayerId = null; game.ball.mode = 'SHOT';
       game.ball.startX = game.ball.x; game.ball.startY = game.ball.y; game.ball.targetX = targetX; game.ball.targetY = targetY;
       game.ball.flightTime = 0; game.ball.flightDur = clamp(d / spd, 0.22, 0.88); game.ball.lobApex = pwr > 0.92 ? 1.8 : 0.5;
@@ -699,7 +701,7 @@
       if (!owner) return;
       game.pendingPass = null; game.kickOffWaiting = false; if (!game.tuto.active) game.state = 'WAVE_ATTACK';
       sfx.pass(); owner.y = clamp(owner.y + dirY * 3.2, -31, 31); owner.x = clamp(owner.x + 2.4, -45, 46);
-      owner.dribbleBoost = 0.35; owner.kickTimer = 0.18; owner.contactTimer = 0;
+      owner.dribbleBoost = 0.35; owner.kickTimer = 0.18; owner.contactTimer = 0; owner.stopped = false;
       reportTutoAction('DRIBBLE');
     }
 
@@ -783,6 +785,7 @@
       if (game.tuto.active) {
         game.home.forEach((p) => {
           p.kickTimer = Math.max(0, p.kickTimer - dt); p.dribbleBoost = Math.max(0, p.dribbleBoost - dt);
+          if (owner && p.id === owner.id && p.sprintHeld) { p.x = clamp(p.x + 14 * dt, -44, 46); p.stride += dt * 16; }
           if (p.callRunTimer > 0) { p.callRunTimer = Math.max(0, p.callRunTimer - dt); p.x = clamp(p.x + 14 * dt, -44, 46); p.stride += dt * 14; }
         });
         game.away[0].y += (game.gkDiveY - game.away[0].y) * Math.min(1, dt * 8);
@@ -794,7 +797,14 @@
           p.dribbleBoost = Math.max(0, p.dribbleBoost - dt); p.graceTimer = Math.max(0, p.graceTimer - dt); p.kickTimer = Math.max(0, p.kickTimer - dt);
           p.tackleTimer = Math.max(0, p.tackleTimer - dt); p.diveTimer = Math.max(0, p.diveTimer - dt); p.callRunTimer = Math.max(0, p.callRunTimer - dt);
           const prevX = p.x, prevY = p.y;
-          if (owner && p.id === owner.id) { const sp = p.sprintHeld ? 1.85 : 1.0; p.x = clamp(p.x + (7.5 * sp + p.dribbleBoost * 10) * dt, -44, 46); p.facing = 0; p.stride += dt * 13 * sp; if (p.sprintHeld) p.stamina = clamp(p.stamina - 3.5 * dt, 20, 100); return; }
+          if (owner && p.id === owner.id) {
+            if (p.stopped && !p.sprintHeld) return;
+            const sp = p.sprintHeld ? 1.85 : 1.0;
+            p.x = clamp(p.x + (7.5 * sp + p.dribbleBoost * 10) * dt, -44, 46);
+            p.facing = 0; p.stride += dt * 13 * sp;
+            if (p.sprintHeld) p.stamina = clamp(p.stamina - 3.5 * dt, 20, 100);
+            return;
+          }
           const shape = BASE_SHAPES[game.homeFormation] || BASE_SHAPES['433'], [bx, by] = shape[i];
           if (p.callRunTimer > 0 && i > 0) p.runOffsetX = clamp(p.runOffsetX + 18 * dt, -4, 26);
           else if (i >= 7 && owner) {
@@ -856,27 +866,23 @@
           const target = game.home.find((p) => p.id === game.ball.targetPlayerId) || game.home[9];
           game.ball.x = target.x; game.ball.y = target.y; game.ball.z = 0; game.ball.trail = [];
           game.ball.ownerId = target.id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE';
-          target.graceTimer = 0.85; target.contactTimer = 0;
+          target.graceTimer = 0.85; target.contactTimer = 0; target.stopped = false;
         }
       }
       if (!game.tuto.active && game.waveTime >= game.waveMax && game.ball.ownerTeam === 'home') simDefense();
     }
 
-    // Miroir exact du vecteur tiré vers l'arrière (-dx, -dy) en repère terrain
+    // Slingshot en vrai miroir relatif au porteur (indépendant du point de départ du doigt)
     function computeSlingshotAim(sl) {
       const owner = game.home.find((m) => m.id === game.ball.ownerId);
       if (!owner || !sl) return null;
       const f = getFieldRect();
-      const mirrorSx = sl.startX - sl.dx;
-      const mirrorSy = sl.startY - sl.dy;
-      const canonMirror = toCanon(mirrorSx, mirrorSy);
-      const vX = canonMirror.x - owner.x;
-      const vY = canonMirror.y - owner.y;
-      const len = Math.max(1, Math.hypot(vX, vY));
-      const distMeters = clamp(len * 1.15, 6, 52);
+      const worldDx = (-sl.dy / Math.max(1, f.fh)) * (HALF_L * 2);
+      const worldDy = (-sl.dx / Math.max(1, f.fw)) * (HALF_W * 2);
+      const gain = 1.45;
       return {
-        x: clamp(owner.x + (vX / len) * distMeters, -HALF_L + 2, HALF_L + 1),
-        y: clamp(owner.y + (vY / len) * distMeters, -HALF_W + 1, HALF_W - 1),
+        x: clamp(owner.x + worldDx * gain, -HALF_L + 2, HALF_L + 1),
+        y: clamp(owner.y + worldDy * gain, -HALF_W + 1, HALF_W - 1),
       };
     }
 
@@ -892,14 +898,14 @@
     }
 
     function drawPlayerFigure(p, preset, isHome, isOwner, isSel) {
-      const { sx, sy } = toScreen(p.x, p.y), swing = Math.sin(p.stride) * 3.8, kickLunge = p.kickTimer > 0 ? Math.sin((p.kickTimer / 0.3) * Math.PI) * 6 : 0;
+      const { sx, sy } = toScreen(p.x, p.y), swing = (isOwner && p.stopped && !p.sprintHeld) ? 0 : Math.sin(p.stride) * 3.8, kickLunge = p.kickTimer > 0 ? Math.sin((p.kickTimer / 0.3) * Math.PI) * 6 : 0;
       ctx.save(); ctx.translate(sx, sy);
       if (p.tackleTimer > 0) ctx.rotate((p.tackleDirY >= 0 ? 1 : -1) * 0.85);
       if (p.role === 'GK' && p.diveTimer > 0) ctx.rotate(p.diveDir * 0.95);
       ctx.fillStyle = 'rgba(0,0,0,0.34)'; ctx.beginPath(); ctx.ellipse(0, 6.5, (p.role === 'GK' && p.diveTimer > 0) ? 15 : 9.5, 4.2, 0, 0, Math.PI * 2); ctx.fill();
       if (p.callRunTimer > 0) { ctx.strokeStyle = '#38d977'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, -18); ctx.lineTo(-4, -12); ctx.lineTo(4, -12); ctx.closePath(); ctx.stroke(); }
       if (isSel) { ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.ellipse(0, 3, 14.5, 7.2, 0, 0, Math.PI * 2); ctx.stroke(); }
-      if (isOwner) { ctx.strokeStyle = p.sprintHeld ? '#38bdf8' : '#fef08a'; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.ellipse(0, 3, 12.5, 6.2, 0, 0, Math.PI * 2); ctx.stroke(); }
+      if (isOwner) { ctx.strokeStyle = p.sprintHeld ? '#38bdf8' : (p.stopped ? '#fb7185' : '#fef08a'); ctx.lineWidth = 2.6; ctx.beginPath(); ctx.ellipse(0, 3, 12.5, 6.2, 0, 0, Math.PI * 2); ctx.stroke(); }
       ctx.strokeStyle = isHome ? '#0f172a' : '#1f2937'; ctx.lineWidth = 3.2; ctx.beginPath(); ctx.moveTo(-3, 2); ctx.lineTo(-3 - swing * 0.45, 9.5); ctx.moveTo(3, 2); ctx.lineTo(3 + swing * 0.45 + kickLunge * 0.5, 9.5 - kickLunge * 0.35); ctx.stroke();
       ctx.fillStyle = p.role === 'GK' ? '#f59e0b' : preset.color; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.roundRect((p.role === 'GK' && p.diveTimer > 0) ? -15 : -8.5, -8.5, (p.role === 'GK' && p.diveTimer > 0) ? 30 : 17, 12.5, 5); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#fde68a'; ctx.beginPath(); ctx.arc((p.role === 'GK' && p.diveTimer > 0) ? p.diveDir * 14 : 0, -12, 4.6, 0, Math.PI * 2); ctx.fill();
@@ -970,12 +976,18 @@
 
       const tappedMate = game.ball.ownerTeam === 'home' && owner ? findTappedMate(canon, owner.id) : null;
       const runCandidateId = tappedMate ? tappedMate.id : null;
-      game.activePointers.set(e.pointerId, { sx, sy, startX: sx, startY: sy, runCandidateId });
+      game.activePointers.set(e.pointerId, { sx, sy, startX: sx, startY: sy, runCandidateId, isDoubleTapVoid: false });
 
       if (game.ball.ownerTeam === 'home' && owner) {
         game.selectedMateId = tappedMate ? tappedMate.id : null;
         if (tappedMate && game.pendingPass && game.pendingPass.mateId === tappedMate.id) { doPassTo(tappedMate, 'LOB', false); return; }
-        if (!tappedMate && now - game.lastTapTime < 340) owner.sprintHeld = true;
+        if (!tappedMate && now - game.lastTapTime < 340) {
+          owner.sprintHeld = true;
+          owner.stopped = false;
+          const pt = game.activePointers.get(e.pointerId);
+          if (pt) pt.isDoubleTapVoid = true;
+          reportTutoAction('SPRINT');
+        }
         game.lastTapTime = now;
       }
     });
@@ -1010,21 +1022,24 @@
 
       if (owner) {
         owner.sprintHeld = false;
-        // 1. Dribble horizontal net
+        if (pt.isDoubleTapVoid) { game.selectedMateId = null; return; }
         if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.35) { doDribble(dx > 0 ? 1 : -1); game.selectedMateId = null; return; }
-        // 2. Appel en profondeur sur un coéquipier (en match et en tuto)
         if (pt.runCandidateId && dy < -24 && Math.abs(dx) < 34 && len < 120) {
           const mate = game.home.find((m) => m.id === pt.runCandidateId);
           if (mate) { game.pendingPass = null; mate.callRunTimer = 2.8; mate.runOffsetX = 18; reportTutoAction('CALL_RUN'); }
           game.selectedMateId = null; return;
         }
-        // 3. Tap sur un coéquipier => passe (2e tap = lob)
         if (len < 18) {
           const mate = findTappedMate(toCanon(pt.sx, pt.sy), owner.id);
-          if (mate) game.pendingPass = { mateId: mate.id, timer: PASS_CONFIRM_WINDOW_SEC };
+          if (mate) {
+            game.pendingPass = { mateId: mate.id, timer: PASS_CONFIRM_WINDOW_SEC };
+          } else {
+            // Tap dans le vide => Stop / Repartir
+            owner.stopped = !owner.stopped;
+            if (owner.stopped) reportTutoAction('STOP');
+          }
           game.selectedMateId = null; return;
         }
-        // 4. Tir vers le haut (fiable même près du but)
         if (dy < -18 && Math.abs(dy) >= Math.abs(dx) * 0.7) {
           const f = getFieldRect(), aimY = (((pt.sx - f.fx) / f.fw) * 2 - 1) * GOAL_HALF_W;
           doShot(aimY, clamp(len / 130, 0.3, 1.0));
