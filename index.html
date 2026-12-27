@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#071d12" />
-  <title>Pitch Wave v23 — Slingshot Miroir Exact</title>
+  <title>Pitch Wave v24 — Slingshot Annulable, Stop Propre & HUD Épuré</title>
   <style>
     :root {
       --bg: #05120c;
@@ -136,6 +136,7 @@
       background: var(--panel); border: 1px solid var(--border);
       border-radius: 10px; padding: 5px; display: flex; flex-direction: column; gap: 4px;
     }
+    .panel.hidden { display: none; }
     .row { display: flex; gap: 4px; align-items: center; }
     .lbl { font-size: 10px; font-weight: 800; color: var(--muted); min-width: 30px; }
     button {
@@ -304,7 +305,7 @@
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel hidden" id="bottomPanel">
       <div class="strat-menu" id="stratMenu">
         <div class="strat-menu-title" id="stratMenuTitle">Stratégie LOC</div>
         <div class="strat-options" id="stratOptions"></div>
@@ -357,10 +358,10 @@
       { id: 'PASS', title: 'Passe simple', desc: 'Appuie une fois sur un coéquipier pour lui envoyer une passe rasante.', hud: 'Tap sur le coéquipier' },
       { id: 'LOB', title: 'Passe lobée', desc: 'Appuie deux fois rapidement sur un coéquipier pour lober par-dessus le défenseur.', hud: 'Double-tap sur le coéquipier' },
       { id: 'CALL_RUN', title: 'Appel en profondeur', desc: 'Fais un glisser vertical vers le haut sur un coéquipier pour lancer son appel.', hud: 'Glisser haut sur un coéquipier' },
-      { id: 'STOP', title: 'S\'arrêter (Stop)', desc: 'Fais un tap simple n\'importe où dans le vide pour arrêter net le porteur.', hud: 'Tap dans le vide' },
-      { id: 'SPRINT', title: 'Sprint', desc: 'Fais un double-tap dans le vide et maintiens le 2e doigt posé pour sprinter.', hud: 'Double-tap maintenu (vide)' },
-      { id: 'DRIBBLE', title: 'Dribble / Crochet', desc: 'Swipe nettement à gauche ou à droite pour effectuer un crochet court.', hud: 'Swipe gauche ou droite' },
-      { id: 'THROUGH', title: 'Passe en profondeur (Slingshot)', desc: 'Tire vers le bas (la visée part en miroir exact), tap pour switch lob si besoin, puis relâche.', hud: 'Slingshot vers le bas' },
+      { id: 'STOP', title: 'S\'arrêter (Stop)', desc: 'Le joueur court : fais un tap simple dans le vide pour l\'arrêter net.', hud: 'Tap dans le vide' },
+      { id: 'SPRINT', title: 'Sprint', desc: 'Le joueur est en mouvement : double-tap dans le vide et maintiens le 2e doigt.', hud: 'Double-tap maintenu (vide)' },
+      { id: 'DRIBBLE', title: 'Dribble / Crochet', desc: 'Un défenseur est face à toi : swipe gauche ou droite pour le dribbler.', hud: 'Swipe gauche ou droite' },
+      { id: 'THROUGH', title: 'Passe en profondeur (Slingshot)', desc: 'Tire vers le bas (ramène à 0 pour annuler), tap pour switch lob, puis relâche.', hud: 'Slingshot vers le bas' },
       { id: 'ONE_TWO', title: 'Une-Deux', desc: 'Maintiens un doigt n\'importe où sur l\'écran, puis double-tape un coéquipier avec un 2e doigt.', hud: 'Maintien écran + 2e doigt double-tap' },
       { id: 'SHOT', title: 'Tir ciblé', desc: 'Swipe vers le haut en direction de la cage pour frapper.', hud: 'Swipe vers le but' },
     ];
@@ -410,7 +411,7 @@
         id, name, num, ovr, role, x: side === 'home' ? -25 : 25, y: ((i % 5) - 2) * 10,
         facing: side === 'home' ? 0 : Math.PI, stride: i * 1.4,
         kickTimer: 0, tackleTimer: 0, tackleDirX: 0, tackleDirY: 0, diveTimer: 0, diveDir: 0,
-        stamina: 100, dribbleBoost: 0, sprintHeld: false, stopped: false, graceTimer: 0, contactTimer: 0,
+        stamina: 100, dribbleBoost: 0, sprintHeld: false, stopped: false, autoRun: false, graceTimer: 0, contactTimer: 0,
         runOffsetX: 0, runOffsetY: 0, callRunTimer: 0,
         stats: {
           pace: isGk ? 48 : clamp(ovr + (role === 'AG' || role === 'AD' || role === 'BU' ? 6 : -3), 50, 97),
@@ -440,11 +441,8 @@
       homeSquad: buildSquadFromPreset('ESP', 'home'), awaySquad: buildSquadFromPreset('ITA', 'away'),
       get home() { return this.homeSquad.pitch; }, get away() { return this.awaySquad.pitch; },
       ball: { x: 0, y: 0, z: 0, startX: 0, startY: 0, targetX: 0, targetY: 0, ownerId: null, ownerTeam: null, targetPlayerId: null, mode: 'NONE', flightTime: 0, flightDur: 0.6, lobApex: 0, pendingOffside: false, trail: [] },
-      gkDiveY: 0, netShake: 0, selectedMateId: null, pendingPass: null, lastTapTime: 0,
-      activePointers: new Map(),
-      slingshot: null,
-      oneTwoArm: null,
-      subPick: { pitchIdx: null, benchIdx: null },
+      gkDiveY: 0, netShake: 0, selectedMateId: null, pendingPass: null, pendingStop: null, lastTapTime: 0,
+      activePointers: new Map(), slingshot: null, oneTwoArm: null, subPick: { pitchIdx: null, benchIdx: null },
     };
 
     const canvas = document.getElementById('pitch');
@@ -456,6 +454,13 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     window.addEventListener('resize', resize); resize();
+
+    function syncBottomPanelVisibility() {
+      const panel = document.getElementById('bottomPanel');
+      const isMatchActive = !['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME', 'TUTORIAL'].includes(game.state);
+      panel.classList.toggle('hidden', !isMatchActive);
+      if (!isMatchActive) closeStratMenu();
+    }
 
     function getFieldRect() {
       const r = canvas.parentElement.getBoundingClientRect();
@@ -478,10 +483,10 @@
     function setupTutoDrill(stepIdx) {
       const st = TUTO_STEPS[stepIdx];
       game.ball.z = 0; game.ball.trail = []; game.ball.mode = 'NONE';
-      game.pendingPass = null; game.oneTwoArm = null; game.slingshot = null; game.goalPause = 0;
+      game.pendingPass = null; game.pendingStop = null; game.oneTwoArm = null; game.slingshot = null; game.goalPause = 0;
       document.getElementById('goalFlash').classList.remove('show');
       game.home.forEach((p, i) => {
-        p.callRunTimer = 0; p.runOffsetX = 0; p.runOffsetY = 0; p.graceTimer = 5; p.contactTimer = 0; p.dribbleBoost = 0; p.kickTimer = 0; p.stopped = false; p.sprintHeld = false;
+        p.callRunTimer = 0; p.runOffsetX = 0; p.runOffsetY = 0; p.graceTimer = 5; p.contactTimer = 0; p.dribbleBoost = 0; p.kickTimer = 0; p.stopped = false; p.sprintHeld = false; p.autoRun = false;
         p.x = -42 + (i % 2) * 5; p.y = (i - 5) * 5.8;
       });
       game.away.forEach((p, i) => {
@@ -493,7 +498,8 @@
       owner.x = 4; owner.y = 0; mate.x = 24; mate.y = -8;
       if (st.id === 'LOB') { game.away[2].x = 15; game.away[2].y = -4; }
       else if (st.id === 'SHOT') { owner.x = 34; owner.y = 0; mate.x = 26; mate.y = -18; }
-      else if (st.id === 'DRIBBLE' || st.id === 'STOP' || st.id === 'SPRINT') { owner.x = 10; owner.y = 0; }
+      else if (st.id === 'STOP' || st.id === 'SPRINT') { owner.x = -8; owner.y = 0; owner.autoRun = true; }
+      else if (st.id === 'DRIBBLE') { owner.x = 10; owner.y = 0; game.away[2].x = 18; game.away[2].y = 0; }
       else if (st.id === 'CALL_RUN') { owner.x = -12; owner.y = 0; mate.x = 8; mate.y = 6; }
       game.ball.x = owner.x; game.ball.y = owner.y; game.ball.ownerId = owner.id; game.ball.ownerTeam = 'home';
       document.getElementById('tutoHudTitle').textContent = `Stage ${stepIdx + 1}/${TUTO_STEPS.length} · ${st.title}`;
@@ -564,6 +570,7 @@
       document.getElementById('homeScreen').classList.remove('open');
       game.tuto = { active: true, stepIdx: 0, awaitingAction: false };
       game.state = 'TUTORIAL';
+      syncBottomPanelVisibility();
       game.homeSquad = buildSquadFromPreset('FRA', 'home');
       game.awaySquad = buildSquadFromPreset('ITA', 'away');
       showTutoModal('INTRO');
@@ -582,31 +589,39 @@
       document.getElementById('overlay').classList.remove('open');
       document.getElementById('homeScreen').classList.add('open');
       game.state = 'HOME';
+      syncBottomPanelVisibility();
     }
 
-    function openTeamSelect() { document.getElementById('homeScreen').classList.remove('open'); game.state = 'PRE_MATCH'; openOverlay('PRE_MATCH'); }
+    function openTeamSelect() {
+      document.getElementById('homeScreen').classList.remove('open');
+      game.state = 'PRE_MATCH';
+      syncBottomPanelVisibility();
+      openOverlay('PRE_MATCH');
+    }
 
     function applyKickOffPlacement() {
       const homeSlots = [[-49,0],[-33,-21],[-36,-8],[-36,8],[-33,21],[-14,-14],[-18,0],[-14,14],[0,-11],[-1.4,0],[0,11]];
       const awaySlots = [[49,0],[33,-21],[36,-8],[36,8],[33,21],[15,-16],[13,0],[15,16],[12,-12],[12,0],[12,12]];
-      game.home.forEach((p, i) => { p.x = homeSlots[i][0]; p.y = homeSlots[i][1]; p.graceTimer = 1.2; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0; p.callRunTimer = 0; p.stopped = false; });
+      game.home.forEach((p, i) => { p.x = homeSlots[i][0]; p.y = homeSlots[i][1]; p.graceTimer = 1.2; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0; p.callRunTimer = 0; p.stopped = false; p.autoRun = false; });
       game.away.forEach((p, i) => { p.x = awaySlots[i][0]; p.y = awaySlots[i][1]; p.tackleTimer = 0; p.diveTimer = 0; });
       game.ball.x = -1.4; game.ball.y = 0; game.ball.z = 0; game.ball.trail = [];
       game.ball.ownerId = game.home[9].id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE';
-      game.pendingPass = null; game.oneTwoArm = null; game.slingshot = null; game.kickOffWaiting = true; game.state = 'SET_PIECE';
+      game.pendingPass = null; game.pendingStop = null; game.oneTwoArm = null; game.slingshot = null; game.kickOffWaiting = true; game.state = 'SET_PIECE';
+      syncBottomPanelVisibility();
     }
 
     function startWave(isKickOff = false) {
       game.wave += 1; game.waveTime = 0; game.gkDiveY = 0; game.ball.z = 0; game.ball.trail = []; game.ball.mode = 'NONE';
-      game.pendingPass = null; game.oneTwoArm = null; game.slingshot = null; document.getElementById('simCard').classList.remove('show', 'offside');
+      game.pendingPass = null; game.pendingStop = null; game.oneTwoArm = null; game.slingshot = null; document.getElementById('simCard').classList.remove('show', 'offside');
       if (isKickOff) { applyKickOffPlacement(); return; }
       game.kickOffWaiting = false;
       const starts = [{ x: -14, y: -12, owner: 5 }, { x: 4, y: 18, owner: 10 }, { x: 8, y: -16, owner: 8 }];
       const s = starts[game.wave % starts.length];
       const shape = BASE_SHAPES[game.homeFormation] || BASE_SHAPES['433'];
-      game.home.forEach((p, i) => { p.x = clamp(shape[i][0] + 6, -49, 38); p.y = shape[i][1]; p.graceTimer = 1.1; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0; p.callRunTimer = 0; p.stopped = false; });
+      game.home.forEach((p, i) => { p.x = clamp(shape[i][0] + 6, -49, 38); p.y = shape[i][1]; p.graceTimer = 1.1; p.contactTimer = 0; p.tackleTimer = 0; p.diveTimer = 0; p.callRunTimer = 0; p.stopped = false; p.autoRun = false; });
       const carrier = game.home[s.owner]; carrier.x = s.x; carrier.y = s.y;
       game.ball.x = s.x; game.ball.y = s.y; game.ball.ownerId = carrier.id; game.ball.ownerTeam = 'home'; game.state = 'WAVE_ATTACK';
+      syncBottomPanelVisibility();
     }
 
     function triggerOffside() {
@@ -620,7 +635,7 @@
     function simDefense() {
       if (game.tuto.active) { showTutoModal('FAIL', 'Ballon perdu ou sorti pendant l\'essai.'); return; }
       game.state = 'SIM_DEFENSE'; game.simDuration = 2.1; game.simTimer = game.simDuration; game.simStartMinute = getMinute();
-      game.ball.ownerId = null; game.ball.ownerTeam = 'away'; game.ball.trail = []; game.pendingPass = null; game.oneTwoArm = null; game.slingshot = null;
+      game.ball.ownerId = null; game.ball.ownerTeam = 'away'; game.ball.trail = []; game.pendingPass = null; game.pendingStop = null; game.oneTwoArm = null; game.slingshot = null;
       const homeStrat = STRATEGIES[game.homeStratIdx];
       const defAvg = game.home.reduce((a, p) => a + p.stats.defending, 0) / game.home.length;
       const attAvg = game.away.reduce((a, p) => a + p.stats.shooting, 0) / game.away.length;
@@ -678,7 +693,7 @@
       if (game.ball.ownerTeam !== 'home') return;
       const owner = game.home.find((p) => p.id === game.ball.ownerId);
       if (!owner) return;
-      game.pendingPass = null; game.oneTwoArm = null; game.slingshot = null; game.kickOffWaiting = false; if (!game.tuto.active) game.state = 'WAVE_ATTACK';
+      game.pendingPass = null; game.pendingStop = null; game.oneTwoArm = null; game.slingshot = null; game.kickOffWaiting = false; if (!game.tuto.active) game.state = 'WAVE_ATTACK';
       sfx.shot();
       const pwr = clamp(power, 0.25, 1.0);
       const spreadMax = pwr > 0.8 ? 5.6 : pwr > 0.55 ? 2.4 : 1.0;
@@ -699,9 +714,9 @@
     function doDribble(dirY) {
       const owner = game.home.find((p) => p.id === game.ball.ownerId);
       if (!owner) return;
-      game.pendingPass = null; game.kickOffWaiting = false; if (!game.tuto.active) game.state = 'WAVE_ATTACK';
-      sfx.pass(); owner.y = clamp(owner.y + dirY * 3.2, -31, 31); owner.x = clamp(owner.x + 2.4, -45, 46);
-      owner.dribbleBoost = 0.35; owner.kickTimer = 0.18; owner.contactTimer = 0; owner.stopped = false;
+      game.pendingPass = null; game.pendingStop = null; game.kickOffWaiting = false; if (!game.tuto.active) game.state = 'WAVE_ATTACK';
+      sfx.pass(); owner.y = clamp(owner.y + dirY * 3.8, -31, 31); owner.x = clamp(owner.x + 3.2, -45, 46);
+      owner.dribbleBoost = 0.4; owner.kickTimer = 0.18; owner.contactTimer = 0; owner.stopped = false;
       reportTutoAction('DRIBBLE');
     }
 
@@ -721,6 +736,7 @@
       else if (mode === 'HALF_TIME') { title.textContent = `Mi-temps (${game.score.home} - ${game.score.away})`; grid.style.display = 'none'; dual.style.display = 'none'; btn.textContent = '2e Mi-temps'; }
       else { title.textContent = `Fin (${game.score.home} - ${game.score.away})`; grid.style.display = 'grid'; dual.style.display = 'none'; btn.textContent = 'Rejouer'; renderTeamPicker(); }
       ov.classList.add('open');
+      syncBottomPanelVisibility();
     }
     function startHalf(n) { sfx.whistle(false); game.half = n; game.elapsed = 0; game.home.forEach((p) => { p.stamina = clamp(p.stamina + 20, 0, 100); }); document.getElementById('overlay').classList.remove('open'); startWave(true); }
     function restartFullMatch() { closePauseMenu(); game.score = { home: 0, away: 0 }; game.wave = 0; game.homeSquad = buildSquadFromPreset(game.homeTeamId, 'home'); game.awaySquad = buildSquadFromPreset(game.awayTeamId, 'away'); startHalf(1); }
@@ -754,7 +770,20 @@
     function step(dt) {
       game.netShake = Math.max(0, game.netShake - dt * 2.5);
       if (game.paused || ['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) return;
+
       if (game.pendingPass) { game.pendingPass.timer -= dt; if (game.pendingPass.timer <= 0) { const mate = game.home.find((m) => m.id === game.pendingPass.mateId); doPassTo(mate, 'PASS', false); } }
+      if (game.pendingStop) {
+        game.pendingStop.timer -= dt;
+        if (game.pendingStop.timer <= 0) {
+          const owner = game.home.find((m) => m.id === game.pendingStop.ownerId);
+          game.pendingStop = null;
+          if (owner && !owner.sprintHeld) {
+            owner.stopped = !owner.stopped;
+            owner.autoRun = false;
+            if (owner.stopped) reportTutoAction('STOP');
+          }
+        }
+      }
       if (game.oneTwoArm) { game.oneTwoArm.timer -= dt; if (game.oneTwoArm.timer <= 0) game.oneTwoArm = null; }
       if (game.goalPause > 0) { game.goalPause -= dt; if (game.goalPause <= 0 && !game.tuto.active) startWave(false); return; }
 
@@ -785,7 +814,11 @@
       if (game.tuto.active) {
         game.home.forEach((p) => {
           p.kickTimer = Math.max(0, p.kickTimer - dt); p.dribbleBoost = Math.max(0, p.dribbleBoost - dt);
-          if (owner && p.id === owner.id && p.sprintHeld) { p.x = clamp(p.x + 14 * dt, -44, 46); p.stride += dt * 16; }
+          if (owner && p.id === owner.id && !p.stopped && (p.sprintHeld || p.autoRun)) {
+            const spd = p.sprintHeld ? 16 : 7.5;
+            p.x = clamp(p.x + spd * dt, -44, 46);
+            p.stride += dt * (p.sprintHeld ? 17 : 10);
+          }
           if (p.callRunTimer > 0) { p.callRunTimer = Math.max(0, p.callRunTimer - dt); p.x = clamp(p.x + 14 * dt, -44, 46); p.stride += dt * 14; }
         });
         game.away[0].y += (game.gkDiveY - game.away[0].y) * Math.min(1, dt * 8);
@@ -800,10 +833,7 @@
           if (owner && p.id === owner.id) {
             if (p.stopped && !p.sprintHeld) return;
             const sp = p.sprintHeld ? 1.85 : 1.0;
-            p.x = clamp(p.x + (7.5 * sp + p.dribbleBoost * 10) * dt, -44, 46);
-            p.facing = 0; p.stride += dt * 13 * sp;
-            if (p.sprintHeld) p.stamina = clamp(p.stamina - 3.5 * dt, 20, 100);
-            return;
+            p.x = clamp(p.x + (7.5 * sp + p.dribbleBoost * 10) * dt, -44, 46); p.facing = 0; p.stride += dt * 13 * sp; if (p.sprintHeld) p.stamina = clamp(p.stamina - 3.5 * dt, 20, 100); return;
           }
           const shape = BASE_SHAPES[game.homeFormation] || BASE_SHAPES['433'], [bx, by] = shape[i];
           if (p.callRunTimer > 0 && i > 0) p.runOffsetX = clamp(p.runOffsetX + 18 * dt, -4, 26);
@@ -872,20 +902,15 @@
       if (!game.tuto.active && game.waveTime >= game.waveMax && game.ball.ownerTeam === 'home') simDefense();
     }
 
-    // Slingshot en miroir exact : angle calculé directement sur (-dx, -dy) écran
     function computeSlingshotAim(sl) {
       const owner = game.home.find((m) => m.id === game.ball.ownerId);
       if (!owner || !sl) return null;
-      const pullX = -sl.dx; // écran gauche/droite
-      const pullY = -sl.dy; // écran haut/bas (haut = positif)
-      const pullDist = Math.hypot(pullX, pullY);
-      const angle = Math.atan2(pullY, pullX); // 0 = droite, PI/2 = haut
-      const meters = clamp(pullDist * 0.34, 6, 48);
-      const dX = Math.sin(angle) * meters; // avant/arrière terrain (+X = haut)
-      const dY = Math.cos(angle) * meters; // gauche/droite terrain (+Y = droite)
+      const pullX = -sl.dx, pullY = -sl.dy, pullDist = Math.hypot(pullX, pullY);
+      if (pullDist < 16) return null;
+      const angle = Math.atan2(pullY, pullX), meters = clamp(pullDist * 0.34, 6, 48);
       return {
-        x: clamp(owner.x + dX, -HALF_L + 2, HALF_L + 1),
-        y: clamp(owner.y + dY, -HALF_W + 1, HALF_W - 1),
+        x: clamp(owner.x + Math.sin(angle) * meters, -HALF_L + 2, HALF_L + 1),
+        y: clamp(owner.y + Math.cos(angle) * meters, -HALF_W + 1, HALF_W - 1),
       };
     }
 
@@ -935,12 +960,9 @@
       if (owner && game.slingshot) {
         const aim = computeSlingshotAim(game.slingshot);
         if (aim) {
-          const p0 = toScreen(owner.x, owner.y);
-          const p1 = toScreen(aim.x, aim.y);
-          ctx.strokeStyle = game.slingshot.lob ? '#38bdf8' : '#facc15';
-          ctx.lineWidth = 3; ctx.setLineDash([6, 4]);
-          ctx.beginPath(); ctx.moveTo(p0.sx, p0.sy); ctx.lineTo(p1.sx, p1.sy); ctx.stroke();
-          ctx.setLineDash([]);
+          const p0 = toScreen(owner.x, owner.y), p1 = toScreen(aim.x, aim.y);
+          ctx.strokeStyle = game.slingshot.lob ? '#38bdf8' : '#facc15'; ctx.lineWidth = 3; ctx.setLineDash([6, 4]);
+          ctx.beginPath(); ctx.moveTo(p0.sx, p0.sy); ctx.lineTo(p1.sx, p1.sy); ctx.stroke(); ctx.setLineDash([]);
           ctx.beginPath(); ctx.arc(p1.sx, p1.sy, 7, 0, Math.PI * 2); ctx.stroke();
         }
       }
@@ -984,7 +1006,8 @@
       if (game.ball.ownerTeam === 'home' && owner) {
         game.selectedMateId = tappedMate ? tappedMate.id : null;
         if (tappedMate && game.pendingPass && game.pendingPass.mateId === tappedMate.id) { doPassTo(tappedMate, 'LOB', false); return; }
-        if (!tappedMate && now - game.lastTapTime < 340) {
+        if (!tappedMate && now - game.lastTapTime < 360) {
+          game.pendingStop = null;
           owner.sprintHeld = true;
           owner.stopped = false;
           const pt = game.activePointers.get(e.pointerId);
@@ -999,12 +1022,15 @@
       const pt = game.activePointers.get(e.pointerId); if (!pt) return;
       const r = canvas.getBoundingClientRect(); pt.sx = e.clientX - r.left; pt.sy = e.clientY - r.top;
       const dx = pt.sx - pt.startX, dy = pt.sy - pt.startY;
-      if (Math.hypot(dx, dy) > 20) game.pendingPass = null;
+      if (Math.hypot(dx, dy) > 20) { game.pendingPass = null; game.pendingStop = null; }
 
       if (dy > 18 && Math.abs(dy) > Math.abs(dx) * 0.55) {
         if (!game.slingshot || game.slingshot.pointerId === e.pointerId) {
           game.slingshot = { pointerId: e.pointerId, startX: pt.startX, startY: pt.startY, dx, dy, lob: game.slingshot?.lob || false };
         }
+      } else if (game.slingshot && game.slingshot.pointerId === e.pointerId && Math.hypot(dx, dy) < 16) {
+        // Ramener le slingshot à 0 annule la passe en profondeur
+        game.slingshot = null;
       }
     });
 
@@ -1037,8 +1063,7 @@
           if (mate) {
             game.pendingPass = { mateId: mate.id, timer: PASS_CONFIRM_WINDOW_SEC };
           } else {
-            owner.stopped = !owner.stopped;
-            if (owner.stopped) reportTutoAction('STOP');
+            game.pendingStop = { ownerId: owner.id, timer: 0.36 };
           }
           game.selectedMateId = null; return;
         }
@@ -1080,7 +1105,7 @@
       const row = document.getElementById(rowId);
       FORMATIONS.forEach((f) => { const b = document.createElement('button'); b.dataset.fid = f.id; b.textContent = f.label; if ((side === 'home' ? game.homeFormation : game.awayFormation) === f.id) b.classList.add(activeClass); b.onclick = () => { if (side === 'home') game.homeFormation = f.id; else game.awayFormation = f.id; syncFormationButtons(); }; row.appendChild(b); });
     }
-    buildFormRow('homeFormRow', 'home', 'active'); buildFormRow('awayFormRow', 'away', 'active-away'); syncFormationButtons(); renderTeamPicker();
+    buildFormRow('homeFormRow', 'home', 'active'); buildFormRow('awayFormRow', 'away', 'active-away'); syncFormationButtons(); renderTeamPicker(); syncBottomPanelVisibility();
 
     document.getElementById('quickMatchBtn').onclick = () => openTeamSelect();
     document.getElementById('openTutoBtn').onclick = () => startTutorial();
