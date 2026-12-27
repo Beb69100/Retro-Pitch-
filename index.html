@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#071d12" />
-  <title>Pitch Wave v18 — Cage Nette, Gestes Fiables & Tuto 7 Stages</title>
+  <title>Pitch Wave v19 — Complet Mobile</title>
   <style>
     :root {
       --bg: #05120c;
@@ -33,12 +33,20 @@
       display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
       background: var(--panel); border: 1px solid var(--border);
       border-radius: 10px; padding: 6px 10px; font-size: 12px;
+      flex-shrink: 0;
     }
     .score { font-weight: 900; font-size: 16px; text-align: center; }
     .badge {
       display: inline-block; padding: 2px 6px; border-radius: 6px;
       background: rgba(255,255,255,0.1); font-size: 10px; font-weight: 800; color: var(--muted);
     }
+    .tuto-step-hud {
+      display: none; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--panel); border: 1px solid rgba(56, 217, 119, 0.55);
+      border-radius: 10px; padding: 6px 10px; font-size: 11px; flex-shrink: 0;
+    }
+    .tuto-step-hud.show { display: flex; }
+    .tuto-step-hud strong { color: var(--accent); }
     .stage {
       position: relative; flex: 1; min-height: 0;
       border-radius: 14px; overflow: hidden; border: 1px solid var(--border);
@@ -62,15 +70,6 @@
     .tuto-box h2 { margin: 0; font-size: 18px; color: var(--accent); }
     .tuto-box.fail h2 { color: var(--danger); }
     .tuto-box p { margin: 0; font-size: 13px; color: var(--text); line-height: 1.45; }
-    .tuto-step-hud {
-      position: absolute; left: 8px; right: 8px; top: 8px;
-      background: rgba(5, 16, 11, 0.92); border: 1px solid rgba(56, 217, 119, 0.55);
-      border-radius: 10px; padding: 6px 10px;
-      display: none; align-items: center; justify-content: space-between; gap: 8px;
-      z-index: 8; font-size: 11px;
-    }
-    .tuto-step-hud.show { display: flex; }
-    .tuto-step-hud strong { color: var(--accent); }
 
     .logo-title {
       font-size: 30px; font-weight: 950; letter-spacing: 0.6px; margin: 0;
@@ -133,7 +132,7 @@
     }
     .sub-item.picked { border-color: var(--warn); background: rgba(250, 204, 21, 0.16); }
     .panel {
-      position: relative;
+      position: relative; flex-shrink: 0;
       background: var(--panel); border: 1px solid var(--border);
       border-radius: 10px; padding: 5px; display: flex; flex-direction: column; gap: 4px;
     }
@@ -201,6 +200,14 @@
       </div>
     </div>
 
+    <div class="tuto-step-hud" id="tutoStepHud">
+      <div>
+        <strong id="tutoHudTitle">Stage 1/7</strong>
+        <div id="tutoHudGoal" style="color:#f3f8f5;">Touche le coéquipier pour passer</div>
+      </div>
+      <button id="tutoExitBtn" style="flex:0; min-width:58px; padding:5px 8px;">Quitter</button>
+    </div>
+
     <div class="stage">
       <div class="home-screen open" id="homeScreen">
         <h1 class="logo-title">PITCH WAVE</h1>
@@ -210,14 +217,6 @@
           <button class="home-btn disabled" disabled title="Bientôt disponible">Carrière (bientôt)</button>
           <button class="home-btn" id="openTutoBtn">Tutoriel</button>
         </div>
-      </div>
-
-      <div class="tuto-step-hud" id="tutoStepHud">
-        <div>
-          <strong id="tutoHudTitle">Stage 1/7</strong>
-          <div id="tutoHudGoal" style="color:#f3f8f5;">Touche le coéquipier pour passer</div>
-        </div>
-        <button id="tutoExitBtn" style="flex:0; min-width:58px; padding:5px 8px;">Quitter</button>
       </div>
 
       <div class="tuto-modal" id="tutoModal">
@@ -430,7 +429,7 @@
 
     const game = {
       state: 'HOME',
-      tuto: { active: false, stepIdx: 0, awaitingAction: false, goalFlashTimer: 0 },
+      tuto: { active: false, stepIdx: 0, awaitingAction: false },
       half: 1, halfDuration: 90, elapsed: 0, wave: 0, waveTime: 0, waveMax: 24,
       simTimer: 0, simDuration: 2.1, simOutcome: null, simStartMinute: 0, goalPause: 0, kickOffWaiting: false,
       homeTeamId: 'ESP', awayTeamId: 'ITA', homeFormation: '433', awayFormation: '532', homeStratIdx: 3, awayStratIdx: 0,
@@ -454,7 +453,7 @@
 
     function getFieldRect() {
       const r = canvas.parentElement.getBoundingClientRect();
-      return { w: r.width, h: r.height, fx: 14, fy: 42, fw: r.width - 28, fh: r.height - 84 };
+      return { w: r.width, h: r.height, fx: 14, fy: 36, fw: r.width - 28, fh: r.height - 72 };
     }
     function toScreen(x, y, z = 0) {
       const f = getFieldRect();
@@ -477,9 +476,13 @@
       document.getElementById('goalFlash').classList.remove('show');
       game.home.forEach((p, i) => {
         p.callRunTimer = 0; p.runOffsetX = 0; p.runOffsetY = 0; p.graceTimer = 5; p.contactTimer = 0; p.dribbleBoost = 0; p.kickTimer = 0;
-        p.x = -46; p.y = (i - 5) * 4;
+        p.x = -42 + (i % 2) * 5; p.y = (i - 5) * 5.8;
       });
-      game.away.forEach((p, i) => { p.x = i === 0 ? HALF_L - 1.6 : 44; p.y = i === 0 ? 0 : (i - 5) * 5; p.tackleTimer = 0; p.diveTimer = 0; });
+      game.away.forEach((p, i) => {
+        p.x = i === 0 ? HALF_L - 1.6 : (38 + (i % 2) * 5);
+        p.y = i === 0 ? 0 : (i - 5) * 6.2;
+        p.tackleTimer = 0; p.diveTimer = 0;
+      });
       const owner = game.home[7], mate = game.home[9];
       owner.x = 4; owner.y = 0; mate.x = 24; mate.y = -8;
       if (st.id === 'LOB') { game.away[2].x = 15; game.away[2].y = -4; }
@@ -550,7 +553,7 @@
 
     function startTutorial() {
       document.getElementById('homeScreen').classList.remove('open');
-      game.tuto = { active: true, stepIdx: 0, awaitingAction: false, goalFlashTimer: 0 };
+      game.tuto = { active: true, stepIdx: 0, awaitingAction: false };
       game.state = 'TUTORIAL';
       game.homeSquad = buildSquadFromPreset('FRA', 'home');
       game.awaySquad = buildSquadFromPreset('ITA', 'away');
@@ -677,13 +680,8 @@
       sfx.goal();
       game.netShake = 1.0; game.ball.ownerId = null; game.ball.z = 0; game.ball.trail = []; game.ball.mode = 'NONE';
       const el = document.getElementById('goalFlash'); el.classList.add('show');
-      if (game.tuto.active) {
-        game.goalPause = 0.8;
-        setTimeout(() => el.classList.remove('show'), 750);
-      } else {
-        game.score.home += 1; game.goalPause = 1.1;
-        setTimeout(() => el.classList.remove('show'), 950);
-      }
+      if (game.tuto.active) { game.goalPause = 0.8; setTimeout(() => el.classList.remove('show'), 750); }
+      else { game.score.home += 1; game.goalPause = 1.1; setTimeout(() => el.classList.remove('show'), 950); }
     }
 
     function openOverlay(mode) {
@@ -838,7 +836,7 @@
     }
 
     function drawGoalCage(isTop) {
-      const xSign = isTop ? 1 : -1, pL = toScreen(xSign * HALF_L, -GOAL_HALF_W), pR = toScreen(xSign * HALF_L, GOAL_HALF_W), depthPx = 28;
+      const xSign = isTop ? 1 : -1, pL = toScreen(xSign * HALF_L, -GOAL_HALF_W), pR = toScreen(xSign * HALF_L, GOAL_HALF_W), depthPx = 26;
       const netTop = isTop ? pL.sy - depthPx : pL.sy, shake = (Math.random() - 0.5) * game.netShake * 8;
       ctx.save(); ctx.fillStyle = 'rgba(255, 255, 255, 0.14)'; ctx.fillRect(pL.sx, netTop + shake, pR.sx - pL.sx, depthPx);
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)'; ctx.lineWidth = 1;
@@ -880,7 +878,6 @@
       game.home.forEach((p) => drawPlayerFigure(p, homePreset, true, p.id === game.ball.ownerId, p.id === game.selectedMateId, game.pendingPass && game.pendingPass.mateId === p.id));
       if (game.ball.trail.length > 1) { ctx.strokeStyle = game.ball.mode === 'LOB' ? 'rgba(56, 189, 248, 0.95)' : 'rgba(250, 204, 21, 0.65)'; ctx.lineWidth = game.ball.mode === 'LOB' ? 3.2 : 2.2; ctx.beginPath(); game.ball.trail.forEach((pt, idx) => { const sp = toScreen(pt.x, pt.y, pt.z); if (idx === 0) ctx.moveTo(sp.sx, sp.sy); else ctx.lineTo(sp.sx, sp.sy); }); ctx.stroke(); }
 
-      // Slingshot visuel sous le porteur (jamais sur la cage)
       const owner = game.home.find((m) => m.id === game.ball.ownerId);
       if (owner) {
         const pt = [...game.activePointers.values()].find((p) => p.slingshot);
@@ -948,41 +945,24 @@
 
       if (owner) {
         owner.sprintHeld = false;
-
-        // 1. Dribble prioritaire si swipe horizontal net (même près d'un joueur)
-        if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.35) {
-          doDribble(dx > 0 ? 1 : -1);
-          game.selectedMateId = null; return;
-        }
-
-        // 2. Slingshot (tirer vers le bas) => passe en profondeur
+        if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.35) { doDribble(dx > 0 ? 1 : -1); game.selectedMateId = null; return; }
         if (pt.slingshot || (dy > 26 && Math.abs(dy) > Math.abs(dx) * 0.75)) {
-          const mates = game.home.filter((m) => m.id !== owner.id && m.role !== 'GK');
-          const aimCanon = toCanon(owner.x + 18, owner.y - dx * 0.12);
-          let best = mates[0], bestD = Infinity;
-          for (const m of mates) { const d = distPt(aimCanon.x, aimCanon.y, m.x, m.y); if (d < bestD) { bestD = d; best = m; } }
-          doPassTo(best, 'THROUGH', false);
-          game.selectedMateId = null; return;
+          const mates = game.home.filter((m) => m.id !== owner.id && m.role !== 'GK'), aimCanon = toCanon(owner.x + 18, owner.y - dx * 0.12);
+          let best = mates[0], bestD = Infinity; for (const m of mates) { const d = distPt(aimCanon.x, aimCanon.y, m.x, m.y); if (d < bestD) { bestD = d; best = m; } }
+          doPassTo(best, 'THROUGH', false); game.selectedMateId = null; return;
         }
-
-        // 3. Appel en profondeur sur un coéquipier (uniquement en mode appel ou hors zone de tir)
         if (pt.runCandidateId && dy < -22 && Math.abs(dx) < 38 && len < 115 && (game.tuto.active && TUTO_STEPS[game.tuto.stepIdx].id === 'CALL_RUN')) {
           const mate = game.home.find((m) => m.id === pt.runCandidateId);
           if (mate) { game.pendingPass = null; mate.callRunTimer = 2.8; mate.runOffsetX = 18; reportTutoAction('CALL_RUN'); }
           game.selectedMateId = null; return;
         }
-
-        // 4. Tap sur un coéquipier => passe (2e tap = lob)
         if (len < 18) {
           const mate = findTappedMate(toCanon(pt.sx, pt.sy), owner.id);
           if (mate) game.pendingPass = { mateId: mate.id, timer: PASS_CONFIRM_WINDOW_SEC };
           game.selectedMateId = null; return;
         }
-
-        // 5. Swipe vers le haut => tir ciblé (même tout près du but)
         if (dy < -18) {
-          const f = getFieldRect();
-          const aimY = (((pt.sx - f.fx) / f.fw) * 2 - 1) * GOAL_HALF_W;
+          const f = getFieldRect(), aimY = (((pt.sx - f.fx) / f.fw) * 2 - 1) * GOAL_HALF_W;
           doShot(aimY, clamp(len / 130, 0.3, 1.0));
         }
       }
