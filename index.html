@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#071d12" />
-  <title>Pitch Wave v22 — Slingshot Corrigé, Stop & Tuto 9 Stages</title>
+  <title>Pitch Wave v23 — Slingshot Miroir Exact</title>
   <style>
     :root {
       --bg: #05120c;
@@ -360,7 +360,7 @@
       { id: 'STOP', title: 'S\'arrêter (Stop)', desc: 'Fais un tap simple n\'importe où dans le vide pour arrêter net le porteur.', hud: 'Tap dans le vide' },
       { id: 'SPRINT', title: 'Sprint', desc: 'Fais un double-tap dans le vide et maintiens le 2e doigt posé pour sprinter.', hud: 'Double-tap maintenu (vide)' },
       { id: 'DRIBBLE', title: 'Dribble / Crochet', desc: 'Swipe nettement à gauche ou à droite pour effectuer un crochet court.', hud: 'Swipe gauche ou droite' },
-      { id: 'THROUGH', title: 'Passe en profondeur (Slingshot)', desc: 'Tire vers le bas (la visée part en miroir devant, peu importe où tu démarres), tap pour switch lob si besoin, puis relâche.', hud: 'Slingshot vers le bas' },
+      { id: 'THROUGH', title: 'Passe en profondeur (Slingshot)', desc: 'Tire vers le bas (la visée part en miroir exact), tap pour switch lob si besoin, puis relâche.', hud: 'Slingshot vers le bas' },
       { id: 'ONE_TWO', title: 'Une-Deux', desc: 'Maintiens un doigt n\'importe où sur l\'écran, puis double-tape un coéquipier avec un 2e doigt.', hud: 'Maintien écran + 2e doigt double-tap' },
       { id: 'SHOT', title: 'Tir ciblé', desc: 'Swipe vers le haut en direction de la cage pour frapper.', hud: 'Swipe vers le but' },
     ];
@@ -872,17 +872,20 @@
       if (!game.tuto.active && game.waveTime >= game.waveMax && game.ball.ownerTeam === 'home') simDefense();
     }
 
-    // Slingshot en vrai miroir relatif au porteur (indépendant du point de départ du doigt)
+    // Slingshot en miroir exact : angle calculé directement sur (-dx, -dy) écran
     function computeSlingshotAim(sl) {
       const owner = game.home.find((m) => m.id === game.ball.ownerId);
       if (!owner || !sl) return null;
-      const f = getFieldRect();
-      const worldDx = (-sl.dy / Math.max(1, f.fh)) * (HALF_L * 2);
-      const worldDy = (-sl.dx / Math.max(1, f.fw)) * (HALF_W * 2);
-      const gain = 1.45;
+      const pullX = -sl.dx; // écran gauche/droite
+      const pullY = -sl.dy; // écran haut/bas (haut = positif)
+      const pullDist = Math.hypot(pullX, pullY);
+      const angle = Math.atan2(pullY, pullX); // 0 = droite, PI/2 = haut
+      const meters = clamp(pullDist * 0.34, 6, 48);
+      const dX = Math.sin(angle) * meters; // avant/arrière terrain (+X = haut)
+      const dY = Math.cos(angle) * meters; // gauche/droite terrain (+Y = droite)
       return {
-        x: clamp(owner.x + worldDx * gain, -HALF_L + 2, HALF_L + 1),
-        y: clamp(owner.y + worldDy * gain, -HALF_W + 1, HALF_W - 1),
+        x: clamp(owner.x + dX, -HALF_L + 2, HALF_L + 1),
+        y: clamp(owner.y + dY, -HALF_W + 1, HALF_W - 1),
       };
     }
 
@@ -998,7 +1001,7 @@
       const dx = pt.sx - pt.startX, dy = pt.sy - pt.startY;
       if (Math.hypot(dx, dy) > 20) game.pendingPass = null;
 
-      if (dy > 18 && Math.abs(dy) > Math.abs(dx) * 0.6) {
+      if (dy > 18 && Math.abs(dy) > Math.abs(dx) * 0.55) {
         if (!game.slingshot || game.slingshot.pointerId === e.pointerId) {
           game.slingshot = { pointerId: e.pointerId, startX: pt.startX, startY: pt.startY, dx, dy, lob: game.slingshot?.lob || false };
         }
@@ -1034,7 +1037,6 @@
           if (mate) {
             game.pendingPass = { mateId: mate.id, timer: PASS_CONFIRM_WINDOW_SEC };
           } else {
-            // Tap dans le vide => Stop / Repartir
             owner.stopped = !owner.stopped;
             if (owner.stopped) reportTutoAction('STOP');
           }
