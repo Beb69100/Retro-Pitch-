@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#071d12" />
-  <title>Pitch Wave v14 — Appel Swipe, Une-Deux & Vestiaire</title>
+  <title>Pitch Wave v15 — Accueil, Tutoriel & Match</title>
   <style>
     :root {
       --bg: #05120c;
@@ -44,6 +44,46 @@
       border-radius: 14px; overflow: hidden; border: 1px solid var(--border);
     }
     canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+    /* Écran d'accueil & Tutoriel */
+    .home-screen, .tuto-screen {
+      position: absolute; inset: 0;
+      background: radial-gradient(circle at 50% 20%, #125232 0%, #061810 70%);
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      gap: 16px; padding: 22px; z-index: 15; text-align: center;
+    }
+    .home-screen.open, .tuto-screen.open { display: flex; }
+    .logo-title {
+      font-size: 30px; font-weight: 950; letter-spacing: 0.6px; margin: 0;
+      text-shadow: 0 4px 18px rgba(0,0,0,0.6);
+    }
+    .logo-sub { margin: -8px 0 6px; font-size: 12px; color: var(--muted); }
+    .home-menu {
+      width: 100%; max-width: 280px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .home-btn {
+      width: 100%; padding: 13px 16px; border-radius: 12px;
+      font-size: 14px; font-weight: 800; cursor: pointer;
+      border: 1px solid var(--border); background: rgba(255,255,255,0.09); color: var(--text);
+    }
+    .home-btn.primary {
+      background: var(--accent); color: #052011; border: none;
+    }
+    .home-btn.disabled {
+      opacity: 0.42; cursor: not-allowed; filter: grayscale(0.4);
+    }
+    .tuto-list {
+      width: 100%; max-width: 340px; text-align: left;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;
+    }
+    .tuto-item {
+      display: flex; justify-content: space-between; gap: 8px;
+      padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,0.07);
+    }
+    .tuto-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .tuto-item strong { color: var(--accent); white-space: nowrap; }
+
     .sim-card {
       position: absolute; left: 10px; right: 10px; top: 50%; transform: translateY(-50%);
       background: rgba(6, 19, 13, 0.94); border: 1px solid rgba(251, 113, 133, 0.6);
@@ -149,7 +189,7 @@
   <div class="app">
     <div class="hud">
       <div>
-        <span class="badge" id="stateBadge">PRE_MATCH</span>
+        <span class="badge" id="stateBadge">ACCUEIL</span>
         <span class="badge" id="halfBadge">MT1</span>
       </div>
       <div class="score" id="scoreText">0 - 0</div>
@@ -160,6 +200,35 @@
     </div>
 
     <div class="stage">
+      <!-- Écran d'accueil -->
+      <div class="home-screen open" id="homeScreen">
+        <h1 class="logo-title">PITCH WAVE</h1>
+        <p class="logo-sub">Football tactique mobile · Vagues offensives</p>
+        <div class="home-menu">
+          <button class="home-btn primary" id="quickMatchBtn">Match rapide</button>
+          <button class="home-btn disabled" disabled title="Bientôt disponible">Carrière (bientôt)</button>
+          <button class="home-btn" id="openTutoBtn">Tutoriel</button>
+        </div>
+      </div>
+
+      <!-- Écran Tutoriel -->
+      <div class="tuto-screen" id="tutoScreen">
+        <h2 style="margin:0;">Tutoriel des contrôles</h2>
+        <div class="tuto-list">
+          <div class="tuto-item"><strong>Tap coéquipier</strong><span>Passe rasante précise</span></div>
+          <div class="tuto-item"><strong>Double-tap coéquipier</strong><span>Passe lobée (par-dessus la défense)</span></div>
+          <div class="tuto-item"><strong>Swipe court haut (coéquipier)</strong><span>Lance son appel en profondeur</span></div>
+          <div class="tuto-item"><strong>Maintien porteur + 2e doigt double-tap</strong><span>Une-deux (le passeur prend l'espace)</span></div>
+          <div class="tuto-item"><strong>Swipe vers le but</strong><span>Tir ciblé (plus fort = plus risqué)</span></div>
+          <div class="tuto-item"><strong>Swipe gauche / droite</strong><span>Crochet / dribble court</span></div>
+          <div class="tuto-item"><strong>Slingshot (tirer en arrière)</strong><span>Passe en profondeur</span></div>
+          <div class="tuto-item"><strong>2e tap maintenu (vide)</strong><span>Sprint du porteur</span></div>
+        </div>
+        <div class="home-menu">
+          <button class="home-btn primary" id="tutoBackBtn">Retour à l'accueil</button>
+        </div>
+      </div>
+
       <div class="sim-card" id="simCard">
         <div class="sim-top">
           <span id="simTag">PHASE DÉFENSIVE SIMULÉE</span>
@@ -208,10 +277,11 @@
         </div>
       </div>
 
-      <div class="overlay open" id="overlay">
+      <!-- Écran de sélection des équipes / mi-temps / fin -->
+      <div class="overlay" id="overlay">
         <div style="width:100%; display:flex; justify-content:space-between; align-items:center;">
           <h2 id="ovTitle" style="margin:0; font-size:16px;">Sélection des équipes</h2>
-          <span class="badge">2 effectifs</span>
+          <button id="ovBackHomeBtn" style="flex:0; min-width:74px; padding:5px 8px;">← Accueil</button>
         </div>
 
         <div class="select-grid" id="selectGrid">
@@ -230,9 +300,6 @@
           <div class="squad-box" id="awayRosterBox"></div>
         </div>
 
-        <p id="ovDesc" style="margin:0; font-size:10px; color:var(--muted); line-height:1.35;">
-          Tap coéquipier (2e tap = Lob) · Swipe court haut sur coéquipier = Appel · Maintien porteur + 2e doigt double-tap = Une-deux · Swipe but = Tir · Slingshot = Profondeur
-        </p>
         <button class="primary" id="ovBtn" style="width:100%;">Coup d'envoi</button>
       </div>
     </div>
@@ -423,7 +490,7 @@
     }
 
     const game = {
-      state: 'PRE_MATCH',
+      state: 'HOME', // HOME | PRE_MATCH | SET_PIECE | WAVE_ATTACK | SIM_DEFENSE | HALF_TIME | FULL_TIME
       half: 1, halfDuration: 90, elapsed: 0,
       wave: 0, waveTime: 0, waveMax: 24,
       simTimer: 0, simDuration: 2.1, simOutcome: null, simStartMinute: 0,
@@ -494,6 +561,22 @@
       const outfield = game.away.filter((p) => p.role !== 'GK').map((p) => p.x).sort((a, b) => a - b);
       const secondLast = outfield.length >= 2 ? outfield[outfield.length - 2] : (outfield[0] ?? 35);
       return Math.max(0, secondLast);
+    }
+
+    function showHomeScreen() {
+      closePauseMenu();
+      document.getElementById('tacticsDrawer').classList.remove('open');
+      document.getElementById('overlay').classList.remove('open');
+      document.getElementById('tutoScreen').classList.remove('open');
+      document.getElementById('homeScreen').classList.add('open');
+      game.state = 'HOME';
+    }
+
+    function openTeamSelect() {
+      document.getElementById('homeScreen').classList.remove('open');
+      document.getElementById('tutoScreen').classList.remove('open');
+      game.state = 'PRE_MATCH';
+      openOverlay('PRE_MATCH');
     }
 
     function applyKickOffPlacement() {
@@ -651,7 +734,7 @@
     }
 
     function openOverlay(mode) {
-      sfx.whistle(true);
+      if (mode !== 'PRE_MATCH') sfx.whistle(true);
       const ov = document.getElementById('overlay');
       const title = document.getElementById('ovTitle');
       const btn = document.getElementById('ovBtn');
@@ -690,16 +773,8 @@
       startHalf(1);
     }
 
-    function goHomeScreen() {
-      closePauseMenu();
-      game.state = 'PRE_MATCH'; game.score = { home: 0, away: 0 }; game.wave = 0; game.elapsed = 0;
-      game.homeSquad = buildSquadFromPreset(game.homeTeamId, 'home');
-      game.awaySquad = buildSquadFromPreset(game.awayTeamId, 'away');
-      openOverlay('PRE_MATCH');
-    }
-
     function openPauseMenu() {
-      if (['PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) return;
+      if (['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) return;
       game.paused = true;
       document.getElementById('pauseMenu').classList.add('open');
     }
@@ -780,7 +855,7 @@
 
     function step(dt) {
       game.netShake = Math.max(0, game.netShake - dt * 2.5);
-      if (game.paused || ['PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) return;
+      if (game.paused || ['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) return;
 
       if (game.pendingPass) {
         game.pendingPass.timer -= dt;
@@ -1146,7 +1221,7 @@
 
       document.getElementById('clockText').textContent = `${getMinute()}'`;
       document.getElementById('scoreText').textContent = `${game.score.home} - ${game.score.away}`;
-      document.getElementById('stateBadge').textContent = game.state;
+      document.getElementById('stateBadge').textContent = game.state === 'HOME' ? 'ACCUEIL' : game.state;
       document.getElementById('halfBadge').textContent = `MT${game.half}`;
       document.getElementById('waveBadge').textContent = `V${game.wave}`;
     }
@@ -1233,7 +1308,6 @@
       const len = Math.hypot(dx, dy);
       const owner = game.home.find((m) => m.id === game.ball.ownerId);
 
-      // Swipe court vers le haut sur un coéquipier => appel en profondeur sans passe
       if (pt.runCandidateId && dy < -16 && len < 78) {
         const mate = game.home.find((m) => m.id === pt.runCandidateId);
         if (mate) {
@@ -1353,6 +1427,15 @@
     buildFormRow('awayFormRow', 'away', 'active-away');
     syncFormationButtons(); renderTeamPicker();
 
+    // Navigation écran d'accueil / tuto
+    document.getElementById('quickMatchBtn').onclick = () => openTeamSelect();
+    document.getElementById('openTutoBtn').onclick = () => {
+      document.getElementById('homeScreen').classList.remove('open');
+      document.getElementById('tutoScreen').classList.add('open');
+    };
+    document.getElementById('tutoBackBtn').onclick = () => showHomeScreen();
+    document.getElementById('ovBackHomeBtn').onclick = () => showHomeScreen();
+
     document.getElementById('homeStratBtn').onclick = () => openStratMenu('home');
     document.getElementById('awayStratBtn').onclick = () => openStratMenu('away');
     document.getElementById('pauseBtn').onclick = () => openPauseMenu();
@@ -1376,7 +1459,7 @@
       renderTacticsDrawer();
     };
     document.getElementById('restartMatchBtn').onclick = () => restartFullMatch();
-    document.getElementById('homeScreenBtn').onclick = () => goHomeScreen();
+    document.getElementById('homeScreenBtn').onclick = () => showHomeScreen();
     document.getElementById('soundToggleBtn').onclick = (e) => {
       sfx.enabled = !sfx.enabled;
       e.currentTarget.textContent = `Son stade : ${sfx.enabled ? 'ON' : 'OFF'}`;
