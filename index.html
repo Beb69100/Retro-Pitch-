@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#071d12" />
-  <title>Pitch Wave v7 — Joueurs, Lob & Simu DEF</title>
+  <title>Pitch Wave v8 — Lob, Anim, Hors-Jeu & Menu</title>
   <style>
     :root {
       --bg: #05120c;
@@ -14,6 +14,7 @@
       --muted: #9eb8a8;
       --accent: #38d977;
       --danger: #fb7185;
+      --warn: #facc15;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
     html, body {
@@ -45,13 +46,15 @@
     canvas { display: block; width: 100%; height: 100%; touch-action: none; }
     .sim-card {
       position: absolute; left: 10px; right: 10px; top: 50%; transform: translateY(-50%);
-      background: rgba(6, 19, 13, 0.92); border: 1px solid rgba(251, 113, 133, 0.55);
+      background: rgba(6, 19, 13, 0.94); border: 1px solid rgba(251, 113, 133, 0.6);
       border-radius: 12px; padding: 12px 14px; text-align: center;
       display: none; flex-direction: column; gap: 6px; z-index: 6; pointer-events: none;
       box-shadow: 0 12px 30px rgba(0,0,0,0.55);
     }
     .sim-card.show { display: flex; }
+    .sim-card.offside { border-color: rgba(250, 204, 21, 0.75); }
     .sim-top { display: flex; justify-content: space-between; font-size: 11px; color: #fda4af; font-weight: 800; }
+    .sim-card.offside .sim-top { color: #fde047; }
     .sim-line { font-size: 14px; font-weight: 800; color: #fff; }
     .sim-bar { height: 5px; border-radius: 999px; background: rgba(255,255,255,0.14); overflow: hidden; }
     .sim-bar > i { display: block; height: 100%; background: var(--danger); width: 0%; transition: width 0.08s linear; }
@@ -62,6 +65,7 @@
     }
     .goal-flash.show { display: flex; }
     .panel {
+      position: relative;
       background: var(--panel); border: 1px solid var(--border);
       border-radius: 10px; padding: 5px; display: flex; flex-direction: column; gap: 4px;
     }
@@ -76,6 +80,15 @@
     button.active { background: rgba(56,217,119,0.24); border-color: var(--accent); color: #c7fae0; }
     button.active-away { background: rgba(251,113,133,0.24); border-color: var(--danger); color: #fecdd3; }
     button.primary { background: var(--accent); color: #052011; border: none; font-size: 12px; }
+    .strat-menu {
+      position: absolute; left: 6px; right: 6px; bottom: 42px;
+      background: rgba(7, 22, 15, 0.98); border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 10px; padding: 6px; display: none; flex-direction: column; gap: 4px;
+      z-index: 12; box-shadow: 0 -8px 24px rgba(0,0,0,0.55);
+    }
+    .strat-menu.open { display: flex; }
+    .strat-menu-title { font-size: 10px; font-weight: 800; color: var(--muted); padding: 0 4px; }
+    .strat-options { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
     .overlay {
       position: absolute; inset: 0; background: rgba(5, 15, 10, 0.92);
       display: none; flex-direction: column; align-items: center; justify-content: center;
@@ -102,7 +115,7 @@
     <div class="stage">
       <div class="sim-card" id="simCard">
         <div class="sim-top">
-          <span>PHASE DÉFENSIVE SIMULÉE</span>
+          <span id="simTag">PHASE DÉFENSIVE SIMULÉE</span>
           <span id="simClock">+0'</span>
         </div>
         <div class="sim-line" id="simLine">Pressing adverse...</div>
@@ -124,11 +137,15 @@
     </div>
 
     <div class="panel">
+      <div class="strat-menu" id="stratMenu">
+        <div class="strat-menu-title" id="stratMenuTitle">Stratégie LOC</div>
+        <div class="strat-options" id="stratOptions"></div>
+      </div>
       <div class="row" id="homeFormRow"><span class="lbl">LOC</span></div>
       <div class="row" id="awayFormRow"><span class="lbl">VIS</span></div>
       <div class="row">
-        <button id="homeStratBtn">LOC: Équilibré</button>
-        <button id="awayStratBtn">VIS: Pressing haut</button>
+        <button id="homeStratBtn">LOC: Équilibré ▾</button>
+        <button id="awayStratBtn">VIS: Pressing haut ▾</button>
         <button id="pauseBtn">Pause</button>
       </div>
     </div>
@@ -178,8 +195,10 @@
         role,
         x: side === 'home' ? -25 : 25,
         y: ((i % 5) - 2) * 10,
+        vx: 0, vy: 0,
         facing: side === 'home' ? 0 : Math.PI,
         stride: i * 1.4,
+        kickTimer: 0,
         stamina: 100,
         dribbleBoost: 0,
         sprintHeld: false,
@@ -197,7 +216,7 @@
       waveTime: 0,
       waveMax: 24,
       simTimer: 0,
-      simDuration: 2.2,
+      simDuration: 2.1,
       simOutcome: null,
       simStartMinute: 0,
       goalPause: 0,
@@ -206,19 +225,23 @@
       awayFormation: '442',
       homeStratIdx: 1,
       awayStratIdx: 2,
+      stratMenuSide: null,
       paused: false,
       score: { home: 0, away: 0 },
       home: makeTeam('home'),
       away: makeTeam('away'),
       ball: {
         x: 0, y: 0, z: 0,
-        vx: 0, vy: 0, vz: 0,
+        startX: 0, startY: 0,
+        targetX: 0, targetY: 0,
+        vx: 0, vy: 0,
         ownerId: null, ownerTeam: null,
         targetPlayerId: null,
         mode: 'NONE', // PASS | LOB | THROUGH | SHOT
         flightTime: 0,
         flightDur: 0.6,
         lobApex: 0,
+        trail: [],
       },
       gkDiveY: 0,
       netShake: 0,
@@ -260,7 +283,7 @@
       const f = getFieldRect();
       return {
         sx: f.fx + ((y + HALF_W) / (HALF_W * 2)) * f.fw,
-        sy: f.fy + ((HALF_L - x) / (HALF_L * 2)) * f.fh - z * 2.8,
+        sy: f.fy + ((HALF_L - x) / (HALF_L * 2)) * f.fh - z * 4.4,
       };
     }
 
@@ -276,6 +299,13 @@
       return Math.min(90, Math.floor(((game.half - 1) * 90) + (game.elapsed / game.halfDuration) * 45));
     }
 
+    // Ligne de hors-jeu adverse : avant-dernier défenseur (hors GK)
+    function computeOffsideLineX() {
+      const outfield = game.away.filter((p) => p.role !== 'GK').map((p) => p.x).sort((a, b) => a - b);
+      const secondLast = outfield.length >= 2 ? outfield[outfield.length - 2] : (outfield[0] ?? 35);
+      return Math.max(0, secondLast);
+    }
+
     function applyKickOffPlacement() {
       const homeSlots = [
         [-49, 0], [-33, -21], [-36, -8], [-36, 8], [-33, 21],
@@ -287,26 +317,16 @@
       ];
       game.home.forEach((p, i) => { p.x = homeSlots[i][0]; p.y = homeSlots[i][1]; p.graceTimer = 1.2; p.contactTimer = 0; });
       game.away.forEach((p, i) => { p.x = awaySlots[i][0]; p.y = awaySlots[i][1]; });
-      game.ball.x = -1.4; game.ball.y = 0; game.ball.z = 0;
-      game.ball.vx = 0; game.ball.vy = 0; game.ball.vz = 0;
-      game.ball.ownerId = game.home[9].id;
-      game.ball.ownerTeam = 'home';
-      game.ball.mode = 'NONE';
-      game.kickOffWaiting = true;
-      game.state = 'SET_PIECE';
+      game.ball.x = -1.4; game.ball.y = 0; game.ball.z = 0; game.ball.trail = [];
+      game.ball.ownerId = game.home[9].id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE';
+      game.kickOffWaiting = true; game.state = 'SET_PIECE';
     }
 
     function startWave(isKickOff = false) {
-      game.wave += 1;
-      game.waveTime = 0;
-      game.gkDiveY = 0;
-      game.ball.z = 0; game.ball.vz = 0;
-      game.ball.mode = 'NONE';
-      document.getElementById('simCard').classList.remove('show');
-      if (isKickOff) {
-        applyKickOffPlacement();
-        return;
-      }
+      game.wave += 1; game.waveTime = 0; game.gkDiveY = 0;
+      game.ball.z = 0; game.ball.trail = []; game.ball.mode = 'NONE';
+      document.getElementById('simCard').classList.remove('show', 'offside');
+      if (isKickOff) { applyKickOffPlacement(); return; }
       game.kickOffWaiting = false;
       const starts = [
         { x: -14, y: -12, owner: 5 },
@@ -318,23 +338,34 @@
       game.home.forEach((p, i) => {
         p.x = clamp(shape[i][0] + 6, -49, 38);
         p.y = shape[i][1];
-        p.graceTimer = 1.1;
-        p.contactTimer = 0;
+        p.graceTimer = 1.1; p.contactTimer = 0;
       });
       const carrier = game.home[s.owner];
       carrier.x = s.x; carrier.y = s.y;
       game.ball.x = s.x; game.ball.y = s.y;
-      game.ball.ownerId = carrier.id;
-      game.ball.ownerTeam = 'home';
+      game.ball.ownerId = carrier.id; game.ball.ownerTeam = 'home';
       game.state = 'WAVE_ATTACK';
+    }
+
+    function triggerOffside() {
+      game.state = 'SIM_DEFENSE';
+      game.simTimer = 1.45;
+      game.simDuration = 1.45;
+      game.simStartMinute = getMinute();
+      game.simOutcome = 'OFFSIDE';
+      game.ball.ownerId = null; game.ball.ownerTeam = 'away'; game.ball.trail = [];
+      const card = document.getElementById('simCard');
+      card.classList.add('show', 'offside');
+      document.getElementById('simTag').textContent = 'COUP FRANC · HORS-JEU';
+      document.getElementById('simLine').textContent = 'Appel trop tôt derrière la ligne défensive';
     }
 
     function simDefense() {
       game.state = 'SIM_DEFENSE';
+      game.simDuration = 2.1;
       game.simTimer = game.simDuration;
       game.simStartMinute = getMinute();
-      game.ball.ownerId = null;
-      game.ball.ownerTeam = 'away';
+      game.ball.ownerId = null; game.ball.ownerTeam = 'away'; game.ball.trail = [];
       const homeStrat = STRATEGIES[game.homeStratIdx];
       const awayStrat = STRATEGIES[game.awayStratIdx];
       const defBonus = homeStrat.defBonus + (game.homeFormation === '541' ? 8 : game.homeFormation === '532' ? 5 : 0);
@@ -342,32 +373,44 @@
       const probGoal = clamp(0.12 - defBonus * 0.004 + attBonus * 0.01, 0.02, 0.28);
       game.home.forEach((p, i) => { if (i > 0) p.stamina = clamp(p.stamina - 1.8, 20, 100); });
       game.simOutcome = Math.random() < probGoal ? 'GOAL' : (Math.random() < 0.45 ? 'SAVE' : 'RECOVER');
-      document.getElementById('simCard').classList.add('show');
+      const card = document.getElementById('simCard');
+      card.classList.remove('offside');
+      card.classList.add('show');
+      document.getElementById('simTag').textContent = 'PHASE DÉFENSIVE SIMULÉE';
     }
 
     function doPassTo(mate, mode = 'PASS') {
       if (!mate || game.ball.ownerTeam !== 'home') return;
       const owner = game.home.find((p) => p.id === game.ball.ownerId);
       if (!owner || mate.id === owner.id) return;
+
+      // Vérification hors-jeu au moment de la passe
+      const offsideX = computeOffsideLineX();
+      const isOffside = mate.x > offsideX + 1.2 && mate.x > game.ball.x + 1.5;
+
       game.kickOffWaiting = false;
       game.state = 'WAVE_ATTACK';
-      const lead = mode === 'THROUGH' ? 16 : mode === 'LOB' ? 10 : 0;
+      const lead = mode === 'THROUGH' ? 16 : mode === 'LOB' ? 11 : 0;
       const tx = clamp(mate.x + lead, -44, 47);
       const ty = clamp(mate.y, -31, 31);
-      const dx = tx - game.ball.x;
-      const dy = ty - game.ball.y;
+      const dx = tx - game.ball.x, dy = ty - game.ball.y;
       const d = Math.max(1, Math.hypot(dx, dy));
-      const spd = mode === 'THROUGH' ? 76 : mode === 'LOB' ? 62 : 60;
-      game.ball.ownerId = null;
-      game.ball.ownerTeam = null;
+      const spd = mode === 'THROUGH' ? 76 : mode === 'LOB' ? 58 : 60;
+
+      owner.kickTimer = 0.28;
+      owner.facing = Math.atan2(dy, dx);
+
+      game.ball.ownerId = null; game.ball.ownerTeam = null;
       game.ball.targetPlayerId = mate.id;
       game.ball.mode = mode;
-      game.ball.vx = (dx / d) * spd;
-      game.ball.vy = (dy / d) * spd;
+      game.ball.startX = game.ball.x; game.ball.startY = game.ball.y;
+      game.ball.targetX = tx; game.ball.targetY = ty;
+      game.ball.vx = (dx / d) * spd; game.ball.vy = (dy / d) * spd;
       game.ball.flightTime = 0;
-      game.ball.flightDur = clamp(d / spd, 0.25, 1.25);
-      game.ball.lobApex = mode === 'LOB' ? clamp(d * 0.34, 7, 16) : 0;
-      owner.facing = Math.atan2(dy, dx);
+      game.ball.flightDur = clamp(d / spd, 0.35, 1.35);
+      game.ball.lobApex = mode === 'LOB' ? clamp(d * 0.45, 12, 24) : 0;
+      game.ball.trail = [];
+      game.ball.pendingOffside = isOffside;
     }
 
     function doShot(aimY, power = 0.9) {
@@ -379,17 +422,21 @@
       const targetY = clamp(aimY, -GOAL_HALF_W + 0.8, GOAL_HALF_W - 0.8);
       const gk = game.away[0];
       game.gkDiveY = clamp(targetY * 0.55 + (Math.random() - 0.5) * 4.8, -4.8, 4.8);
-      const dx = (HALF_L + 3.2) - game.ball.x;
-      const dy = targetY - game.ball.y;
+      const dx = (HALF_L + 3.2) - game.ball.x, dy = targetY - game.ball.y;
       const d = Math.max(1, Math.hypot(dx, dy));
-      const spd = 92 + power * 28;
-      game.ball.ownerId = null;
-      game.ball.ownerTeam = null;
-      game.ball.mode = 'SHOT';
-      game.ball.vx = (dx / d) * spd;
-      game.ball.vy = (dy / d) * spd;
-      game.ball.lobApex = 2.5;
+      const spd = 94 + power * 28;
+      owner.kickTimer = 0.34;
       owner.facing = Math.atan2(dy, dx);
+      game.ball.ownerId = null; game.ball.ownerTeam = null;
+      game.ball.mode = 'SHOT';
+      game.ball.startX = game.ball.x; game.ball.startY = game.ball.y;
+      game.ball.targetX = HALF_L + 3.2; game.ball.targetY = targetY;
+      game.ball.vx = (dx / d) * spd; game.ball.vy = (dy / d) * spd;
+      game.ball.flightTime = 0;
+      game.ball.flightDur = clamp(d / spd, 0.25, 1.0);
+      game.ball.lobApex = 4.5;
+      game.ball.trail = [];
+      game.ball.pendingOffside = false;
     }
 
     function doDribble(dirY) {
@@ -400,6 +447,7 @@
       owner.y = clamp(owner.y + dirY * 3.2, -31, 31);
       owner.x = clamp(owner.x + 2.4, -45, 46);
       owner.dribbleBoost = 0.35;
+      owner.kickTimer = 0.18;
       owner.contactTimer = 0;
     }
 
@@ -407,8 +455,7 @@
       game.score.home += 1;
       game.goalPause = 1.1;
       game.netShake = 1.0;
-      game.ball.ownerId = null;
-      game.ball.vx = 0; game.ball.vy = 0; game.ball.z = 0;
+      game.ball.ownerId = null; game.ball.vx = 0; game.ball.vy = 0; game.ball.z = 0; game.ball.trail = [];
       const el = document.getElementById('goalFlash');
       el.classList.add('show');
       setTimeout(() => el.classList.remove('show'), 950);
@@ -426,8 +473,7 @@
     }
 
     function startHalf(n) {
-      game.half = n;
-      game.elapsed = 0;
+      game.half = n; game.elapsed = 0;
       game.home.forEach((p) => { p.stamina = clamp(p.stamina + 20, 0, 100); });
       document.getElementById('overlay').classList.remove('open');
       startWave(true);
@@ -463,7 +509,6 @@
         return;
       }
 
-      // Le chrono défile pendant la simulation défensive
       game.elapsed += dt;
       if (game.elapsed >= game.halfDuration) {
         game.state = game.half === 1 ? 'HALF_TIME' : 'FULL_TIME';
@@ -473,16 +518,24 @@
 
       if (game.state === 'SIM_DEFENSE') {
         game.simTimer -= dt;
-        const progress = clamp(1 - game.simTimer / game.simDuration, 0, 1);
+        const progress = clamp(1 - game.simTimer / Math.max(0.1, game.simDuration), 0, 1);
         document.getElementById('simBar').style.width = `${progress * 100}%`;
         const deltaMin = Math.max(1, getMinute() - game.simStartMinute);
         document.getElementById('simClock').textContent = `+${deltaMin}'`;
         const lineEl = document.getElementById('simLine');
-        if (progress < 0.38) lineEl.textContent = 'Transition adverse · Bloc en coulissage...';
-        else if (progress < 0.75) lineEl.textContent = 'Approche de la surface · Duel défensif...';
-        else if (game.simOutcome === 'GOAL') lineEl.textContent = 'Frappe adverse cadrée · But encaissé !';
-        else if (game.simOutcome === 'SAVE') lineEl.textContent = 'Arrêt du gardien · Relance propre';
-        else lineEl.textContent = 'Interception de la ligne arrière · Vague suivante';
+        if (game.simOutcome === 'OFFSIDE') {
+          lineEl.textContent = 'Drapeau levé · Dégagement adverse';
+        } else if (progress < 0.38) {
+          lineEl.textContent = 'Transition adverse · Bloc en coulissage...';
+        } else if (progress < 0.75) {
+          lineEl.textContent = 'Approche de la surface · Duel défensif...';
+        } else if (game.simOutcome === 'GOAL') {
+          lineEl.textContent = 'Frappe adverse cadrée · But encaissé !';
+        } else if (game.simOutcome === 'SAVE') {
+          lineEl.textContent = 'Arrêt du gardien · Relance propre';
+        } else {
+          lineEl.textContent = 'Interception de la ligne arrière · Vague suivante';
+        }
 
         if (game.simTimer <= 0) {
           if (game.simOutcome === 'GOAL') game.score.away += 1;
@@ -501,12 +554,13 @@
       game.home.forEach((p, i) => {
         p.dribbleBoost = Math.max(0, p.dribbleBoost - dt);
         p.graceTimer = Math.max(0, p.graceTimer - dt);
+        p.kickTimer = Math.max(0, p.kickTimer - dt);
         const prevX = p.x, prevY = p.y;
         if (owner && p.id === owner.id) {
-          const sprintMult = p.sprintHeld ? 1.75 : 1.0;
+          const sprintMult = p.sprintHeld ? 1.85 : 1.0;
           p.x = clamp(p.x + (7.5 * sprintMult + p.dribbleBoost * 10) * dt, -44, 46);
           p.facing = 0;
-          p.stride += dt * 11 * sprintMult;
+          p.stride += dt * 13 * sprintMult;
           if (p.sprintHeld) p.stamina = clamp(p.stamina - 3.5 * dt, 20, 100);
           return;
         }
@@ -514,12 +568,12 @@
         const [bx, by] = shape[i];
         const tx = i === 0 ? bx : clamp(bx + game.ball.x * 0.28 + homeStrat.lineShift * 0.35, -44, 46);
         const ty = i === 0 ? clamp(game.ball.y * 0.25, -4, 4) : clamp(by + game.ball.y * 0.25, -31, 31);
-        p.x += (tx - p.x) * Math.min(1, dt * 2.5);
-        p.y += (ty - p.y) * Math.min(1, dt * 2.5);
+        p.x += (tx - p.x) * Math.min(1, dt * 2.6);
+        p.y += (ty - p.y) * Math.min(1, dt * 2.6);
         const moved = Math.hypot(p.x - prevX, p.y - prevY);
         if (moved > 0.01) {
           p.facing = Math.atan2(p.y - prevY, p.x - prevX);
-          p.stride += moved * 1.4;
+          p.stride += moved * 1.6;
         }
         if (i > 0) p.stamina = clamp(p.stamina - 0.35 * dt, 20, 100);
       });
@@ -532,6 +586,7 @@
       });
 
       game.away.forEach((p, i) => {
+        p.kickTimer = Math.max(0, p.kickTimer - dt);
         const prevX = p.x, prevY = p.y;
         if (i === 0) {
           p.x = HALF_L - 1.6;
@@ -557,22 +612,20 @@
         const moved = Math.hypot(p.x - prevX, p.y - prevY);
         if (moved > 0.01) {
           p.facing = Math.atan2(p.y - prevY, p.x - prevX);
-          p.stride += moved * 1.4;
+          p.stride += moved * 1.6;
         }
       });
 
       resolvePlayerCollisions();
 
       if (owner) {
-        game.ball.x = owner.x;
-        game.ball.y = owner.y;
-        game.ball.z = 0;
+        game.ball.x = owner.x; game.ball.y = owner.y; game.ball.z = 0; game.ball.trail = [];
         if (owner.graceTimer <= 0) {
           for (const opp of game.away) {
             if (opp.role === 'GK') continue;
             if (distPt(opp.x, opp.y, owner.x, owner.y) < PLAYER_RADIUS * 2.15 && owner.dribbleBoost <= 0 && !owner.sprintHeld) {
               owner.contactTimer += dt;
-              if (owner.contactTimer > 0.65) { simDefense(); return; }
+              if (owner.contactTimer > 0.65) { opp.kickTimer = 0.25; simDefense(); return; }
             }
           }
         }
@@ -583,14 +636,16 @@
           game.ball.flightTime += dt;
           const t = clamp(game.ball.flightTime / Math.max(0.01, game.ball.flightDur), 0, 1);
           game.ball.z = Math.sin(t * Math.PI) * game.ball.lobApex;
+          game.ball.trail.push({ x: game.ball.x, y: game.ball.y, z: game.ball.z });
+          if (game.ball.trail.length > 26) game.ball.trail.shift();
         } else {
-          game.ball.z = Math.max(0, game.ball.z - 25 * dt);
+          game.ball.z = Math.max(0, game.ball.z - 35 * dt);
         }
 
         if (game.ball.mode !== 'LOB') {
           for (const opp of game.away) {
             if (opp.role === 'GK') continue;
-            if (distPt(game.ball.x, game.ball.y, opp.x, opp.y) < 2.1) { simDefense(); return; }
+            if (distPt(game.ball.x, game.ball.y, opp.x, opp.y) < 2.1) { opp.kickTimer = 0.25; simDefense(); return; }
           }
         }
 
@@ -608,14 +663,12 @@
           }
         } else {
           const target = game.home.find((p) => p.id === game.ball.targetPlayerId);
-          const catchDist = game.ball.mode === 'LOB' ? 7.2 : 5.4;
-          if (target && distPt(game.ball.x, game.ball.y, target.x, target.y) < catchDist && game.ball.z < 8.5) {
-            game.ball.ownerId = target.id;
-            game.ball.ownerTeam = 'home';
-            game.ball.mode = 'NONE';
-            game.ball.z = 0;
-            target.graceTimer = 0.85;
-            target.contactTimer = 0;
+          const catchDist = game.ball.mode === 'LOB' ? 7.5 : 5.4;
+          if (target && distPt(game.ball.x, game.ball.y, target.x, target.y) < catchDist && game.ball.z < 10) {
+            if (game.ball.pendingOffside) { triggerOffside(); return; }
+            game.ball.ownerId = target.id; game.ball.ownerTeam = 'home';
+            game.ball.mode = 'NONE'; game.ball.z = 0; game.ball.trail = [];
+            target.graceTimer = 0.85; target.contactTimer = 0;
           } else if (Math.abs(game.ball.x) > HALF_L || Math.abs(game.ball.y) > HALF_W) {
             simDefense();
           }
@@ -659,48 +712,44 @@
 
     function drawPlayerFigure(p, isHome, isOwner, isSel) {
       const { sx, sy } = toScreen(p.x, p.y);
-      const swing = Math.sin(p.stride) * 3.2;
+      const swing = Math.sin(p.stride) * 3.8;
+      const kickLunge = p.kickTimer > 0 ? Math.sin((p.kickTimer / 0.3) * Math.PI) * 6 : 0;
 
       ctx.save();
       ctx.translate(sx, sy);
 
       // Ombre au sol
-      ctx.fillStyle = 'rgba(0,0,0,0.32)';
-      ctx.beginPath(); ctx.ellipse(0, 6, 9, 4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.beginPath(); ctx.ellipse(0, 6.5, 9.5, 4.2, 0, 0, Math.PI * 2); ctx.fill();
 
-      // Anneau de sélection ou possession
       if (isSel) {
         ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.ellipse(0, 3, 14, 7, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(0, 3, 14.5, 7.2, 0, 0, Math.PI * 2); ctx.stroke();
       }
       if (isOwner) {
-        ctx.strokeStyle = p.sprintHeld ? '#38bdf8' : '#fef08a'; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.ellipse(0, 3, 12, 6, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = p.sprintHeld ? '#38bdf8' : '#fef08a'; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.ellipse(0, 3, 12.5, 6.2, 0, 0, Math.PI * 2); ctx.stroke();
       }
 
-      // Jambes animées
+      // Jambes + mouvement de frappe
       ctx.strokeStyle = isHome ? '#1e3a8a' : '#881337';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.moveTo(-3, 2); ctx.lineTo(-3 - swing * 0.4, 9);
-      ctx.moveTo(3, 2); ctx.lineTo(3 + swing * 0.4, 9);
+      ctx.moveTo(-3, 2); ctx.lineTo(-3 - swing * 0.45, 9.5);
+      ctx.moveTo(3, 2); ctx.lineTo(3 + swing * 0.45 + kickLunge * 0.5, 9.5 - kickLunge * 0.35);
       ctx.stroke();
 
-      // Maillot (épaules)
+      // Maillot
       ctx.fillStyle = p.role === 'GK' ? '#f59e0b' : (isHome ? '#2563eb' : '#e11d48');
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.roundRect(-8, -8, 16, 12, 5);
-      ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(-8.5, -8.5, 17, 12.5, 5); ctx.fill(); ctx.stroke();
 
       // Tête
       ctx.fillStyle = '#fde68a';
-      ctx.beginPath(); ctx.arc(0, -11.5, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, -12, 4.6, 0, Math.PI * 2); ctx.fill();
 
-      // Numéro / rôle court
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 7px sans-serif';
-      ctx.textAlign = 'center';
+      // Numéro
+      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 7.5px sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(String(p.num), 0, 0.5);
 
       ctx.restore();
@@ -716,8 +765,7 @@
         ctx.fillRect(0, i * sh, f.w, sh + 1);
       }
 
-      ctx.strokeStyle = 'rgba(255,255,255,0.78)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.78)'; ctx.lineWidth = 2;
       ctx.strokeRect(f.fx, f.fy, f.fw, f.fh);
 
       const mid = toScreen(0, 0);
@@ -729,11 +777,35 @@
       const pBotL = toScreen(-HALF_L + 16.5, -18), pBotR = toScreen(-HALF_L, 18);
       ctx.strokeRect(pBotL.sx, pBotL.sy, pBotR.sx - pBotL.sx, pBotR.sy - pBotL.sy);
 
+      // Ligne de hors-jeu discrète en phase offensive
+      if (game.state === 'WAVE_ATTACK') {
+        const offX = computeOffsideLineX();
+        const oL = toScreen(offX, -HALF_W), oR = toScreen(offX, HALF_W);
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath(); ctx.moveTo(oL.sx, oL.sy); ctx.lineTo(oR.sx, oR.sy); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
       drawGoalCage(true);
       drawGoalCage(false);
 
       game.away.forEach((p) => drawPlayerFigure(p, false, false, false));
       game.home.forEach((p) => drawPlayerFigure(p, true, p.id === game.ball.ownerId, p.id === game.selectedMateId));
+
+      // Trace parabolique du lob
+      if (game.ball.trail.length > 1) {
+        ctx.strokeStyle = game.ball.mode === 'LOB' ? 'rgba(56, 189, 248, 0.85)' : 'rgba(250, 204, 21, 0.7)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        game.ball.trail.forEach((pt, idx) => {
+          const sp = toScreen(pt.x, pt.y, pt.z);
+          if (idx === 0) ctx.moveTo(sp.sx, sp.sy);
+          else ctx.lineTo(sp.sx, sp.sy);
+        });
+        ctx.stroke();
+      }
 
       if (game.pointer.active && game.pointer.slingshot) {
         const p = game.pointer;
@@ -743,14 +815,15 @@
         ctx.setLineDash([]);
       }
 
-      // Ballon + ombre détachée pour le lob
+      // Ballon + ombre détachée + élévation marquée
       const shadow = toScreen(game.ball.x, game.ball.y, 0);
       const ballPos = toScreen(game.ball.x, game.ball.y, game.ball.z);
-      if (game.ball.z > 0.4) {
-        ctx.fillStyle = 'rgba(0,0,0,0.42)';
-        ctx.beginPath(); ctx.ellipse(shadow.sx, shadow.sy + 4, 6, 3, 0, 0, Math.PI * 2); ctx.fill();
+      if (game.ball.z > 0.3) {
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.beginPath(); ctx.ellipse(shadow.sx, shadow.sy + 4, 7.5, 3.8, 0, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.beginPath(); ctx.arc(ballPos.sx, ballPos.sy, 6.2 + game.ball.z * 0.25, 0, Math.PI * 2);
+      const radius = 6.0 + game.ball.z * 0.32;
+      ctx.beginPath(); ctx.arc(ballPos.sx, ballPos.sy, radius, 0, Math.PI * 2);
       ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
 
       document.getElementById('clockText').textContent = `${getMinute()}'`;
@@ -771,6 +844,7 @@
     }
 
     canvas.addEventListener('pointerdown', (e) => {
+      closeStratMenu();
       const r = canvas.getBoundingClientRect();
       const sx = e.clientX - r.left, sy = e.clientY - r.top;
       const now = performance.now();
@@ -792,15 +866,13 @@
         game.lastTapTime = now;
         game.lastTapMateId = mate ? mate.id : null;
       }
-
       game.pointer = { active: true, id: e.pointerId, startX: sx, startY: sy, nowX: sx, nowY: sy, slingshot: false };
     });
 
     canvas.addEventListener('pointermove', (e) => {
       if (!game.pointer.active || e.pointerId !== game.pointer.id) return;
       const r = canvas.getBoundingClientRect();
-      game.pointer.nowX = e.clientX - r.left;
-      game.pointer.nowY = e.clientY - r.top;
+      game.pointer.nowX = e.clientX - r.left; game.pointer.nowY = e.clientY - r.top;
       if (game.pointer.nowY - game.pointer.startY > 28) game.pointer.slingshot = true;
     });
 
@@ -835,9 +907,43 @@
           doDribble(dx > 0 ? 1 : -1);
         }
       }
-      game.pointer.active = false;
-      game.selectedMateId = null;
+      game.pointer.active = false; game.selectedMateId = null;
     });
+
+    // Menu déroulant de stratégie (LOC / VIS)
+    const stratMenu = document.getElementById('stratMenu');
+    const stratOptions = document.getElementById('stratOptions');
+    function openStratMenu(side) {
+      if (game.stratMenuSide === side && stratMenu.classList.contains('open')) {
+        closeStratMenu();
+        return;
+      }
+      game.stratMenuSide = side;
+      document.getElementById('stratMenuTitle').textContent = side === 'home' ? 'Stratégie LOC' : 'Stratégie VIS';
+      stratOptions.innerHTML = '';
+      const activeIdx = side === 'home' ? game.homeStratIdx : game.awayStratIdx;
+      STRATEGIES.forEach((s, idx) => {
+        const b = document.createElement('button');
+        b.textContent = s.label;
+        if (idx === activeIdx) b.classList.add(side === 'home' ? 'active' : 'active-away');
+        b.onclick = () => {
+          if (side === 'home') {
+            game.homeStratIdx = idx;
+            document.getElementById('homeStratBtn').textContent = `LOC: ${s.label} ▾`;
+          } else {
+            game.awayStratIdx = idx;
+            document.getElementById('awayStratBtn').textContent = `VIS: ${s.label} ▾`;
+          }
+          closeStratMenu();
+        };
+        stratOptions.appendChild(b);
+      });
+      stratMenu.classList.add('open');
+    }
+    function closeStratMenu() {
+      stratMenu.classList.remove('open');
+      game.stratMenuSide = null;
+    }
 
     function buildFormRow(rowId, side, activeClass) {
       const row = document.getElementById(rowId);
@@ -858,14 +964,8 @@
     buildFormRow('homeFormRow', 'home', 'active');
     buildFormRow('awayFormRow', 'away', 'active-away');
 
-    document.getElementById('homeStratBtn').onclick = (e) => {
-      game.homeStratIdx = (game.homeStratIdx + 1) % STRATEGIES.length;
-      e.currentTarget.textContent = `LOC: ${STRATEGIES[game.homeStratIdx].label}`;
-    };
-    document.getElementById('awayStratBtn').onclick = (e) => {
-      game.awayStratIdx = (game.awayStratIdx + 1) % STRATEGIES.length;
-      e.currentTarget.textContent = `VIS: ${STRATEGIES[game.awayStratIdx].label}`;
-    };
+    document.getElementById('homeStratBtn').onclick = () => openStratMenu('home');
+    document.getElementById('awayStratBtn').onclick = () => openStratMenu('away');
     document.getElementById('pauseBtn').onclick = (e) => {
       game.paused = !game.paused;
       e.currentTarget.textContent = game.paused ? 'Reprendre' : 'Pause';
