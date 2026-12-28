@@ -1509,13 +1509,55 @@ function syncSettingsUi() {
 
 function renderTacticsDrawer() {
   document.getElementById('subsLeftBadge').textContent = `${game.homeSquad.bench.length} banc`;
-  const fRow = document.getElementById('drawerFormRow'); fRow.innerHTML = '';
-  FORMATIONS.forEach((f) => { const b = document.createElement('button'); b.textContent = f.label; if (f.id === game.homeFormation) b.classList.add('active'); b.onclick = () => { game.homeFormation = f.id; renderTacticsDrawer(); }; fRow.appendChild(b); });
-  const sRow = document.getElementById('drawerStratRow'); sRow.innerHTML = '';
-  STRATEGIES.forEach((s, idx) => { const b = document.createElement('button'); b.textContent = s.label; if (idx === game.homeStratIdx) b.classList.add('active'); b.onclick = () => { game.homeStratIdx = idx; renderTacticsDrawer(); }; sRow.appendChild(b); });
-  const pList = document.getElementById('pitchSquadList'), bList = document.getElementById('benchSquadList'); pList.innerHTML = ''; bList.innerHTML = '';
-  game.homeSquad.pitch.forEach((p, idx) => { const d = document.createElement('div'); d.className = `sub-item ${game.subPick.pitchIdx === idx ? 'picked' : ''}`; d.innerHTML = `<span>#${p.num} ${p.name}</span><span>${Math.round(p.stamina)}%</span>`; d.onclick = () => { game.subPick.pitchIdx = idx; renderTacticsDrawer(); }; pList.appendChild(d); });
-  game.homeSquad.bench.forEach((p, idx) => { const d = document.createElement('div'); d.className = `sub-item ${game.subPick.benchIdx === idx ? 'picked' : ''}`; d.innerHTML = `<span>#${p.num} ${p.name}</span><span>${Math.round(p.stamina)}%</span>`; d.onclick = () => { game.subPick.benchIdx = idx; renderTacticsDrawer(); }; bList.appendChild(d); });
+  const fRow = document.getElementById('drawerFormRow');
+  fRow.innerHTML = '';
+  FORMATIONS.forEach((f) => {
+    const b = document.createElement('button');
+    b.textContent = f.label;
+    if (f.id === game.homeFormation) b.classList.add('active');
+    b.onclick = () => {
+      game.homeFormation = f.id;
+      applyActiveTeamSize();
+      renderTacticsDrawer();
+    };
+    fRow.appendChild(b);
+  });
+  const sRow = document.getElementById('drawerStratRow');
+  sRow.innerHTML = '';
+  STRATEGIES.forEach((s, idx) => {
+    const b = document.createElement('button');
+    b.textContent = s.label;
+    if (idx === game.homeStratIdx) b.classList.add('active');
+    b.onclick = () => {
+      game.homeStratIdx = idx;
+      renderTacticsDrawer();
+    };
+    sRow.appendChild(b);
+  });
+  const pList = document.getElementById('pitchSquadList');
+  const bList = document.getElementById('benchSquadList');
+  pList.innerHTML = '';
+  bList.innerHTML = '';
+  game.homeSquad.pitch.forEach((p, idx) => {
+    const d = document.createElement('div');
+    d.className = `sub-item ${game.subPick.pitchIdx === idx ? 'picked' : ''}`;
+    d.innerHTML = `<span>#${p.num} ${p.name}</span><span>${Math.round(p.stamina)}%</span>`;
+    d.onclick = () => {
+      game.subPick.pitchIdx = idx;
+      renderTacticsDrawer();
+    };
+    pList.appendChild(d);
+  });
+  game.homeSquad.bench.forEach((p, idx) => {
+    const d = document.createElement('div');
+    d.className = `sub-item ${game.subPick.benchIdx === idx ? 'picked' : ''}`;
+    d.innerHTML = `<span>#${p.num} ${p.name}</span><span>${Math.round(p.stamina)}%</span>`;
+    d.onclick = () => {
+      game.subPick.benchIdx = idx;
+      renderTacticsDrawer();
+    };
+    bList.appendChild(d);
+  });
 }
 
 function resolvePlayerCollisions() {
@@ -2855,12 +2897,21 @@ document.getElementById('resumeBtn').onclick = () => closePauseMenu();
 document.getElementById('openTacticsBtn').onclick = () => openTacticsDrawer();
 document.getElementById('closeTacticsBtn').onclick = () => { document.getElementById('tacticsDrawer').classList.remove('open'); document.getElementById('pauseMenu').classList.add('open'); };
 document.getElementById('applySubBtn').onclick = () => {
-  const { pitchIdx, benchIdx } = game.subPick; if (pitchIdx === null || benchIdx === null) return;
-  const pOut = game.homeSquad.pitch[pitchIdx], pIn = game.homeSquad.bench[benchIdx];
-  pIn.x = pOut.x; pIn.y = pOut.y; pIn.role = pOut.role; pOut.role = 'SUB';
-  game.homeSquad.pitch[pitchIdx] = pIn; game.homeSquad.bench[benchIdx] = pOut;
+  const { pitchIdx, benchIdx } = game.subPick;
+  if (pitchIdx === null || benchIdx === null) return;
+  const pOut = game.homeSquad.pitch[pitchIdx];
+  const pIn = game.homeSquad.bench[benchIdx];
+  pIn.x = pOut.x;
+  pIn.y = pOut.y;
+  pIn.role = pOut.role;
+  pOut.role = 'SUB';
+  pIn.hidden = pOut.hidden;
+  pOut.hidden = false;
+  game.homeSquad.pitch[pitchIdx] = pIn;
+  game.homeSquad.bench[benchIdx] = pOut;
   if (game.ball.ownerId === pOut.id) game.ball.ownerId = pIn.id;
-  game.subPick = { pitchIdx: null, benchIdx: null }; renderTacticsDrawer();
+  game.subPick = { pitchIdx: null, benchIdx: null };
+  renderTacticsDrawer();
 };
 document.getElementById('restartMatchBtn').onclick = () => restartFullMatch();
 document.getElementById('homeScreenBtn').onclick = () => showHomeScreen();
