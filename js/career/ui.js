@@ -22,6 +22,9 @@ import {
   getNextFixture,
   simulateNextCareerMatch,
   startSeason1FromIntro,
+  enterOffseason,
+  confirmNextSeason,
+  getCareerGlobalStats,
   toEngineTeamPayload,
   saveActiveCareer,
 } from './state.js';
@@ -42,12 +45,15 @@ import {
   upgradeInfra,
   computeWeeklyFinance,
 } from './market.js';
+import { EURO_COMPS, getEuroCompMeta, getTableZone } from './europe.js';
+import { isSeasonOver } from './season.js';
 import { loadCareerSlot } from '../storage.js';
 
 let rootEl = null;
 let onPlayMatchCb = null;
 let onCloseCb = null;
 let currentTab = 'HOME'; // HOME | SQUAD | MARKET | TABLE | CLUB
+let tableSubTab = 'LEAGUE'; // LEAGUE | EUROPE | WORLD
 let marketSubTab = 'SEARCH'; // SEARCH | FREE | SELL
 let marketPos = 'ALL';
 let marketQuery = '';
@@ -56,7 +62,7 @@ let selectedSlot = 1;
 let createCountry = 'FRA';
 let createClubId = null;
 let pickSwapIdx = null;
-let view = 'SLOTS'; // SLOTS | CREATE | HUB | REPORT
+let view = 'SLOTS'; // SLOTS | CREATE | HUB | REPORT | OFFSEASON
 
 const TRAIN_LABELS = {
   BALANCED: 'Équilibré',
@@ -67,11 +73,31 @@ const TRAIN_LABELS = {
   REST: 'Repos',
 };
 
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[c]));
+
 const fmtMoney = (n) => {
   const abs = Math.abs(n || 0);
   const sign = (n || 0) < 0 ? '-' : '';
   if (abs >= 1000000) return `${sign}${(abs / 1000000).toFixed(2)} M€`;
   return `${sign}${Math.round(abs / 1000)} k€`;
+};
+
+const posGroup = (pos) => {
+  if (pos === 'GK') return 'gk';
+  if (['DC', 'DG', 'DD'].includes(pos)) return 'def';
+  if (['MDC', 'MC', 'MOC'].includes(pos)) return 'mid';
+  return 'att';
+};
+
+const ovrClass = (ovr) => (ovr >= 80 ? 'hi' : ovr >= 70 ? 'mid' : 'lo');
+
+const kitBadge = (club, lg = false) => {
+  const shirt = club?.homeKit?.shirt || club?.shirt || '#1d4ed8';
+  const num = club?.homeKit?.num || club?.num || '#ffffff';
+  const short = esc(club?.short || 'CLB');
+  return `<span class="cr-kit${lg ? ' lg' : ''}" style="background:${shirt};color:${num};">${short}</span>`;
 };
 
 export function initCareerUI({ container, onPlayMatch, onClose }) {
@@ -107,52 +133,71 @@ async function render() {
   if (view === 'SLOTS') await renderSlots();
   else if (view === 'CREATE') renderCreate();
   else if (view === 'REPORT') renderReport();
+  else if (view === 'OFFSEASON') renderOffseason();
   else renderHub();
 }
 
 async function renderSlots() {
   const slots = [];
-  for (const s of [1, 2, 3]) {
-    slots.push({ slot: s, save: await loadCareerSlot(s) });
-  }
+  for (const s of [1, 2, 3]) slots.push({ slot: s, save: await loadCareerSlot(s) });
+
   rootEl.innerHTML = `
     <div class="cr-head">
-      <h2>Mode Carrière</h2>
-      <button class="cr-back" id="crCloseBtn">← Accueil</button>
+      <div class="cr-head-brand">
+        <span class="cr-brand-dot">⚽</span>
+        <div>
+          <h2>Mode Carrière</h2>
+          <div class="cr-head-sub">3 emplacements · sauvegarde locale</div>
+        </div>
+      </div>
+      <button class="cr-btn-ghost" id="crCloseBtn">← Accueil</button>
     </div>
-    <p class="cr-sub">Choisis un emplacement pour démarrer ou reprendre une carrière.</p>
-    <div class="cr-list">
-      ${slots.map(({ slot, save }) => {
-        if (!save) {
-          return `
-            <div class="cr-card">
-              <div>
-                <strong>Emplacement ${slot} · Vide</strong>
-                <span>Prêt pour une nouvelle aventure</span>
+    <div class="cr-scroll">
+      <div class="cr-intro-banner">
+        <strong>Construis ta dynastie</strong>
+        <span>272 clubs dans 7 pays, mercato avec scouting, coupes nationales & européennes, promotions et retraites.</span>
+      </div>
+      <div class="cr-stack">
+        ${slots.map(({ slot, save }) => {
+          if (!save) {
+            return `
+              <div class="cr-card cr-slot empty">
+                <div class="cr-slot-num">${slot}</div>
+                <div class="cr-grow">
+                  <strong>Emplacement vide</strong>
+                  <span class="cr-meta">Démarre une nouvelle aventure</span>
+                </div>
+                <button class="cr-btn-primary sm" data-new="${slot}">Créer</button>
               </div>
-              <button class="primary" data-new="${slot}" style="flex:0 0 auto;">Nouvelle</button>
+            `;
+          }
+          const d = save.data || {};
+          const club = d.clubs?.[d.userClubId];
+          const clubName = d.clubName || club?.name || 'Club';
+          const phaseTxt = d.phase === 'INTRO'
+            ? 'Intro · 2 matchs'
+            : d.phase === 'OFFSEASON'
+              ? `Intersaison · S${d.season}`
+              : `Saison ${d.season} · J${Math.min((d.roundIdx || 0) + 1, d.totalRounds || 30)}`;
+          return `
+            <div class="cr-card cr-slot">
+              ${club ? kitBadge(club) : `<div class="cr-slot-num">${slot}</div>`}
+              <div class="cr-grow">
+                <strong>${esc(clubName)}</strong>
+                <span class="cr-meta">${phaseTxt} · ${esc(d.manager?.name || 'Coach')}</span>
+              </div>
+              <div class="cr-actions-inline">
+                <button class="cr-btn-primary sm" data-load="${slot}">Reprendre</button>
+                <button class="cr-btn-danger sm" data-del="${slot}" title="Supprimer">✕</button>
+              </div>
             </div>
           `;
-        }
-        const d = save.data || {};
-        const clubName = d.clubName || d.clubs?.[d.userClubId]?.name || 'Club';
-        const phaseTxt = d.phase === 'INTRO' ? 'Intro (2 matchs)' : `Saison ${d.season}`;
-        return `
-          <div class="cr-card">
-            <div>
-              <strong>#${slot} · ${clubName}</strong>
-              <span>${phaseTxt} · Coach ${d.manager?.name || 'Coach'}</span>
-            </div>
-            <div style="display:flex;gap:5px;flex-shrink:0;">
-              <button class="primary" data-load="${slot}" style="flex:0 0 auto;">Charger</button>
-              <button class="danger" data-del="${slot}" style="flex:0 0 auto;padding:7px 9px;">✕</button>
-            </div>
-          </div>
-        `;
-      }).join('')}
+        }).join('')}
+      </div>
     </div>
   `;
-  rootEl.querySelector('#crCloseBtn').onclick = () => closeCareerScreen();
+
+  rootEl.querySelector('#crCloseBtn')?.addEventListener('click', closeCareerScreen);
   rootEl.querySelectorAll('[data-new]').forEach((b) => {
     b.onclick = () => {
       selectedSlot = Number(b.dataset.new);
@@ -165,7 +210,11 @@ async function renderSlots() {
   rootEl.querySelectorAll('[data-load]').forEach((b) => {
     b.onclick = async () => {
       const ok = await openCareerFromSlot(Number(b.dataset.load));
-      if (ok) { view = 'HUB'; currentTab = 'HOME'; render(); }
+      if (ok) {
+        view = ok.phase === 'OFFSEASON' ? 'OFFSEASON' : 'HUB';
+        currentTab = 'HOME';
+        render();
+      }
     };
   });
   rootEl.querySelectorAll('[data-del]').forEach((b) => {
@@ -178,59 +227,63 @@ async function renderSlots() {
 
 function renderCreate() {
   const elig = getEligibleStarterClubs(createCountry);
-  if (!createClubId || !elig.some((c) => c.id === createClubId)) {
-    createClubId = elig[0]?.id || null;
-  }
+  if (!createClubId || !elig.some((c) => c.id === createClubId)) createClubId = elig[0]?.id || null;
+
   rootEl.innerHTML = `
     <div class="cr-head">
-      <h2>Nouvelle Carrière (#${selectedSlot})</h2>
-      <button class="cr-back" id="crBackSlots">← Retour</button>
+      <div>
+        <h2>Nouvelle Carrière</h2>
+        <div class="cr-head-sub">Emplacement #${selectedSlot}</div>
+      </div>
+      <button class="cr-btn-ghost" id="crBackSlots">← Retour</button>
     </div>
     <div class="cr-panel">
       <label class="cr-lbl">Nom du coach</label>
       <input id="crMgrName" class="cr-input" maxlength="22" placeholder="Coach" value="Coach" />
     </div>
     <div class="cr-panel">
-      <label class="cr-lbl">Pays</label>
-      <div class="row">
+      <label class="cr-lbl">Pays de départ</label>
+      <div class="cr-pill-row">
         ${COUNTRY_ORDER.map((cid) => `
-          <button data-cid="${cid}" class="${createCountry === cid ? 'active' : ''}">${COUNTRIES[cid].flag} ${cid}</button>
+          <button class="cr-pill ${createCountry === cid ? 'active' : ''}" data-cid="${cid}">${COUNTRIES[cid].flag} ${cid}</button>
         `).join('')}
       </div>
     </div>
-    <div class="cr-panel scroll">
-      <label class="cr-lbl">Clubs disponibles (bas de tableau D1 & D2)</label>
-      <div class="cr-list" style="margin-top:4px;">
+    <div class="cr-scroll">
+      <label class="cr-lbl" style="margin:0 0 6px 2px;">Choisis ton club (bas de D1 & D2)</label>
+      <div class="cr-stack">
         ${elig.map((c) => `
-          <div class="cr-card ${createClubId === c.id ? 'picked' : ''}" data-pick="${c.id}">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="cr-kit" style="background:${c.homeKit.shirt};color:${c.homeKit.num};">${c.short}</span>
-              <div>
-                <strong>${c.name}</strong>
-                <span>D${c.div} · Rép. ${c.rep}</span>
-              </div>
+          <div class="cr-card selectable ${createClubId === c.id ? 'picked' : ''}" data-pick="${c.id}">
+            ${kitBadge(c)}
+            <div class="cr-grow">
+              <strong>${esc(c.name)}</strong>
+              <span class="cr-meta">Division ${c.div} · Réputation ${c.rep}</span>
             </div>
+            <span class="cr-badge ${createClubId === c.id ? 'gold' : ''}">D${c.div}</span>
           </div>
         `).join('')}
       </div>
     </div>
-    <button class="primary" id="crStartBtn" style="width:100%;flex-shrink:0;">Prendre les commandes</button>
+    <div class="cr-footer-cta">
+      <button class="cr-btn-primary full" id="crStartBtn">Prendre les commandes →</button>
+    </div>
   `;
-  rootEl.querySelector('#crBackSlots').onclick = () => { view = 'SLOTS'; render(); };
+
+  rootEl.querySelector('#crBackSlots')?.addEventListener('click', () => { view = 'SLOTS'; render(); });
   rootEl.querySelectorAll('[data-cid]').forEach((b) => {
     b.onclick = () => { createCountry = b.dataset.cid; createClubId = null; render(); };
   });
   rootEl.querySelectorAll('[data-pick]').forEach((el) => {
     el.onclick = () => { createClubId = el.dataset.pick; render(); };
   });
-  rootEl.querySelector('#crStartBtn').onclick = async () => {
-    const name = rootEl.querySelector('#crMgrName').value || 'Coach';
+  rootEl.querySelector('#crStartBtn')?.addEventListener('click', async () => {
+    const name = rootEl.querySelector('#crMgrName')?.value || 'Coach';
     if (!createClubId) return;
     await createNewCareer({ slot: selectedSlot, managerName: name, clubId: createClubId });
     view = 'HUB';
     currentTab = 'HOME';
     render();
-  };
+  });
 }
 
 function renderReport() {
@@ -238,66 +291,211 @@ function renderReport() {
   const r = career?.lastMatchReport;
   if (!r) { view = 'HUB'; render(); return; }
   const wx = WEATHER_TYPES[r.weather] || WEATHER_TYPES.CLEAR;
+  const compTxt = r.comp === 'EURO' ? 'Coupe d\'Europe' : r.comp === 'CUP' ? 'Coupe Nationale' : `Journée ${r.round}`;
+  const outBadge = r.outcome === 'W' ? 'win' : r.outcome === 'L' ? 'loss' : 'draw';
+  const outLabel = r.outcome === 'W' ? 'VICTOIRE' : r.outcome === 'L' ? 'DÉFAITE' : 'NUL';
+
   rootEl.innerHTML = `
     <div class="cr-head">
-      <h2>${r.comp === 'CUP' ? 'Coupe Nationale' : `Résultat · J${r.round}`}</h2>
-      <span class="badge">${wx.icon} ${wx.label}</span>
-    </div>
-    <div class="cr-panel" style="text-align:center;">
-      <div style="font-size:12px;color:var(--muted);">${r.simulated ? 'Match simulé' : 'Match joué'}</div>
-      <div style="font-size:20px;font-weight:900;color:var(--gold);margin:6px 0;">
-        ${r.homeName} ${r.hg} - ${r.ag} ${r.awayName}
+      <div>
+        <h2>${compTxt}</h2>
+        <div class="cr-head-sub">${r.simulated ? 'Match simulé' : 'Match joué'} · Saison ${r.season}</div>
       </div>
-      ${r.cupNote ? `<div style="font-size:12px;font-weight:800;color:#fde047;margin-bottom:4px;">${r.cupNote}</div>` : ''}
-      ${r.scorers?.length ? `<div style="font-size:11px;color:var(--cream);">${r.scorers.map((s) => `${s.min}' ${s.name}`).join(' · ')}</div>` : '<div style="font-size:11px;color:var(--muted);">Aucun but inscrit</div>'}
+      <span class="cr-badge">${wx.icon} ${wx.label}</span>
     </div>
-    ${r.finance ? `<div class="cr-panel"><strong style="font-size:11px;color:var(--gold);">Finances de la semaine :</strong><div style="font-size:11px;">TV +${fmtMoney(r.finance.tv)} · Billetterie +${fmtMoney(r.finance.tickets)} · Salaires/Infras -${fmtMoney(r.finance.wages + r.finance.upkeep)} → <strong style="color:${r.finance.net >= 0 ? '#86efac' : '#fca5a5'};">${r.finance.net >= 0 ? '+' : ''}${fmtMoney(r.finance.net)}</strong></div></div>` : ''}
-    ${r.trainingNotes?.length ? `<div class="cr-panel" style="border-color:#38a169;"><strong style="font-size:11px;color:#86efac;">Entraînement :</strong><div style="font-size:11px;">${r.trainingNotes.join('<br/>')}</div></div>` : ''}
-    ${r.injuries?.length ? `<div class="cr-panel" style="border-color:#ef4444;"><strong style="font-size:11px;color:#fca5a5;">Blessure :</strong> ${r.injuries.map((x) => `${x.name} (${x.weeks} sem.)`).join(', ')}</div>` : ''}
-    ${r.cards?.length ? `<div class="cr-panel" style="border-color:#eab308;"><strong style="font-size:11px;color:#fde047;">Cartons :</strong> ${r.cards.map((x) => `${x.name} (${x.type === 'R' ? 'Rouge' : 'Jaune'})`).join(', ')}</div>` : ''}
-    ${r.finishedIntro ? `
-      <div class="cr-panel" style="border-color:#38a169;text-align:center;">
-        <strong style="color:#86efac;">Intronisation terminée !</strong>
-        <p style="font-size:12px;margin:4px 0 0;">Tu es prêt pour la Saison 1 complète (Championnat + Coupe + Mercato + Trêves).</p>
+    <div class="cr-scroll">
+      <div class="cr-match-hero report">
+        <div class="cr-hero-top">
+          <span class="cr-badge ${outBadge}">${outLabel}</span>
+        </div>
+        <div class="cr-versus">
+          <div class="cr-team-col">
+            <span class="cr-kit lg" style="background:${r.homeShirt || '#1d4ed8'};color:${r.homeNum || '#fff'};">${esc(r.homeShort || 'DOM')}</span>
+            <span class="cr-team-name">${esc(r.homeName)}</span>
+          </div>
+          <div class="cr-score-box">${r.hg} - ${r.ag}</div>
+          <div class="cr-team-col">
+            <span class="cr-kit lg" style="background:${r.awayShirt || '#b91c1c'};color:${r.awayNum || '#fff'};">${esc(r.awayShort || 'EXT')}</span>
+            <span class="cr-team-name">${esc(r.awayName)}</span>
+          </div>
+        </div>
+        ${r.cupNote ? `<div class="cr-hero-note">${esc(r.cupNote)}</div>` : ''}
+        <div class="cr-scorers">
+          ${r.scorers?.length ? r.scorers.map((s) => `<span>⚽ ${s.min}' ${esc(s.name)}</span>`).join('') : '<span>Aucun but inscrit</span>'}
+        </div>
       </div>
-      <button class="primary" id="crGoS1Btn" style="width:100%;">Démarrer la Saison 1</button>
-    ` : `<button class="primary" id="crContBtn" style="width:100%;">Continuer</button>`}
+
+      ${r.finance ? `
+        <div class="cr-panel">
+          <label class="cr-lbl">Bilan financier hebdo</label>
+          <div class="cr-kv"><span>Droits TV</span><span class="pos">+${fmtMoney(r.finance.tv)}</span></div>
+          <div class="cr-kv"><span>Billetterie</span><span class="pos">+${fmtMoney(r.finance.tickets)}</span></div>
+          <div class="cr-kv"><span>Salaires & entretien</span><span class="neg">-${fmtMoney(r.finance.wages + r.finance.upkeep)}</span></div>
+          <div class="cr-kv total"><span>Solde net</span><span class="${r.finance.net >= 0 ? 'pos' : 'neg'}">${r.finance.net >= 0 ? '+' : ''}${fmtMoney(r.finance.net)}</span></div>
+        </div>
+      ` : ''}
+
+      ${r.trainingNotes?.length ? `
+        <div class="cr-panel accent-green">
+          <label class="cr-lbl">Progression entraînement</label>
+          <div class="cr-note-list">${r.trainingNotes.map((t) => `<div>▲ ${esc(t)}</div>`).join('')}</div>
+        </div>
+      ` : ''}
+
+      ${r.injuries?.length ? `
+        <div class="cr-panel accent-red">
+          <label class="cr-lbl">Infirmerie</label>
+          <div class="cr-note-list">${r.injuries.map((x) => `<div>🚑 ${esc(x.name)} (${x.weeks} sem.)</div>`).join('')}</div>
+        </div>
+      ` : ''}
+
+      ${r.cards?.length ? `
+        <div class="cr-panel accent-gold">
+          <label class="cr-lbl">Discipline</label>
+          <div class="cr-note-list">${r.cards.map((x) => `<div>${x.type === 'R' ? '🟥' : '🟨'} ${esc(x.name)}</div>`).join('')}</div>
+        </div>
+      ` : ''}
+
+      ${r.otherResults?.length ? `
+        <div class="cr-panel">
+          <label class="cr-lbl">Autres scores de la journée</label>
+          <div class="cr-mini-scores">
+            ${r.otherResults.slice(0, 8).map((o) => `<span>${esc(o.homeShort)} <b>${o.hg}-${o.ag}</b> ${esc(o.awayShort)}</span>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+
+    <div class="cr-footer-cta">
+      ${r.finishedIntro
+        ? `<button class="cr-btn-primary full" id="crGoS1Btn">🏆 Démarrer la Saison 1</button>`
+        : r.seasonFinished
+          ? `<button class="cr-btn-gold full" id="crGoOffseasonBtn">🌴 Bilan de saison & Intersaison</button>`
+          : `<button class="cr-btn-primary full" id="crContBtn">Continuer</button>`}
+    </div>
   `;
-  const cont = rootEl.querySelector('#crContBtn');
-  if (cont) cont.onclick = () => { view = 'HUB'; currentTab = 'HOME'; render(); };
-  const s1 = rootEl.querySelector('#crGoS1Btn');
-  if (s1) s1.onclick = async () => { await startSeason1FromIntro(); view = 'HUB'; currentTab = 'HOME'; render(); };
+
+  rootEl.querySelector('#crContBtn')?.addEventListener('click', () => { view = 'HUB'; currentTab = 'HOME'; render(); });
+  rootEl.querySelector('#crGoS1Btn')?.addEventListener('click', async () => { await startSeason1FromIntro(); view = 'HUB'; currentTab = 'HOME'; render(); });
+  rootEl.querySelector('#crGoOffseasonBtn')?.addEventListener('click', async () => { await enterOffseason(); view = 'OFFSEASON'; render(); });
+}
+
+function renderOffseason() {
+  const career = getActiveCareer();
+  const s = career?.offseasonSummary;
+  if (!s) { view = 'HUB'; render(); return; }
+  const movedTxt = s.userMoved === 'PROMOTED'
+    ? '⬆️ PROMOTION EN D1 !'
+    : s.userMoved === 'RELEGATED'
+      ? '⬇️ Relégation en D2'
+      : `Maintien en D${s.newDiv}`;
+
+  rootEl.innerHTML = `
+    <div class="cr-head">
+      <div>
+        <h2>Intersaison · S${s.season}</h2>
+        <div class="cr-head-sub">Vacances, bilan & offres de clubs</div>
+      </div>
+      <span class="cr-badge gold">🌴</span>
+    </div>
+    <div class="cr-scroll">
+      <div class="cr-match-hero report">
+        <div class="cr-hero-top">
+          <span class="cr-badge ${s.userMoved === 'PROMOTED' ? 'win' : s.userMoved === 'RELEGATED' ? 'loss' : 'gold'}">${movedTxt}</span>
+        </div>
+        <div style="font-size:26px;font-weight:900;color:var(--cr-gold);margin:4px 0;">${s.rank}e · ${s.pts} pts</div>
+        <div class="cr-meta">${esc(s.clubName)} — ${esc(s.leagueName)} (${s.w}V · ${s.d}N · ${s.l}D)</div>
+        <div class="cr-hero-note">Prime de classement : +${fmtMoney(s.prizeMoney)}${s.euroNextName ? ` · Qualifié : ${esc(s.euroNextName)}` : ''}</div>
+      </div>
+
+      ${s.managerRetired ? `
+        <div class="cr-panel accent-gold">
+          <label class="cr-lbl">Retraite du coach</label>
+          <div class="cr-meta">Tu as atteint ton âge de retraite (${career.manager.age} ans). Tu peux repartir sur un nouveau slot ou continuer une dernière saison.</div>
+        </div>
+      ` : ''}
+
+      <div class="cr-panel">
+        <label class="cr-lbl">Mouvements d'effectif</label>
+        <div class="cr-kv"><span>Jeunes promus</span><span>${s.youthPromoted?.length || 0}</span></div>
+        ${s.youthPromoted?.length ? `<div class="cr-note-list">${s.youthPromoted.map((y) => `<div>🌱 ${esc(y)}</div>`).join('')}</div>` : ''}
+        ${s.progressedNames?.length ? `<div class="cr-note-list" style="margin-top:6px;">${s.progressedNames.map((y) => `<div>▲ ${esc(y)}</div>`).join('')}</div>` : ''}
+        ${s.retiredNames?.length ? `<div class="cr-note-list" style="margin-top:6px;">${s.retiredNames.map((y) => `<div>🏁 Retraite : ${esc(y)}</div>`).join('')}</div>` : ''}
+      </div>
+
+      ${s.euroChampions && Object.keys(s.euroChampions).length ? `
+        <div class="cr-panel">
+          <label class="cr-lbl">Champions d'Europe S${s.season}</label>
+          ${Object.entries(s.euroChampions).map(([k, name]) => `
+            <div class="cr-kv"><span>${EURO_COMPS[k]?.icon || '🏆'} ${EURO_COMPS[k]?.name || k}</span><strong>${esc(name)}</strong></div>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      <label class="cr-lbl" style="margin:4px 0 6px 2px;">Offres pour la Saison ${s.season + 1}</label>
+      <div class="cr-stack">
+        ${(s.jobOffers || []).map((o) => `
+          <div class="cr-card">
+            ${kitBadge(o)}
+            <div class="cr-grow">
+              <strong>${esc(o.name)}</strong>
+              <span class="cr-meta">${COUNTRIES[o.countryId]?.flag || ''} D${o.div} · OVR ${o.ovr} · Budget ${fmtMoney(o.budget)}</span>
+            </div>
+            <button class="cr-btn-ghost sm" data-accept="${o.clubId}">Signer</button>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="cr-footer-cta cr-row-2">
+      <button class="cr-btn-primary" id="crStayBtn">Rester à ${esc(s.clubName)}</button>
+      ${s.managerRetired ? `<button class="cr-btn-ghost" id="crRetireExitBtn">← Slots</button>` : ''}
+    </div>
+  `;
+
+  rootEl.querySelector('#crStayBtn')?.addEventListener('click', async () => {
+    await confirmNextSeason(null);
+    view = 'HUB'; currentTab = 'HOME'; render();
+  });
+  rootEl.querySelectorAll('[data-accept]').forEach((b) => {
+    b.onclick = async () => {
+      await confirmNextSeason(b.dataset.accept);
+      view = 'HUB'; currentTab = 'HOME'; render();
+    };
+  });
+  rootEl.querySelector('#crRetireExitBtn')?.addEventListener('click', () => { view = 'SLOTS'; render(); });
 }
 
 function renderMarketTab(career, club) {
   const open = isTransferWindowOpen(career);
   const scoutsLeft = getScoutsRemaining(career);
-  let listHtml = '';
+  let content = '';
 
   if (marketSubTab === 'SEARCH') {
     const hits = searchMarketPlayers(career, { pos: marketPos, query: marketQuery });
-    listHtml = `
-      <div class="row">
-        <input id="mkSearchInput" class="cr-input" placeholder="Nom joueur ou club..." value="${marketQuery}" />
-        <button id="mkSearchBtn" style="flex:0 0 auto;">OK</button>
+    content = `
+      <div class="cr-search-row">
+        <input id="mkSearchInput" class="cr-input" placeholder="Nom du joueur ou club..." value="${esc(marketQuery)}" />
+        <button class="cr-btn-primary sm" id="mkSearchBtn">OK</button>
       </div>
-      <div class="row">
-        ${['ALL', 'GK', 'DC', 'MC', 'BU'].map((pos) => `<button data-mpos="${pos}" class="${marketPos === pos ? 'active' : ''}">${pos === 'ALL' ? 'Tous' : pos}</button>`).join('')}
+      <div class="cr-pill-row">
+        ${['ALL', 'GK', 'DC', 'MC', 'BU'].map((pos) => `<button class="cr-pill ${marketPos === pos ? 'active' : ''}" data-mpos="${pos}">${pos === 'ALL' ? 'Tous' : pos}</button>`).join('')}
       </div>
-      <div class="cr-panel scroll">
+      <div class="cr-stack">
         ${hits.map(({ player: p, club: c }) => {
           const ovrTxt = getScoutedOvrDisplay(p, club);
           const buyPrice = Math.round((p.val * 1.1) / 10000) * 10000;
           return `
-            <div class="cr-card" style="cursor:default;">
-              <div>
-                <strong>${p.n} <small style="color:var(--gold);">(${ovrTxt})</small></strong>
-                <span>${p.pos} · ${p.age}a · ${c.name} · ${fmtMoney(buyPrice)}</span>
+            <div class="cr-card">
+              <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
+              <div class="cr-grow">
+                <strong>${esc(p.n)} <span class="cr-ovr-pill ${p.known ? ovrClass(p.ovr) : 'fog'}">${ovrTxt}</span></strong>
+                <span class="cr-meta">${p.age} ans · ${esc(c.name)} · ${fmtMoney(buyPrice)}</span>
               </div>
-              <div style="display:flex;gap:4px;flex-shrink:0;">
-                ${!p.known ? `<button data-scout="${p.id}" style="flex:0 0 auto;">👁️</button>` : ''}
-                ${open ? `<button class="primary" data-buy="${p.id}" data-from="${c.id}" style="flex:0 0 auto;padding:5px 7px;font-size:10px;">Acheter</button>` : ''}
-                ${open && p.age <= 24 ? `<button data-loan="${p.id}" data-from="${c.id}" style="flex:0 0 auto;padding:5px 6px;font-size:10px;">Prêt</button>` : ''}
+              <div class="cr-actions-inline">
+                ${!p.known ? `<button class="cr-btn-ghost xs" data-scout="${p.id}" title="Observer">👁️</button>` : ''}
+                ${open ? `<button class="cr-btn-primary xs" data-buy="${p.id}" data-from="${c.id}">Acheter</button>` : ''}
+                ${open && p.age <= 24 ? `<button class="cr-btn-ghost xs" data-loan="${p.id}" data-from="${c.id}">Prêt</button>` : ''}
               </div>
             </div>
           `;
@@ -306,19 +504,20 @@ function renderMarketTab(career, club) {
     `;
   } else if (marketSubTab === 'FREE') {
     const freeList = ensureFreeAgents(career);
-    listHtml = `
-      <div class="cr-panel scroll">
+    content = `
+      <div class="cr-stack">
         ${freeList.map((p) => {
           const ovrTxt = getScoutedOvrDisplay(p, club);
           return `
-            <div class="cr-card" style="cursor:default;">
-              <div>
-                <strong>${p.n} <small style="color:var(--gold);">(${ovrTxt})</small></strong>
-                <span>${p.pos} · ${p.age}a · Libre · Sal. ${fmtMoney(p.sal)}/s</span>
+            <div class="cr-card">
+              <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
+              <div class="cr-grow">
+                <strong>${esc(p.n)} <span class="cr-ovr-pill ${p.known ? ovrClass(p.ovr) : 'fog'}">${ovrTxt}</span></strong>
+                <span class="cr-meta">${p.age} ans · Libre · ${fmtMoney(p.sal)}/sem</span>
               </div>
-              <div style="display:flex;gap:4px;flex-shrink:0;">
-                ${!p.known ? `<button data-scout="${p.id}" style="flex:0 0 auto;">👁️</button>` : ''}
-                <button class="primary" data-signfree="${p.id}" style="flex:0 0 auto;padding:5px 7px;font-size:10px;">Signer</button>
+              <div class="cr-actions-inline">
+                ${!p.known ? `<button class="cr-btn-ghost xs" data-scout="${p.id}">👁️</button>` : ''}
+                <button class="cr-btn-primary xs" data-signfree="${p.id}">Signer</button>
               </div>
             </div>
           `;
@@ -326,17 +525,18 @@ function renderMarketTab(career, club) {
       </div>
     `;
   } else {
-    listHtml = `
-      <div class="cr-panel scroll">
+    content = `
+      <div class="cr-stack">
         ${club.roster.map((p) => {
           const salePrice = Math.max(50000, Math.round((p.val * 0.85) / 10000) * 10000);
           return `
-            <div class="cr-card" style="cursor:default;">
-              <div>
-                <strong>${p.n} <small style="color:var(--gold);">(${p.ovr})</small></strong>
-                <span>${p.pos} · ${p.age}a · ${p.onLoanFrom ? 'En prêt' : `Revente ~${fmtMoney(salePrice)}`}</span>
+            <div class="cr-card">
+              <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
+              <div class="cr-grow">
+                <strong>${esc(p.n)} <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span></strong>
+                <span class="cr-meta">${p.age} ans · ${p.onLoanFrom ? 'En prêt' : `Revente ~${fmtMoney(salePrice)}`}</span>
               </div>
-              ${open && !p.onLoanFrom ? `<button class="danger" data-sell="${p.id}" style="flex:0 0 auto;padding:5px 7px;font-size:10px;">Vendre</button>` : ''}
+              ${open && !p.onLoanFrom ? `<button class="cr-btn-danger xs" data-sell="${p.id}">Vendre</button>` : ''}
             </div>
           `;
         }).join('')}
@@ -346,19 +546,117 @@ function renderMarketTab(career, club) {
 
   return `
     <div class="cr-panel">
-      <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
-        <strong>Budget : <span style="color:${club.budget >= 0 ? '#86efac' : '#fca5a5'};">${fmtMoney(club.budget)}</span></strong>
-        <span class="badge">${getWindowLabel(career)}</span>
+      <div class="cr-kv" style="margin-bottom:6px;">
+        <strong>Budget : <span class="${club.budget >= 0 ? 'pos' : 'neg'}">${fmtMoney(club.budget)}</span></strong>
+        <span class="cr-badge ${open ? 'win' : ''}">${getWindowLabel(career)}</span>
       </div>
-      <div style="font-size:10px;color:var(--muted);">Scouting : ${scoutsLeft} observation(s) restante(s) cette semaine</div>
-      <div class="row">
-        <button data-msub="SEARCH" class="${marketSubTab === 'SEARCH' ? 'active' : ''}">Rechercher</button>
-        <button data-msub="FREE" class="${marketSubTab === 'FREE' ? 'active' : ''}">Libres</button>
-        <button data-msub="SELL" class="${marketSubTab === 'SELL' ? 'active' : ''}">Vendre</button>
+      <div class="cr-meta" style="margin-bottom:8px;">👁️ ${scoutsLeft} observation(s) restante(s) cette semaine</div>
+      <div class="cr-seg">
+        <button class="${marketSubTab === 'SEARCH' ? 'active' : ''}" data-msub="SEARCH">Rechercher</button>
+        <button class="${marketSubTab === 'FREE' ? 'active' : ''}" data-msub="FREE">Libres</button>
+        <button class="${marketSubTab === 'SELL' ? 'active' : ''}" data-msub="SELL">Vendre</button>
       </div>
     </div>
-    ${noticeMsg ? `<div class="cr-panel" style="border-color:var(--gold);font-size:11px;color:#fde047;">${noticeMsg}</div>` : ''}
-    ${listHtml}
+    ${noticeMsg ? `<div class="cr-toast">${esc(noticeMsg)}</div>` : ''}
+    ${content}
+  `;
+}
+
+function renderTableTab(career, club, lg) {
+  let inner = '';
+
+  if (tableSubTab === 'LEAGUE') {
+    inner = `
+      <div class="cr-panel flush">
+        <div class="cr-trow head"><span>#</span><span>Club</span><span>J</span><span>DB</span><span>Pts</span></div>
+        ${lg.table.map((r, idx) => {
+          const c = career.clubs[r.clubId];
+          const zone = getTableZone(career.div, idx + 1, lg.table.length);
+          const me = r.clubId === club.id;
+          return `
+            <div class="cr-trow ${me ? 'me' : ''} ${zone ? `z-${zone.toLowerCase()}` : ''}">
+              <span class="cr-rk">${idx + 1}</span>
+              <span class="cr-tname">${esc(c?.name || r.clubId)}</span>
+              <span>${r.p}</span>
+              <span>${r.gf - r.ga >= 0 ? '+' : ''}${r.gf - r.ga}</span>
+              <strong>${r.pts}</strong>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="cr-legend">
+        ${career.div === 1
+          ? `<span><i class="dot ucl"></i>LDC</span><span><i class="dot uel"></i>EL</span><span><i class="dot uecl"></i>CONF</span><span><i class="dot rel"></i>Relég.</span>`
+          : `<span><i class="dot promo"></i>Montée D1</span>`}
+      </div>
+    `;
+  } else if (tableSubTab === 'EUROPE') {
+    const euro = career.europe;
+    inner = `
+      ${['UCL', 'UEL', 'UECL'].map((key) => {
+        const meta = EURO_COMPS[key];
+        const ids = euro?.comps?.[key] || [];
+        const isMine = euro?.userComp === key;
+        const champId = euro?.champions?.[key];
+        return `
+          <div class="cr-panel ${isMine ? 'accent-gold' : ''}">
+            <div class="cr-kv">
+              <strong>${meta.icon} ${meta.name}</strong>
+              ${isMine
+                ? `<span class="cr-badge gold">${euro.won ? 'Vainqueur !' : euro.eliminated ? 'Éliminé' : esc(euro.roundName)}</span>`
+                : `<span class="cr-badge">${ids.length} clubs</span>`}
+            </div>
+            ${champId && career.clubs[champId] ? `<div class="cr-meta" style="margin-top:4px;">Tenant : <b>${esc(career.clubs[champId].name)}</b></div>` : ''}
+            ${ids.length ? `
+              <div class="cr-chip-grid" style="margin-top:8px;">
+                ${ids.slice(0, 12).map((id) => `<span class="cr-chip ${id === club.id ? 'me' : ''}">${esc(career.clubs[id]?.short || id)}</span>`).join('')}
+              </div>
+            ` : `<div class="cr-meta" style="margin-top:4px;">Qualifications ouvertes dès la Saison 1.</div>`}
+          </div>
+        `;
+      }).join('')}
+    `;
+  } else {
+    const gs = getCareerGlobalStats();
+    inner = `
+      <div class="cr-kpis">
+        <div class="cr-kpi"><span>Saisons</span><strong>${gs.seasonsPlayed}</strong></div>
+        <div class="cr-kpi"><span>Bilan</span><strong>${gs.totalW}V ${gs.totalN ?? gs.totalD}N</strong></div>
+        <div class="cr-kpi"><span>Trophées</span><strong>${gs.trophies.length}</strong></div>
+      </div>
+      <div class="cr-panel">
+        <label class="cr-lbl">Leaders des 7 championnats (D1)</label>
+        ${gs.leaguesSnapshot.map((l) => `
+          <div class="cr-kv"><span>${l.flag} ${esc(l.name)}</span><span><b>${esc(l.leaderName)}</b> (${l.leaderPts} pts)</span></div>
+        `).join('')}
+      </div>
+      <div class="cr-panel">
+        <label class="cr-lbl">Top 10 joueurs du monde</label>
+        ${gs.topPlayers.map((p, idx) => `
+          <div class="cr-kv ${p.isMine ? 'pos' : ''}">
+            <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${p.pos}, ${esc(p.club)})</small></span>
+            <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span>
+          </div>
+        `).join('')}
+      </div>
+      ${gs.archive.length ? `
+        <div class="cr-panel">
+          <label class="cr-lbl">Historique des saisons</label>
+          ${gs.archive.map((a) => `
+            <div class="cr-kv"><span>S${a.season} · ${esc(a.clubName)} (D${a.div})</span><strong>${a.rank}e · ${a.pts} pts</strong></div>
+          `).join('')}
+        </div>
+      ` : ''}
+    `;
+  }
+
+  return `
+    <div class="cr-seg">
+      <button class="${tableSubTab === 'LEAGUE' ? 'active' : ''}" data-tsub="LEAGUE">Championnat</button>
+      <button class="${tableSubTab === 'EUROPE' ? 'active' : ''}" data-tsub="EUROPE">Europe</button>
+      <button class="${tableSubTab === 'WORLD' ? 'active' : ''}" data-tsub="WORLD">Monde</button>
+    </div>
+    ${inner}
   `;
 }
 
@@ -370,86 +668,119 @@ function renderHub() {
 
   const fix = getNextFixture();
   const unavail = getUnavailableStarters();
-  const phaseLabel = career.phase === 'INTRO' ? 'Intro · Sans enjeu (+7 pts)' : `Saison ${career.season}`;
+  const seasonDone = isSeasonOver(career) && !career.cup?.pendingMatch && !career.europe?.pendingMatch;
+  const phaseLabel = career.phase === 'INTRO' ? 'Intro · Sans enjeu' : `Saison ${career.season}`;
+  const euroMeta = career.europe?.active ? getEuroCompMeta(career.europe.userComp) : null;
   let body = '';
 
   if (currentTab === 'HOME') {
     const wx = fix ? (WEATHER_TYPES[fix.weather] || WEATHER_TYPES.CLEAR) : WEATHER_TYPES.CLEAR;
+    const rankPos = lg.table.findIndex((r) => r.clubId === club.id) + 1;
     body = `
-      <div class="cr-panel">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>${club.name}</strong>
-          <span class="badge">${phaseLabel}</span>
-        </div>
-        <div style="font-size:11px;color:var(--muted);">
-          ${COUNTRIES[career.countryId].flag} ${lg.name} · Budget ${fmtMoney(club.budget)} · Rép. ${career.manager.rep}
-        </div>
-        ${club.adaptLeft > 0 ? `<div style="font-size:10px;color:#fde047;">Rodage tactique : ${club.adaptLeft} match(s) restant(s)</div>` : ''}
+      <div class="cr-kpis">
+        <div class="cr-kpi"><span>Budget</span><strong class="${club.budget >= 0 ? 'pos' : 'neg'}">${fmtMoney(club.budget)}</strong></div>
+        <div class="cr-kpi"><span>Classement</span><strong>${rankPos > 0 ? `${rankPos}e` : '—'}</strong></div>
+        <div class="cr-kpi"><span>Réputation</span><strong>${career.manager.rep}</strong></div>
       </div>
+
       ${unavail.length > 0 ? `
-        <div class="cr-panel" style="border-color:#ef4444;">
-          <strong style="font-size:11px;color:#fca5a5;">${unavail.length} titulaire(s) indisponible(s) :</strong>
-          <div style="font-size:10px;">${unavail.map((p) => `${p.n} (${p.inj > 0 ? `🚑 ${p.inj}s` : '🟥 susp.'})`).join(', ')}</div>
-          <button id="crAutoFixBtn" style="margin-top:4px;">Remplacer automatiquement</button>
+        <div class="cr-panel accent-red">
+          <div class="cr-kv">
+            <strong>⚠️ ${unavail.length} titulaire(s) indisponible(s)</strong>
+            <button class="cr-btn-primary xs" id="crAutoFixBtn">Auto-remplacer</button>
+          </div>
+          <div class="cr-meta" style="margin-top:4px;">${unavail.map((p) => `${esc(p.n)} (${p.inj > 0 ? `🚑 ${p.inj}s` : '🟥 susp.'})`).join(', ')}</div>
         </div>
       ` : ''}
+
       ${career.pendingBreak ? `
-        <div class="cr-panel" style="border-color:var(--gold);text-align:center;">
-          <strong style="color:var(--gold);">🌍 Trêve Internationale</strong>
-          <p style="font-size:11px;margin:4px 0;">Tes internationaux partent en sélection. Les autres récupèrent de la forme.</p>
-          <div class="row">
-            <button class="primary" id="crBreakCampBtn">Stage tactique (fin rodage)</button>
-            <button id="crBreakRestBtn">Repos simple</button>
+        <div class="cr-match-hero">
+          <div class="cr-hero-top"><span class="cr-badge gold">🌍 TRÊVE INTERNATIONALE</span></div>
+          <p class="cr-meta" style="margin:6px 0 12px;">Tes meilleurs joueurs partent en sélection ; les autres récupèrent de la forme physique.</p>
+          <div class="cr-row-2">
+            <button class="cr-btn-primary" id="crBreakCampBtn">Stage tactique</button>
+            <button class="cr-btn-ghost" id="crBreakRestBtn">Repos simple</button>
           </div>
         </div>
       ` : fix ? `
-        <div class="cr-panel" style="text-align:center;">
-          <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);">
-            <span>${fix.compLabel}</span>
-            <span>${wx.icon} ${wx.label}</span>
+        <div class="cr-match-hero">
+          <div class="cr-hero-top">
+            <span class="cr-badge ${fix.comp === 'EURO' ? 'gold' : fix.comp === 'CUP' ? 'win' : ''}">${esc(fix.compLabel)}</span>
+            <span class="cr-badge">${wx.icon} ${wx.label}</span>
           </div>
-          <div style="font-size:15px;font-weight:900;margin:8px 0;">
-            ${fix.homeClub.name} <span style="color:var(--gold);">VS</span> ${fix.awayClub.name}
+          <div class="cr-versus">
+            <div class="cr-team-col">
+              ${kitBadge(fix.homeClub, true)}
+              <span class="cr-team-name">${esc(fix.homeClub.name)}</span>
+            </div>
+            <div class="cr-vs-pill">VS</div>
+            <div class="cr-team-col">
+              ${kitBadge(fix.awayClub, true)}
+              <span class="cr-team-name">${esc(fix.awayClub.name)}</span>
+            </div>
           </div>
-          <div class="row">
-            <button class="primary" id="crPlayBtn" ${unavail.length > 0 ? 'disabled' : ''}>Jouer le match</button>
-            <button id="crSimBtn" ${unavail.length > 0 ? 'disabled' : ''}>Simuler</button>
+          ${club.adaptLeft > 0 ? `<div class="cr-hero-note">Rodage tactique : ${club.adaptLeft} match(s) restant(s)</div>` : ''}
+          <div class="cr-row-2">
+            <button class="cr-btn-primary" id="crPlayBtn" ${unavail.length > 0 ? 'disabled' : ''}>⚽ Jouer</button>
+            <button class="cr-btn-ghost" id="crSimBtn" ${unavail.length > 0 ? 'disabled' : ''}>Simuler</button>
           </div>
+        </div>
+      ` : seasonDone ? `
+        <div class="cr-match-hero">
+          <div class="cr-hero-top"><span class="cr-badge gold">🏁 FIN DE SAISON ${career.season}</span></div>
+          <p class="cr-meta" style="margin:6px 0 12px;">Tous tes matchs sont terminés. Ouvre le bilan pour découvrir les montées, les jeunes et les offres d'autres clubs.</p>
+          <button class="cr-btn-gold full" id="crOpenOffseasonBtn">Ouvrir le bilan & l'intersaison</button>
         </div>
       ` : `
-        <div class="cr-panel" style="text-align:center;">
-          <strong>Fin de saison atteinte !</strong>
-          <button class="primary" id="crNextSeasonBtn" style="margin-top:8px;">Passer à la saison suivante</button>
+        <div class="cr-match-hero">
+          <p class="cr-meta" style="margin-bottom:10px;">Prêt pour la suite de la carrière.</p>
+          <button class="cr-btn-primary full" id="crNextSeasonBtn">Démarrer la Saison 1</button>
         </div>
       `}
+
+      <div class="cr-panel">
+        <label class="cr-lbl">Saison en cours</label>
+        <div class="cr-kv"><span>Championnat</span><strong>${COUNTRIES[career.countryId].flag} ${esc(lg.name)}</strong></div>
+        <div class="cr-kv"><span>Coupe Nationale</span><span>${career.cup?.won ? '🏆 Vainqueur' : career.cup?.eliminated ? 'Éliminé' : career.cup?.active ? esc(career.cup.roundName) : 'Saison 1+'}</span></div>
+        <div class="cr-kv"><span>Europe</span><span>${euroMeta ? (career.europe.won ? '🏆 Vainqueur' : career.europe.eliminated ? 'Éliminé' : `${euroMeta.icon} ${esc(career.europe.roundName)}`) : 'Non qualifié'}</span></div>
+        <div class="cr-kv"><span>Mercato</span><span>${getWindowLabel(career)}</span></div>
+      </div>
     `;
   } else if (currentTab === 'SQUAD') {
     body = `
       <div class="cr-panel">
         <label class="cr-lbl">Formation (${club.adaptLeft > 0 ? `rodage ${club.adaptLeft}m` : 'maîtrisée'})</label>
-        <div class="row">
-          ${FORMATIONS_LIST.map((f) => `<button data-form="${f.id}" class="${club.form === f.id ? 'active' : ''}">${f.label}</button>`).join('')}
+        <div class="cr-pill-row">
+          ${FORMATIONS_LIST.map((f) => `<button class="cr-pill ${club.form === f.id ? 'active' : ''}" data-form="${f.id}">${f.label}</button>`).join('')}
         </div>
-        <label class="cr-lbl" style="margin-top:6px;">Stratégie</label>
-        <div class="row">
-          ${STRATEGIES_LIST.map((s, idx) => `<button data-strat="${idx}" class="${club.stratIdx === idx ? 'active' : ''}">${s.label}</button>`).join('')}
+        <label class="cr-lbl" style="margin-top:8px;">Stratégie</label>
+        <div class="cr-pill-row">
+          ${STRATEGIES_LIST.map((s, idx) => `<button class="cr-pill ${club.stratIdx === idx ? 'active' : ''}" data-strat="${idx}">${s.label}</button>`).join('')}
         </div>
-        <label class="cr-lbl" style="margin-top:6px;">Entraînement hebdo</label>
-        <div class="row">
-          ${Object.entries(TRAIN_LABELS).map(([k, lbl]) => `<button data-train="${k}" class="${career.trainingPlan === k ? 'active' : ''}">${lbl}</button>`).join('')}
+        <label class="cr-lbl" style="margin-top:8px;">Entraînement hebdo</label>
+        <div class="cr-pill-row">
+          ${Object.entries(TRAIN_LABELS).map(([k, lbl]) => `<button class="cr-pill ${career.trainingPlan === k ? 'active' : ''}" data-train="${k}">${lbl}</button>`).join('')}
         </div>
       </div>
-      <div class="cr-panel scroll">
-        <div style="font-size:10px;color:var(--muted);margin-bottom:4px;">Touche 2 joueurs pour permuter · ⭐ = focus entraînement</div>
+      <div class="cr-meta" style="padding:0 2px;">Touche 2 joueurs pour permuter · ★ = focus entraînement</div>
+      <div class="cr-stack">
         ${club.roster.map((p, idx) => {
           const isFocus = career.focusPlayerId === p.id;
+          const fit = p.fit ?? 100;
+          const fitCol = fit >= 78 ? 'good' : fit >= 58 ? 'warn' : 'low';
           return `
-            <div class="cr-player ${pickSwapIdx === idx ? 'picked' : ''} ${idx === 10 ? 'sep' : ''}" data-swap="${idx}">
-              <span>#${p.num} ${p.n} <small style="color:var(--muted);">(${p.pos}, ${p.age}a, ${p.fit ?? 100}%${p.inj > 0 ? ` 🚑${p.inj}s` : ''}${p.sus > 0 ? ' 🟥' : ''})</small></span>
-              <span style="display:flex;align-items:center;gap:6px;">
-                <button data-focus="${p.id}" style="flex:0 0 auto;padding:2px 5px;font-size:10px;${isFocus ? 'border-color:var(--gold);color:var(--gold);' : ''}">${isFocus ? '★' : '☆'}</button>
-                <strong>${p.ovr}</strong>
-              </span>
+            <div class="cr-prow ${pickSwapIdx === idx ? 'picked' : ''} ${idx === 10 ? 'xi-sep' : ''}" data-swap="${idx}">
+              <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
+              <div class="cr-grow">
+                <div class="cr-pname">#${p.num} ${esc(p.n)} ${p.inj > 0 ? `<span class="cr-tag red">🚑${p.inj}s</span>` : ''}${p.sus > 0 ? `<span class="cr-tag red">🟥</span>` : ''}</div>
+                <div class="cr-pmeta">
+                  <span>${p.age}a</span>
+                  <span class="cr-fit"><i class="${fitCol}" style="width:${fit}%;"></i></span>
+                  <span>${fit}%</span>
+                </div>
+              </div>
+              <button class="cr-star ${isFocus ? 'on' : ''}" data-focus="${p.id}">${isFocus ? '★' : '☆'}</button>
+              <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span>
             </div>
           `;
         }).join('')}
@@ -458,53 +789,50 @@ function renderHub() {
   } else if (currentTab === 'MARKET') {
     body = renderMarketTab(career, club);
   } else if (currentTab === 'TABLE') {
-    body = `
-      <div class="cr-panel scroll">
-        <div class="cr-table-row head"><span>#</span><span>Club</span><span>J</span><span>DB</span><span>Pts</span></div>
-        ${lg.table.map((r, idx) => {
-          const c = career.clubs[r.clubId];
-          const me = r.clubId === club.id;
-          return `<div class="cr-table-row ${me ? 'me' : ''}">
-            <span>${idx + 1}</span>
-            <span>${c?.name || r.clubId}</span>
-            <span>${r.p}</span>
-            <span>${r.gf - r.ga}</span>
-            <strong>${r.pts}</strong>
-          </div>`;
-        }).join('')}
-      </div>
-    `;
+    body = renderTableTab(career, club, lg);
   } else {
     const fin = computeWeeklyFinance(career, true);
     body = `
-      ${noticeMsg ? `<div class="cr-panel" style="border-color:var(--gold);font-size:11px;color:#fde047;">${noticeMsg}</div>` : ''}
+      ${noticeMsg ? `<div class="cr-toast">${esc(noticeMsg)}</div>` : ''}
       <div class="cr-panel">
-        <label class="cr-lbl">Finances hebdomadaires (match à dom.)</label>
-        <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Trésorerie</span><strong style="color:${club.budget >= 0 ? '#86efac' : '#fca5a5'};">${fmtMoney(club.budget)}</strong></div>
-        <div style="font-size:10px;display:flex;justify-content:space-between;color:var(--muted);"><span>Droits TV + Billetterie</span><span>+${fmtMoney(fin.tv + fin.tickets)}</span></div>
-        <div style="font-size:10px;display:flex;justify-content:space-between;color:var(--muted);"><span>Salaires + Entretien</span><span>-${fmtMoney(fin.wages + fin.upkeep)}</span></div>
+        <label class="cr-lbl">Finances (match à domicile)</label>
+        <div class="cr-kv"><span>Trésorerie</span><strong class="${club.budget >= 0 ? 'pos' : 'neg'}">${fmtMoney(club.budget)}</strong></div>
+        <div class="cr-kv"><span>Droits TV + Billetterie</span><span class="pos">+${fmtMoney(fin.tv + fin.tickets)}</span></div>
+        <div class="cr-kv"><span>Salaires + Entretien</span><span class="neg">-${fmtMoney(fin.wages + fin.upkeep)}</span></div>
+        <div class="cr-kv total"><span>Net estimé / sem.</span><strong class="${fin.net >= 0 ? 'pos' : 'neg'}">${fin.net >= 0 ? '+' : ''}${fmtMoney(fin.net)}</strong></div>
       </div>
-      <div class="cr-panel scroll">
-        <label class="cr-lbl">Infrastructures (Niv. 1 à 5)</label>
+
+      <label class="cr-lbl" style="margin:2px 0 4px 2px;">Infrastructures (Niv. 1 → 5)</label>
+      <div class="cr-stack">
         ${INFRA_DEFS.map((d) => {
           const lvl = club.infra?.[d.key] || 1;
           const cost = getInfraUpgradeCost(d.key, lvl);
           return `
-            <div class="cr-card" style="cursor:default;">
-              <div>
-                <strong>${d.label} · Niv. ${lvl}/5</strong>
-                <span>${d.desc}</span>
+            <div class="cr-card">
+              <div class="cr-grow">
+                <strong>${esc(d.label)}</strong>
+                <span class="cr-meta">${esc(d.desc)}</span>
+                <div class="cr-pips">${[1, 2, 3, 4, 5].map((n) => `<i class="${n <= lvl ? 'on' : ''}"></i>`).join('')}</div>
               </div>
-              ${cost ? `<button class="primary" data-upinfra="${d.key}" style="flex:0 0 auto;padding:5px 7px;font-size:10px;">${fmtMoney(cost)}</button>` : '<span class="badge">MAX</span>'}
+              ${cost ? `<button class="cr-btn-primary xs" data-upinfra="${d.key}">${fmtMoney(cost)}</button>` : `<span class="cr-badge gold">MAX</span>`}
             </div>
           `;
         }).join('')}
       </div>
+
       <div class="cr-panel">
-        <label class="cr-lbl">Renommer le club · Coach ${career.manager.name} (${career.manager.age}a)</label>
-        <div class="row">
-          <input id="crRenameInput" class="cr-input" value="${club.name}" maxlength="26" />
-          <button class="primary" id="crRenameBtn" style="flex:0 0 auto;">OK</button>
+        <label class="cr-lbl">Coach & Palmarès</label>
+        <div class="cr-kv"><span>Coach</span><strong>${esc(career.manager.name)} (${career.manager.age} / ${career.manager.retireAge} ans)</strong></div>
+        <div class="cr-kv"><span>Stade</span><strong>${(club.stadiumCap || 10000).toLocaleString('fr-FR')} places</strong></div>
+        <div class="cr-kv"><span>Trophées</span><strong>${career.manager.trophies?.length || 0}</strong></div>
+        ${career.manager.trophies?.length ? `<div class="cr-note-list" style="margin-top:6px;">${career.manager.trophies.map((t) => `<div>🏆 ${esc(t)}</div>`).join('')}</div>` : ''}
+      </div>
+
+      <div class="cr-panel">
+        <label class="cr-lbl">Renommer le club</label>
+        <div class="cr-search-row">
+          <input id="crRenameInput" class="cr-input" value="${esc(club.name)}" maxlength="26" />
+          <button class="cr-btn-primary sm" id="crRenameBtn">OK</button>
         </div>
       </div>
     `;
@@ -512,31 +840,37 @@ function renderHub() {
 
   rootEl.innerHTML = `
     <div class="cr-head">
-      <h2>${club.name}</h2>
-      <button class="cr-back" id="crExitBtn">← Slots</button>
+      <div class="cr-head-brand">
+        ${kitBadge(club)}
+        <div>
+          <h2>${esc(club.name)}</h2>
+          <div class="cr-head-sub">${phaseLabel} · ${COUNTRIES[career.countryId].flag} D${career.div}</div>
+        </div>
+      </div>
+      <button class="cr-btn-ghost" id="crExitBtn">← Slots</button>
     </div>
-    <div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:7px;overflow-y:auto;">${body}</div>
-    <div class="cr-tabs">
-      <button data-tab="HOME" class="${currentTab === 'HOME' ? 'active' : ''}">Match</button>
-      <button data-tab="SQUAD" class="${currentTab === 'SQUAD' ? 'active' : ''}">Équipe</button>
-      <button data-tab="MARKET" class="${currentTab === 'MARKET' ? 'active' : ''}">Mercato</button>
-      <button data-tab="TABLE" class="${currentTab === 'TABLE' ? 'active' : ''}">Class.</button>
-      <button data-tab="CLUB" class="${currentTab === 'CLUB' ? 'active' : ''}">Club</button>
-    </div>
+    <div class="cr-scroll">${body}</div>
+    <nav class="cr-tabs">
+      <button data-tab="HOME" class="${currentTab === 'HOME' ? 'active' : ''}"><i>⚽</i><span>Match</span></button>
+      <button data-tab="SQUAD" class="${currentTab === 'SQUAD' ? 'active' : ''}"><i>👕</i><span>Équipe</span></button>
+      <button data-tab="MARKET" class="${currentTab === 'MARKET' ? 'active' : ''}"><i>💼</i><span>Mercato</span></button>
+      <button data-tab="TABLE" class="${currentTab === 'TABLE' ? 'active' : ''}"><i>🏆</i><span>Class.</span></button>
+      <button data-tab="CLUB" class="${currentTab === 'CLUB' ? 'active' : ''}"><i>🏟️</i><span>Club</span></button>
+    </nav>
   `;
 
-  rootEl.querySelector('#crExitBtn').onclick = () => { view = 'SLOTS'; noticeMsg = ''; render(); };
+  rootEl.querySelector('#crExitBtn')?.addEventListener('click', () => { view = 'SLOTS'; noticeMsg = ''; render(); });
   rootEl.querySelectorAll('[data-tab]').forEach((b) => {
     b.onclick = () => { currentTab = b.dataset.tab; pickSwapIdx = null; noticeMsg = ''; render(); };
   });
+  rootEl.querySelectorAll('[data-tsub]').forEach((b) => {
+    b.onclick = () => { tableSubTab = b.dataset.tsub; render(); };
+  });
 
-  const autoFix = rootEl.querySelector('#crAutoFixBtn');
-  if (autoFix) autoFix.onclick = () => { autoFixUnavailableStarters(); render(); };
-
-  const campBtn = rootEl.querySelector('#crBreakCampBtn');
-  if (campBtn) campBtn.onclick = async () => { await resolveInternationalBreak(true); render(); };
-  const restBtn = rootEl.querySelector('#crBreakRestBtn');
-  if (restBtn) restBtn.onclick = async () => { await resolveInternationalBreak(false); render(); };
+  rootEl.querySelector('#crAutoFixBtn')?.addEventListener('click', () => { autoFixUnavailableStarters(); render(); });
+  rootEl.querySelector('#crBreakCampBtn')?.addEventListener('click', async () => { await resolveInternationalBreak(true); render(); });
+  rootEl.querySelector('#crBreakRestBtn')?.addEventListener('click', async () => { await resolveInternationalBreak(false); render(); });
+  rootEl.querySelector('#crOpenOffseasonBtn')?.addEventListener('click', async () => { await enterOffseason(); view = 'OFFSEASON'; render(); });
 
   const playBtn = rootEl.querySelector('#crPlayBtn');
   if (playBtn && fix && onPlayMatchCb) {
@@ -549,26 +883,16 @@ function renderHub() {
       });
     };
   }
-  const simBtn = rootEl.querySelector('#crSimBtn');
-  if (simBtn) {
-    simBtn.onclick = async () => {
-      await simulateNextCareerMatch();
-      view = 'REPORT';
-      render();
-    };
-  }
-  const nsBtn = rootEl.querySelector('#crNextSeasonBtn');
-  if (nsBtn) nsBtn.onclick = async () => { await startSeason1FromIntro(); render(); };
+  rootEl.querySelector('#crSimBtn')?.addEventListener('click', async () => {
+    await simulateNextCareerMatch();
+    view = 'REPORT';
+    render();
+  });
+  rootEl.querySelector('#crNextSeasonBtn')?.addEventListener('click', async () => { await startSeason1FromIntro(); render(); });
 
-  rootEl.querySelectorAll('[data-form]').forEach((b) => {
-    b.onclick = () => { setClubTactics({ form: b.dataset.form }); render(); };
-  });
-  rootEl.querySelectorAll('[data-strat]').forEach((b) => {
-    b.onclick = () => { setClubTactics({ stratIdx: Number(b.dataset.strat) }); render(); };
-  });
-  rootEl.querySelectorAll('[data-train]').forEach((b) => {
-    b.onclick = () => { setTrainingPlan(b.dataset.train); render(); };
-  });
+  rootEl.querySelectorAll('[data-form]').forEach((b) => { b.onclick = () => { setClubTactics({ form: b.dataset.form }); render(); }; });
+  rootEl.querySelectorAll('[data-strat]').forEach((b) => { b.onclick = () => { setClubTactics({ stratIdx: Number(b.dataset.strat) }); render(); }; });
+  rootEl.querySelectorAll('[data-train]').forEach((b) => { b.onclick = () => { setTrainingPlan(b.dataset.train); render(); }; });
   rootEl.querySelectorAll('[data-focus]').forEach((b) => {
     b.onclick = (e) => { e.stopPropagation(); setFocusPlayer(b.dataset.focus); render(); };
   });
@@ -582,75 +906,33 @@ function renderHub() {
     };
   });
 
-  // Actions Mercato & Scouting
-  rootEl.querySelectorAll('[data-msub]').forEach((b) => {
-    b.onclick = () => { marketSubTab = b.dataset.msub; noticeMsg = ''; render(); };
+  rootEl.querySelectorAll('[data-msub]').forEach((b) => { b.onclick = () => { marketSubTab = b.dataset.msub; noticeMsg = ''; render(); }; });
+  rootEl.querySelectorAll('[data-mpos]').forEach((b) => { b.onclick = () => { marketPos = b.dataset.mpos; render(); }; });
+  rootEl.querySelector('#mkSearchBtn')?.addEventListener('click', () => {
+    marketQuery = rootEl.querySelector('#mkSearchInput')?.value || '';
+    render();
   });
-  rootEl.querySelectorAll('[data-mpos]').forEach((b) => {
-    b.onclick = () => { marketPos = b.dataset.mpos; render(); };
-  });
-  const mkSearchBtn = rootEl.querySelector('#mkSearchBtn');
-  if (mkSearchBtn) {
-    mkSearchBtn.onclick = () => {
-      marketQuery = rootEl.querySelector('#mkSearchInput')?.value || '';
-      render();
-    };
-  }
   rootEl.querySelectorAll('[data-scout]').forEach((b) => {
-    b.onclick = async () => {
-      const res = scoutPlayer(career, b.dataset.scout);
-      noticeMsg = res.msg;
-      await saveActiveCareer();
-      render();
-    };
+    b.onclick = async () => { noticeMsg = scoutPlayer(career, b.dataset.scout).msg; await saveActiveCareer(); render(); };
   });
   rootEl.querySelectorAll('[data-buy]').forEach((b) => {
-    b.onclick = async () => {
-      const res = buyPlayer(career, b.dataset.buy, b.dataset.from);
-      noticeMsg = res.msg;
-      await saveActiveCareer();
-      render();
-    };
+    b.onclick = async () => { noticeMsg = buyPlayer(career, b.dataset.buy, b.dataset.from).msg; await saveActiveCareer(); render(); };
   });
   rootEl.querySelectorAll('[data-loan]').forEach((b) => {
-    b.onclick = async () => {
-      const res = loanPlayer(career, b.dataset.loan, b.dataset.from);
-      noticeMsg = res.msg;
-      await saveActiveCareer();
-      render();
-    };
+    b.onclick = async () => { noticeMsg = loanPlayer(career, b.dataset.loan, b.dataset.from).msg; await saveActiveCareer(); render(); };
   });
   rootEl.querySelectorAll('[data-signfree]').forEach((b) => {
-    b.onclick = async () => {
-      const res = signFreeAgent(career, b.dataset.signfree);
-      noticeMsg = res.msg;
-      await saveActiveCareer();
-      render();
-    };
+    b.onclick = async () => { noticeMsg = signFreeAgent(career, b.dataset.signfree).msg; await saveActiveCareer(); render(); };
   });
   rootEl.querySelectorAll('[data-sell]').forEach((b) => {
-    b.onclick = async () => {
-      const res = sellPlayer(career, b.dataset.sell);
-      noticeMsg = res.msg;
-      await saveActiveCareer();
-      render();
-    };
+    b.onclick = async () => { noticeMsg = sellPlayer(career, b.dataset.sell).msg; await saveActiveCareer(); render(); };
   });
 
-  // Infrastructures & Renommage
   rootEl.querySelectorAll('[data-upinfra]').forEach((b) => {
-    b.onclick = async () => {
-      const res = upgradeInfra(career, b.dataset.upinfra);
-      noticeMsg = res.msg;
-      await saveActiveCareer();
-      render();
-    };
+    b.onclick = async () => { noticeMsg = upgradeInfra(career, b.dataset.upinfra).msg; await saveActiveCareer(); render(); };
   });
-  const renameBtn = rootEl.querySelector('#crRenameBtn');
-  if (renameBtn) {
-    renameBtn.onclick = () => {
-      const val = rootEl.querySelector('#crRenameInput').value;
-      if (renameClub(club.id, val)) render();
-    };
-  }
+  rootEl.querySelector('#crRenameBtn')?.addEventListener('click', () => {
+    const val = rootEl.querySelector('#crRenameInput')?.value;
+    if (renameClub(club.id, val)) render();
+  });
 }
