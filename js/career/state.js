@@ -397,4 +397,98 @@ export async function recordCareerMatchResult({
     if (cd.type === 'R') { p.sus = 1; p.gs[5] += 1; }
     else {
       p.yc += 1; p.gs[4] += 1;
-      if (p.yc >=
+      if (p.yc >= 5) { p.yc = 0; p.sus = 1; }
+    }
+  }
+
+  const trainingNotes = applyWeeklyTraining(activeCareer);
+  const finance = applyWeeklyFinance(activeCareer, isHome);
+  const finishedIntro = activeCareer.phase === 'INTRO' && activeCareer.roundIdx >= activeCareer.roundFixtures.length;
+
+  const report = {
+    season: activeCareer.season,
+    comp,
+    round: roundNum,
+    homeName: activeCareer.clubs[homeId].name,
+    awayName: activeCareer.clubs[awayId].name,
+    hg, ag, weather, simulated, scorers, injuries, cards, otherResults, finishedIntro,
+    trainingNotes, cupNote, finance, outcome,
+  };
+  activeCareer.lastMatchReport = report;
+  activeCareer.history.unshift({
+    s: activeCareer.season, r: comp === 'CUP' ? 'C' : report.round,
+    h: activeCareer.clubs[homeId].short, a: activeCareer.clubs[awayId].short, hg, ag,
+  });
+  if (activeCareer.history.length > 40) activeCareer.history.pop();
+
+  await saveActiveCareer();
+  return report;
+}
+
+export async function simulateNextCareerMatch() {
+  const fix = getNextFixture();
+  if (!fix) return null;
+  const sim = simulateMatch(fix.homeClub, fix.awayClub, { weather: fix.weather });
+  const myInjuries = fix.isHome ? sim.injuries : [];
+  const myCards = fix.isHome ? sim.cards : [];
+  return recordCareerMatchResult({
+    homeId: fix.homeId,
+    awayId: fix.awayId,
+    hg: sim.hg,
+    ag: sim.ag,
+    scorers: sim.scorers,
+    weather: sim.weather,
+    simulated: true,
+    injuries: myInjuries,
+    cards: myCards,
+    comp: fix.comp,
+  });
+}
+
+export async function startSeason1FromIntro() {
+  if (!activeCareer) return null;
+  const userClub = getUserClub();
+  if (userClub) {
+    for (let i = userClub.roster.length - 1; i >= 0; i--) {
+      const p = userClub.roster[i];
+      if (p.onLoanFrom && activeCareer.clubs[p.onLoanFrom]) {
+        delete p.onLoanFrom;
+        activeCareer.clubs[p.onLoanFrom].roster.push(p);
+        userClub.roster.splice(i, 1);
+      }
+    }
+  }
+  advanceToSeason1(activeCareer);
+  activeCareer.pendingBreak = false;
+  activeCareer.scoutsUsedThisWeek = 0;
+  activeCareer.cup = initNationalCup(activeCareer);
+  await saveActiveCareer();
+  return activeCareer;
+}
+
+export function toEngineTeamPayload(club) {
+  const ovr = computeTeamOvr(club);
+  const mapPlayer = (p, i, isBench) => ({
+    id: p.id,
+    name: p.n.split(' ').slice(-1)[0],
+    num: p.num,
+    ovr: p.ovr,
+    role: isBench ? 'SUB' : p.pos,
+    fit: p.fit ?? 100,
+    stats: { pace: p.st[0], shooting: p.st[1], passing: p.st[2], defending: p.st[3], gk: p.st[4] },
+    _idx: i,
+  });
+  return {
+    id: club.id,
+    name: club.name,
+    short: club.short,
+    ovr,
+    formation: club.form,
+    stratIdx: club.stratIdx,
+    homeKit: club.homeKit,
+    awayKit: club.awayKit,
+    adaptLeft: club.adaptLeft || 0,
+    pitch: club.roster.slice(0, 11).map((p, i) => mapPlayer(p, i, false)),
+    bench: club.roster.slice(11, 16).map((p, i) => mapPlayer(p, i, true)),
+  };
+}
