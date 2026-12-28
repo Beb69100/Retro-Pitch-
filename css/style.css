@@ -349,7 +349,7 @@ button.danger {
 }
 
 .cr-tabs {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
   flex-shrink: 0; background: var(--bg); padding-top: 6px;
   border-top: 1px solid var(--border);
 }
