@@ -8,7 +8,7 @@ import {
 import { initPWA } from './pwa.js';
 import { initCareerUI, openCareerScreen, returnToCareerFromMatch } from './career/ui.js';
 import { recordCareerMatchResult } from './career/state.js';
-import { WEATHER_TYPES } from './data/countries.js';
+import { WEATHER_TYPES, COUNTRIES, COUNTRY_ORDER, NAME_POOLS, getAllClubsFlat } from './data/countries.js';
 
 /* =========================================================================
    PARAMÈTRES UTILISATEUR & PWA
@@ -409,7 +409,78 @@ const PRESET_TEAMS = {
   },
 };
 
-function hexToRgb(hex) {
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const CLUB_FORMS = ['433', '442', '532', '4231', '541', '442_DIAMOND'];
+const CLUB_SHIRT_NUMS = [1, 3, 4, 5, 2, 8, 6, 10, 11, 9, 7];
+const CLUB_BENCH_NUMS = [16, 14, 15, 17, 19];
+const CLUB_LIST = getAllClubsFlat();
+const CLUB_BY_ID = new Map(CLUB_LIST.map((c) => [c.id, c]));
+const CLUB_MAP = new Map();
+
+function buildClubPreset(club) {
+  if (CLUB_MAP.has(club.id)) return CLUB_MAP.get(club.id);
+  const rng = mulberry32(hashString(club.id));
+  const pool = NAME_POOLS[club.country]?.last || NAME_POOLS.FRA.last;
+  const names = [...pool];
+  for (let i = names.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [names[i], names[j]] = [names[j], names[i]];
+  }
+  const rep = club.rep || 70;
+  const players = CLUB_SHIRT_NUMS.map((num, i) => [
+    names[i % names.length],
+    num,
+    clamp(Math.round(rep + (rng() * 5 - 2)), 52, 93),
+  ]);
+  const bench = CLUB_BENCH_NUMS.map((num, i) => [
+    names[(11 + i) % names.length],
+    num,
+    clamp(Math.round(rep - 1 - rng() * 4), 50, 90),
+  ]);
+  const formation = CLUB_FORMS[Math.floor(rng() * CLUB_FORMS.length)];
+  const stratIdx = Math.floor(rng() * STRATEGIES.length);
+  const countryMeta = COUNTRIES[club.country];
+  const preset = {
+    ...club,
+    kind: 'CLUB',
+    formation,
+    stratIdx,
+    style: `${countryMeta?.flag || ''} D${club.div} · ${STRATEGIES[stratIdx].label}`,
+    players,
+    bench,
+  };
+  CLUB_MAP.set(club.id, preset);
+  return preset;
+}
+
+function getTeamById(id) {
+  if (PRESET_TEAMS[id]) return PRESET_TEAMS[id];
+  if (CLUB_MAP.has(id)) return CLUB_MAP.get(id);
+  const raw = CLUB_BY_ID.get(id);
+  return raw ? buildClubPreset(raw) : null;
+}
+
+function getTeamAvgOvr(team) {
+  if (!team?.players?.length) return team?.rep || 75;
+  return Math.round(team.players.reduce((s, p) => s + p[2], 0) / team.players.length);
+}
   const h = hex.replace('#', '');
   return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
 }
@@ -424,7 +495,7 @@ function getActiveWeather() {
 function getTeamMeta(side) {
   if (game.careerMeta && game.careerMeta[side]) return game.careerMeta[side];
   const id = side === 'home' ? game.homeTeamId : game.awayTeamId;
-  return PRESET_TEAMS[id] || (side === 'home' ? PRESET_TEAMS.ESP : PRESET_TEAMS.ITA);
+  return getTeamById(id) || (side === 'home' ? PRESET_TEAMS.ESP : PRESET_TEAMS.ITA);
 }
 function resolveMatchKits(homeId, awayId) {
   const ht = getTeamMeta('home');
@@ -471,7 +542,7 @@ function createPlayerObj(name, num, ovr, role, id, side, i) {
 }
 
 function buildSquadFromPreset(presetId, side) {
-  const preset = PRESET_TEAMS[presetId] || PRESET_TEAMS.FRA;
+  const preset = getTeamById(presetId) || PRESET_TEAMS.FRA;
   return {
     pitch: preset.players.map(([name, num, ovr], i) => createPlayerObj(name, num, ovr, ROLES[i], `${side}_${i}`, side, i)),
     bench: preset.bench.map(([name, num, ovr], i) => createPlayerObj(name, num, ovr, 'SUB', `${side}_b${i}`, side, i)),
@@ -1534,18 +1605,18 @@ function openOverlay(mode) {
   }
   if (mode !== 'PRE_MATCH') sfx.whistle(true);
   const ov = document.getElementById('overlay'), title = document.getElementById('ovTitle'), btn = document.getElementById('ovBtn');
-  const grid = document.getElementById('selectGrid'), dual = document.getElementById('squadsDual'), hero = document.getElementById('matchupHero');
+  const grid = document.getElementById('selectGrid'), dual = document.getElementById('squadsDetails'), hero = document.getElementById('matchupHero');
   if (mode === 'PRE_MATCH') {
     title.textContent = 'Match rapide';
-    grid.style.display = 'grid'; dual.style.display = 'grid'; hero.style.display = 'grid';
+    grid.style.display = 'flex'; if (dual) { dual.style.display = 'block'; dual.open = false; } hero.style.display = 'grid';
     btn.textContent = 'Coup d\'envoi'; renderTeamPicker();
   } else if (mode === 'HALF_TIME') {
     title.textContent = `Mi-temps (${game.score.home} - ${game.score.away})`;
-    grid.style.display = 'none'; dual.style.display = 'none'; hero.style.display = 'grid';
+    grid.style.display = 'none'; if (dual) dual.style.display = 'none'; hero.style.display = 'grid';
     btn.textContent = '2e Mi-temps'; renderTeamPicker();
   } else {
     title.textContent = `Fin du match (${game.score.home} - ${game.score.away})`;
-    grid.style.display = 'grid'; dual.style.display = 'none'; hero.style.display = 'grid';
+    grid.style.display = 'flex'; if (dual) dual.style.display = 'none'; hero.style.display = 'grid';
     btn.textContent = 'Rejouer'; renderTeamPicker();
   }
   ov.classList.add('open');
@@ -3012,41 +3083,156 @@ canvas.addEventListener('pointerup', (e) => {
 /* =========================================================================
    SÉLECTION D'ÉQUIPES & NAVIGATION
    ========================================================================= */
-function renderTeamPicker() {
-  const homeWrap = document.getElementById('homeTeamCards'), awayWrap = document.getElementById('awayTeamCards');
-  homeWrap.innerHTML = ''; awayWrap.innerHTML = '';
-  Object.values(PRESET_TEAMS).forEach((t) => {
-    const dots = `<span class="kit-dots"><i class="kit-dot" style="background:${t.homeKit.shirt};"></i><i class="kit-dot" style="background:${t.awayKit.shirt};"></i></span>`;
-    const bh = document.createElement('div');
-    bh.className = `team-card ${game.homeTeamId === t.id ? 'sel-home' : ''}`;
-    bh.innerHTML = `<div><strong>${t.name}</strong><span>${t.style}</span></div>${dots}`;
-    bh.onclick = () => { game.homeTeamId = t.id; game.homeFormation = t.formation; game.homeStratIdx = t.stratIdx; game.homeSquad = buildSquadFromPreset(t.id, 'home'); syncHudControls(); renderTeamPicker(); };
-    homeWrap.appendChild(bh);
+const picker = { side: 'home', mode: 'NATIONS', country: 'ALL', div: 'ALL', query: '' };
+const normTxt = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-    const ba = document.createElement('div');
-    ba.className = `team-card ${game.awayTeamId === t.id ? 'sel-away' : ''}`;
-    ba.innerHTML = `<div><strong>${t.name}</strong><span>${t.style}</span></div>${dots}`;
-    ba.onclick = () => { game.awayTeamId = t.id; game.awayFormation = t.formation; game.awayStratIdx = t.stratIdx; game.awaySquad = buildSquadFromPreset(t.id, 'away'); syncHudControls(); renderTeamPicker(); };
-    awayWrap.appendChild(ba);
+function selectTeamForSide(side, teamId) {
+  const t = getTeamById(teamId);
+  if (!t) return;
+  if (side === 'home') {
+    game.homeTeamId = t.id;
+    game.homeFormation = t.formation;
+    game.homeStratIdx = t.stratIdx;
+    game.homeSquad = buildSquadFromPreset(t.id, 'home');
+  } else {
+    game.awayTeamId = t.id;
+    game.awayFormation = t.formation;
+    game.awayStratIdx = t.stratIdx;
+    game.awaySquad = buildSquadFromPreset(t.id, 'away');
+  }
+  syncHudControls();
+  renderTeamPicker();
+}
+
+function getFilteredPickerTeams() {
+  if (picker.mode === 'NATIONS') return Object.values(PRESET_TEAMS);
+  const q = normTxt(picker.query.trim());
+  return CLUB_LIST
+    .filter((c) => {
+      if (picker.country !== 'ALL' && c.country !== picker.country) return false;
+      if (picker.div !== 'ALL' && String(c.div) !== picker.div) return false;
+      if (q && !normTxt(c.name).includes(q) && !normTxt(c.short).includes(q)) return false;
+      return true;
+    })
+    .sort((a, b) => (b.rep - a.rep) || a.name.localeCompare(b.name, 'fr'));
+}
+
+function renderPickerList() {
+  const listEl = document.getElementById('pickerList');
+  const countEl = document.getElementById('pickerCount');
+  if (!listEl) return;
+  const teams = getFilteredPickerTeams();
+  const activeId = picker.side === 'home' ? game.homeTeamId : game.awayTeamId;
+  const sideCls = picker.side === 'home' ? 'sel-home' : 'sel-away';
+  if (countEl) {
+    countEl.textContent = picker.mode === 'NATIONS'
+      ? `${teams.length} sélections · clique pour définir ${picker.side === 'home' ? 'Domicile' : 'Extérieur'}`
+      : `${teams.length} club${teams.length > 1 ? 's' : ''} · clique pour définir ${picker.side === 'home' ? 'Domicile' : 'Extérieur'}`;
+  }
+  listEl.innerHTML = '';
+  if (!teams.length) {
+    listEl.innerHTML = '<div style="text-align:center;font-size:11px;opacity:0.7;padding:14px;">Aucun club trouvé.</div>';
+    return;
+  }
+  teams.forEach((t) => {
+    const isClub = Boolean(t.country);
+    const meta = isClub
+      ? `${COUNTRIES[t.country]?.flag || ''} ${COUNTRIES[t.country]?.name || ''} · D${t.div} · ${t.short}`
+      : t.style;
+    const rating = isClub ? t.rep : getTeamAvgOvr(t);
+    const dots = `<span class="qm-card-right"><span class="qm-ovr">${rating}</span><span class="kit-dots"><i class="kit-dot" style="background:${t.homeKit.shirt};"></i><i class="kit-dot" style="background:${t.awayKit.shirt};"></i></span></span>`;
+    const card = document.createElement('div');
+    card.className = `team-card ${activeId === t.id ? sideCls : ''}`;
+    card.innerHTML = `<div><strong>${t.name}</strong><span>${meta}</span></div>${dots}`;
+    card.onclick = () => selectTeamForSide(picker.side, t.id);
+    listEl.appendChild(card);
   });
+}
 
-  const hp = PRESET_TEAMS[game.homeTeamId], ap = PRESET_TEAMS[game.awayTeamId];
+function initTeamPickerControls() {
+  const nBtn = document.getElementById('modeNationsBtn');
+  const cBtn = document.getElementById('modeClubsBtn');
+  if (nBtn) nBtn.textContent = `Sélections (${Object.keys(PRESET_TEAMS).length})`;
+  if (cBtn) cBtn.textContent = `Clubs (${CLUB_LIST.length})`;
+
+  const cSel = document.getElementById('clubCountrySel');
+  if (cSel && !cSel.options.length) {
+    cSel.innerHTML = '<option value="ALL">Tous les pays</option>'
+      + COUNTRY_ORDER.map((cid) => `<option value="${cid}">${COUNTRIES[cid].flag} ${COUNTRIES[cid].name}</option>`).join('');
+    cSel.onchange = () => { picker.country = cSel.value; renderPickerList(); };
+  }
+  const dSel = document.getElementById('clubDivSel');
+  if (dSel) dSel.onchange = () => { picker.div = dSel.value; renderPickerList(); };
+
+  const search = document.getElementById('clubSearchInput');
+  if (search) search.oninput = () => { picker.query = search.value; renderPickerList(); };
+
+  const pH = document.getElementById('pickHomeBtn');
+  const pA = document.getElementById('pickAwayBtn');
+  if (pH) pH.onclick = () => { picker.side = 'home'; renderTeamPicker(); };
+  if (pA) pA.onclick = () => { picker.side = 'away'; renderTeamPicker(); };
+
+  if (nBtn) nBtn.onclick = () => { picker.mode = 'NATIONS'; renderTeamPicker(); };
+  if (cBtn) cBtn.onclick = () => { picker.mode = 'CLUBS'; renderTeamPicker(); };
+
+  const swap = document.getElementById('swapTeamsBtn');
+  if (swap) swap.onclick = () => {
+    [game.homeTeamId, game.awayTeamId] = [game.awayTeamId, game.homeTeamId];
+    [game.homeFormation, game.awayFormation] = [game.awayFormation, game.homeFormation];
+    [game.homeStratIdx, game.awayStratIdx] = [game.awayStratIdx, game.homeStratIdx];
+    [game.homeSquad, game.awaySquad] = [game.awaySquad, game.homeSquad];
+    syncHudControls();
+    renderTeamPicker();
+  };
+
+  const rnd = document.getElementById('randomMatchBtn');
+  if (rnd) rnd.onclick = () => {
+    let pool = getFilteredPickerTeams();
+    if (pool.length < 2) pool = picker.mode === 'NATIONS' ? Object.values(PRESET_TEAMS) : CLUB_LIST;
+    const i1 = Math.floor(Math.random() * pool.length);
+    let i2 = Math.floor(Math.random() * (pool.length - 1));
+    if (i2 >= i1) i2 += 1;
+    selectTeamForSide('home', pool[i1].id);
+    selectTeamForSide('away', pool[i2].id);
+  };
+}
+
+function renderTeamPicker() {
+  const pH = document.getElementById('pickHomeBtn');
+  const pA = document.getElementById('pickAwayBtn');
+  if (pH) pH.className = `qm-side-btn ${picker.side === 'home' ? 'active home' : ''}`;
+  if (pA) pA.className = `qm-side-btn ${picker.side === 'away' ? 'active away' : ''}`;
+  document.getElementById('modeNationsBtn')?.classList.toggle('active', picker.mode === 'NATIONS');
+  document.getElementById('modeClubsBtn')?.classList.toggle('active', picker.mode === 'CLUBS');
+  const filters = document.getElementById('clubFilters');
+  if (filters) filters.style.display = picker.mode === 'CLUBS' ? 'grid' : 'none';
+
+  const hp = getTeamById(game.homeTeamId) || PRESET_TEAMS.ESP;
+  const ap = getTeamById(game.awayTeamId) || PRESET_TEAMS.ITA;
   const { homeKit, awayKit, awayUsesAlt } = resolveMatchKits(game.homeTeamId, game.awayTeamId);
+  const hMeta = hp.country ? `${COUNTRIES[hp.country]?.flag || ''} D${hp.div} · ${hp.rep}` : hp.homeKit.name;
+  const aMeta = ap.country ? `${COUNTRIES[ap.country]?.flag || ''} D${ap.div} · ${ap.rep}` : ap.homeKit.name;
+
   document.getElementById('matchupHero').innerHTML = `
     <div class="mh-side">
       <div class="mh-jersey" style="background:${homeKit.shirt};color:${homeKit.num};">${hp.short}</div>
-      <div><div class="mh-name">${hp.name}</div><div class="mh-meta">${homeKit.name} · ${hp.formation.replace('_DIAMOND',' ♦')}</div></div>
+      <div><div class="mh-name">${hp.name}</div><div class="mh-meta">${hMeta} · ${hp.formation.replace('_DIAMOND',' ♦')}</div></div>
     </div>
     <div class="mh-vs">VS</div>
     <div class="mh-side away">
       <div class="mh-jersey" style="background:${awayKit.shirt};color:${awayKit.num};">${ap.short}</div>
-      <div><div class="mh-name">${ap.name}</div><div class="mh-meta">${awayKit.name}${awayUsesAlt ? ' (Ext.)' : ''} · ${ap.formation.replace('_DIAMOND',' ♦')}</div></div>
+      <div><div class="mh-name">${ap.name}</div><div class="mh-meta">${aMeta}${awayUsesAlt ? ' (Ext.)' : ''} · ${ap.formation.replace('_DIAMOND',' ♦')}</div></div>
     </div>
   `;
 
   document.getElementById('homeRosterBox').innerHTML = `<div style="font-weight:900;color:var(--gold);margin-bottom:3px;">${hp.name}</div>` + game.home.map((p) => `<div class="squad-row"><span>#${p.num} ${p.name}</span><span>${p.ovr}</span></div>`).join('');
   document.getElementById('awayRosterBox').innerHTML = `<div style="font-weight:900;color:#fca5a5;margin-bottom:3px;">${ap.name}</div>` + game.away.map((p) => `<div class="squad-row"><span>#${p.num} ${p.name}</span><span>${p.ovr}</span></div>`).join('');
+
+  renderPickerList();
 }
+
+initTeamPickerControls();
+renderTeamPicker();
 
 renderTeamPicker();
 syncHudControls();
