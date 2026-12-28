@@ -159,6 +159,9 @@ export function buyPlayer(career, playerId, fromClubId) {
   const idx = seller.roster.findIndex((p) => p.id === playerId);
   if (idx < 0) return { ok: false, msg: 'Joueur introuvable.' };
   const player = seller.roster[idx];
+  if (player.pos === 'GK' && seller.roster.filter((x) => x.pos === 'GK').length <= 1) {
+    return { ok: false, msg: `${seller.name} refuse de vendre son unique gardien.` };
+  }
 
   // Prix légèrement majoré (+10%)
   const price = Math.round((player.val * 1.1) / 10000) * 10000;
@@ -183,10 +186,14 @@ export function loanPlayer(career, playerId, fromClubId) {
   const seller = career.clubs[fromClubId];
   if (!userClub || !seller) return { ok: false, msg: 'Club introuvable.' };
   if (userClub.budget < 0) return { ok: false, msg: 'Budget dans le rouge : impossible d\'emprunter.' };
+  if (seller.roster.length <= 16) return { ok: false, msg: `${seller.name} refuse de prêter (effectif trop court).` };
 
   const idx = seller.roster.findIndex((p) => p.id === playerId);
   if (idx < 0) return { ok: false, msg: 'Joueur introuvable.' };
   const player = seller.roster[idx];
+  if (player.pos === 'GK' && seller.roster.filter((x) => x.pos === 'GK').length <= 1) {
+    return { ok: false, msg: `${seller.name} ne peut pas prêter son unique gardien.` };
+  }
   if (player.age > 24) return { ok: false, msg: 'Les clubs ne prêtent que les joueurs de 24 ans ou moins.' };
 
   const loanFee = Math.max(40000, Math.round((player.val * 0.15) / 10000) * 10000);
@@ -217,6 +224,7 @@ export function signFreeAgent(career, playerId) {
   player.sc = 100;
   player.con = 2;
   userClub.roster.push(player);
+  if (career.focusPlayerId === playerId) career.focusPlayerId = null;
   recalcWages(userClub);
   return { ok: true, msg: `${player.n} signe gratuitement (salaire ${(player.sal / 1000).toFixed(1)} k€/sem) !` };
 }
@@ -231,6 +239,9 @@ export function sellPlayer(career, playerId) {
   if (idx < 0) return { ok: false, msg: 'Joueur introuvable.' };
   const player = userClub.roster[idx];
   if (player.onLoanFrom) return { ok: false, msg: 'Impossible de vendre un joueur prêté.' };
+  if (player.pos === 'GK' && userClub.roster.filter((x) => x.pos === 'GK').length <= 1) {
+    return { ok: false, msg: 'Impossible de vendre ton dernier gardien.' };
+  }
 
   const salePrice = Math.max(50000, Math.round((player.val * 0.85) / 10000) * 10000);
   userClub.roster.splice(idx, 1);
