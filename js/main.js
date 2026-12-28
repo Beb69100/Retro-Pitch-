@@ -1154,6 +1154,20 @@ function triggerConcededGoal(scorer) {
 }
 
 function openOverlay(mode) {
+  if (mode === 'FULL_TIME' && careerMatchContext) {
+    const fix = careerMatchContext;
+    careerMatchContext = null;
+    document.getElementById('overlay').classList.remove('open');
+    recordCareerMatchResult({
+      homeId: fix.homeId,
+      awayId: fix.awayId,
+      hg: game.score.home,
+      ag: game.score.away,
+      weather: fix.weather,
+      simulated: false,
+    }).then((report) => returnToCareerFromMatch(report));
+    return;
+  }
   if (mode !== 'PRE_MATCH') sfx.whistle(true);
   const ov = document.getElementById('overlay'), title = document.getElementById('ovTitle'), btn = document.getElementById('ovBtn');
   const grid = document.getElementById('selectGrid'), dual = document.getElementById('squadsDual'), hero = document.getElementById('matchupHero');
@@ -2403,6 +2417,53 @@ document.getElementById('ovBtn').onclick = () => {
     startHalf(2);
   }
 };
+let careerMatchContext = null;
+
+initCareerUI({
+  container: document.getElementById('careerScreen'),
+  onPlayMatch: ({ homePayload, awayPayload, fixture }) => {
+    careerMatchContext = fixture;
+    document.getElementById('homeScreen').classList.remove('open');
+    game.homeTeamId = fixture.homeId;
+    game.awayTeamId = fixture.awayId;
+    game.homeFormation = homePayload.formation;
+    game.awayFormation = awayPayload.formation;
+    game.homeStratIdx = homePayload.stratIdx;
+    game.awayStratIdx = awayPayload.stratIdx;
+    game.homeSquad = {
+      pitch: homePayload.pitch.map((p, i) => ({
+        ...createPlayerObj(p.name, p.num, p.ovr, p.role, p.id, 'home', i),
+        stats: p.stats,
+      })),
+      bench: homePayload.bench.map((p, i) => ({
+        ...createPlayerObj(p.name, p.num, p.ovr, 'SUB', p.id, 'home', i),
+        stats: p.stats,
+      })),
+    };
+    game.awaySquad = {
+      pitch: awayPayload.pitch.map((p, i) => ({
+        ...createPlayerObj(p.name, p.num, p.ovr, p.role, p.id, 'away', i),
+        stats: p.stats,
+      })),
+      bench: awayPayload.bench.map((p, i) => ({
+        ...createPlayerObj(p.name, p.num, p.ovr, 'SUB', p.id, 'away', i),
+        stats: p.stats,
+      })),
+    };
+    game.score = { home: 0, away: 0 };
+    game.wave = 0;
+    game.lastSetPieceWave = -3;
+    startHalf(1);
+  },
+  onClose: () => {
+    careerMatchContext = null;
+    showHomeScreen();
+  },
+});
+
+document.getElementById('careerBtn')?.addEventListener('click', () => {
+  openCareerScreen();
+});
 
 let last = performance.now();
 function loop(now) { const dt = Math.min(0.05, (now - last) / 1000); last = now; step(dt); render(); requestAnimationFrame(loop); }
