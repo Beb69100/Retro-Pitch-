@@ -301,6 +301,7 @@ export function prepareOffseason(career) {
   const retiredNames = [];
   const youthPromoted = [];
   const progressedNames = [];
+  const expiringContracts = [];
   const userLoc = findClubLocation(career, userClub.id);
 
   for (const club of Object.values(career.clubs)) {
@@ -313,6 +314,9 @@ export function prepareOffseason(career) {
       p.inj = 0;
       p.sus = 0;
       p.yc = 0;
+      if (!p.onLoanFrom && typeof p.con === 'number' && p.con > 0) {
+        p.con -= 1;
+      }
 
       // Évolution
       const oldOvr = p.ovr;
@@ -341,6 +345,9 @@ export function prepareOffseason(career) {
       if (p.age >= (p.ret || 36) && nextRoster.length + 1 >= 14) {
         if (isUser) retiredNames.push(p.n);
         continue;
+      }
+      if (isUser && !p.onLoanFrom && (p.con ?? 0) <= 1) {
+        expiringContracts.push(`${p.n} (${p.con === 0 ? 'expiré' : '1 an'})`);
       }
       nextRoster.push(p);
     }
@@ -417,6 +424,7 @@ export function prepareOffseason(career) {
     retiredNames,
     youthPromoted,
     progressedNames,
+    expiringContracts,
     jobOffers,
     managerRetired,
   };
@@ -497,6 +505,16 @@ export function getGlobalStats(career) {
     }
   }
   topPlayers.sort((a, b) => b.ovr - a.ovr);
+  const topScorers = [];
+  for (const club of Object.values(career.clubs || {})) {
+    for (const p of club.roster || []) {
+      const goals = Array.isArray(p.gs) ? (p.gs[1] || 0) : 0;
+      if (goals > 0) {
+        topScorers.push({ name: p.n, goals, apps: p.gs[0] || 0, club: club.name, isMine: club.id === career.userClubId });
+      }
+    }
+  }
+  topScorers.sort((a, b) => b.goals - a.goals || a.apps - b.apps);
 
   const leaguesSnapshot = COUNTRY_ORDER.filter((cid) => career.countries?.[cid]).map((cid) => {
     const d1 = career.countries[cid].leagues[1];
@@ -521,6 +539,7 @@ export function getGlobalStats(career) {
     trophies: career.manager?.trophies || [],
     archive,
     topPlayers: topPlayers.slice(0, 10),
+    topScorers: topScorers.slice(0, 10),
     leaguesSnapshot,
   };
 }
