@@ -2579,30 +2579,6 @@ ctx.fillStyle = '#16202a';
   ctx.beginPath(); ctx.ellipse(cTR.sx, cTR.sy, crX, crY, 0, Math.PI * 0.5, Math.PI); ctx.stroke();
   ctx.beginPath(); ctx.ellipse(cBL.sx, cBL.sy, crX, crY, 0, -Math.PI * 0.5, 0); ctx.stroke();
   ctx.beginPath(); ctx.ellipse(cBR.sx, cBR.sy, crX, crY, 0, Math.PI, Math.PI * 1.5); ctx.stroke();
-  ctx.fillStyle = '#fcfaf0'; ctx.beginPath(); ctx.arc(mid.sx, mid.sy, 2.5, 0, Math.PI * 2); ctx.fill();
-
-  const pTopL = toScreen(HALF_L, -18), pTopR = toScreen(HALF_L - 16.5, 18);
-  ctx.strokeRect(pTopL.sx, pTopL.sy, pTopR.sx - pTopL.sx, pTopR.sy - pTopL.sy);
-  const sTopL = toScreen(HALF_L, -9), sTopR = toScreen(HALF_L - 5.5, 9);
-  ctx.strokeRect(sTopL.sx, sTopL.sy, sTopR.sx - sTopL.sx, sTopR.sy - sTopL.sy);
-  const penTop = toScreen(HALF_L - 11, 0);
-  ctx.beginPath(); ctx.arc(penTop.sx, penTop.sy, 2.2, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(penTop.sx, penTop.sy, f.fw * 0.115, 0.22 * Math.PI, 0.78 * Math.PI); ctx.stroke();
-
-  const pBotL = toScreen(-HALF_L + 16.5, -18), pBotR = toScreen(-HALF_L, 18);
-  ctx.strokeRect(pBotL.sx, pBotL.sy, pBotR.sx - pBotL.sx, pBotR.sy - pBotL.sy);
-  const sBotL = toScreen(-HALF_L + 5.5, -9), sBotR = toScreen(-HALF_L, 9);
-  ctx.strokeRect(sBotL.sx, sBotL.sy, sBotR.sx - sBotL.sx, sBotR.sy - sBotL.sy);
-  const penBot = toScreen(-HALF_L + 11, 0);
-  ctx.beginPath(); ctx.arc(penBot.sx, penBot.sy, 2.2, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(penBot.sx, penBot.sy, f.fw * 0.115, 1.22 * Math.PI, 1.78 * Math.PI); ctx.stroke();
-
-  const cr = 7;
-  ctx.beginPath(); ctx.arc(f.fx, f.fy, cr, 0, Math.PI * 0.5); ctx.stroke();
-  ctx.beginPath(); ctx.arc(f.fx + f.fw, f.fy, cr, Math.PI * 0.5, Math.PI); ctx.stroke();
-  ctx.beginPath(); ctx.arc(f.fx, f.fy + f.fh, cr, -Math.PI * 0.5, 0); ctx.stroke();
-  ctx.beginPath(); ctx.arc(f.fx + f.fw, f.fy + f.fh, cr, Math.PI, Math.PI * 1.5); ctx.stroke();
-
   if (game.state === 'WAVE_ATTACK') {
     const offX = computeOffsideLineX(), oL = toScreen(offX, -HALF_W), oR = toScreen(offX, HALF_W);
     ctx.strokeStyle = 'rgba(250, 204, 21, 0.28)'; ctx.lineWidth = 1.4; ctx.setLineDash([4, 6]);
