@@ -322,33 +322,90 @@ const BASE_SHAPES = {
 const ROLES = ['GK', 'DG', 'DC', 'DC', 'DD', 'MC', 'MDC', 'MOC', 'AG', 'BU', 'AD'];
 
 const PRESET_TEAMS = {
+ const PRESET_TEAMS = {
   ESP: {
     id: 'ESP', name: 'Espagne', short: 'ESP', formation: '433', stratIdx: 3, style: 'Offensif · 4-3-3',
     homeKit: { name: 'Rouge', shirt: '#c81e2b', trim: '#facc15', shorts: '#1d3557', socks: '#c81e2b', num: '#ffffff' },
     awayKit: { name: 'Jaune', shirt: '#facc15', trim: '#c81e2b', shorts: '#c81e2b', socks: '#facc15', num: '#18181b' },
-    players: [['Unai',1,88],['Balde',3,84],['Cubarsi',4,83],['Le Normand',5,84],['Carvajal',2,87],['Pedri',8,89],['Rodri',16,92],['Gavi',9,85],['Yamal',19,90],['Morata',7,84],['Nico',17,88]],
-    bench: [['Raya',13,85],['Grimaldo',12,86],['Olmo',10,87],['Fermin',21,82],['Joselu',20,81]],
+    players: [['Baeza',1,88],['Linares',3,84],['Peinado',4,83],['Cifuentes',5,84],['Torrejon',2,87],['Aranda',8,89],['Cebrian',16,91],['Noguera',6,85],['Urrutia',19,88],['Galindo',9,84],['Alemany',11,87]],
+    bench: [['Quirante',13,85],['Mendoza',12,85],['Riera',10,87],['Fajardo',21,82],['Lamas',20,82]],
   },
   ITA: {
     id: 'ITA', name: 'Italie', short: 'ITA', formation: '532', stratIdx: 0, style: 'Défensif · 5-3-2',
     homeKit: { name: 'Bleu', shirt: '#1b56b3', trim: '#ffffff', shorts: '#f8fafc', socks: '#1b56b3', num: '#ffffff' },
     awayKit: { name: 'Blanc', shirt: '#f5f5f4', trim: '#1b56b3', shorts: '#1b56b3', socks: '#f5f5f4', num: '#1b56b3' },
-    players: [['Donnarumma',1,90],['Dimarco',3,86],['Bastoni',23,88],['Buongiorno',4,84],['Calafiori',5,85],['Darmian',13,82],['Barella',18,88],['Jorginho',8,82],['Frattesi',16,83],['Retegui',19,82],['Chiesa',14,84]],
-    bench: [['Vicario',12,84],['Mancini',2,83],['Locatelli',6,82],['Raspadori',10,81],['Scamacca',9,82]],
+    players: [['Ferri',1,89],['Lombardo',3,86],['Rinaldi',23,88],['Galli',4,84],['Santini',5,85],['Cattaneo',13,82],['Ferretti',18,88],['Moretti',8,83],['Bellini',16,83],['Sartori',9,83],['Contini',14,85]],
+    bench: [['Gallo',12,84],['Rizzi',2,83],['Baroni',6,82],['De Santis',10,82],['Fontana',19,82]],
   },
   ENG: {
     id: 'ENG', name: 'Angleterre', short: 'ENG', formation: '442_DIAMOND', stratIdx: 2, style: 'Pressing · 4-4-2 ♦',
     homeKit: { name: 'Blanc', shirt: '#f8fafc', trim: '#cf142b', shorts: '#1e293b', socks: '#f8fafc', num: '#111827' },
     awayKit: { name: 'Rouge', shirt: '#b91c1c', trim: '#f8fafc', shorts: '#f8fafc', socks: '#b91c1c', num: '#ffffff' },
-    players: [['Pickford',1,85],['Shaw',3,83],['Stones',5,86],['Guehi',6,84],['Walker',2,86],['Rice',4,89],['Mainoo',26,82],['Foden',11,89],['Bellingham',10,91],['Kane',9,91],['Saka',7,89]],
-    bench: [['Ramsdale',13,82],['Konsa',14,83],['Gallagher',16,82],['Palmer',24,88],['Watkins',19,85]],
+    players: [['Aldridge',1,85],['Bramwell',3,83],['Harwood',5,86],['Whitaker',6,84],['Cromwell',2,86],['Ashford',4,88],['Langley',16,83],['Barrow',11,88],['Thornton',10,90],['Hargrave',9,90],['Waverly',7,88]],
+    bench: [['Pritchard',13,82],['Barton',14,83],['Rowley',8,82],['Alden',24,87],['Lockwood',19,84]],
   },
   FRA: {
     id: 'FRA', name: 'France', short: 'FRA', formation: '442', stratIdx: 1, style: 'Équilibré · 4-4-2',
     homeKit: { name: 'Bleu marine', shirt: '#172e6e', trim: '#e11d48', shorts: '#f8fafc', socks: '#e11d48', num: '#ffffff' },
     awayKit: { name: 'Blanc', shirt: '#f8fafc', trim: '#172e6e', shorts: '#172e6e', socks: '#f8fafc', num: '#172e6e' },
-    players: [['Maignan',16,89],['Hernandez',22,87],['Saliba',17,89],['Konate',4,86],['Kounde',5,86],['Camavinga',6,85],['Tchouameni',8,86],['Rabiot',14,83],['Dembele',11,86],['Mbappe',10,92],['Griezmann',7,87]],
-    bench: [['Areola',23,82],['Pavard',2,83],['Zaire-Emery',18,84],['Coman',20,84],['Thuram',15,85]],
+    players: [['Delacroix',16,89],['Benoit',22,86],['Mercier',17,88],['Garnier',4,86],['Rousseau',5,86],['Lefevre',6,85],['Marchand',8,86],['Faure',14,83],['Noel',11,86],['Valois',10,91],['Chevalier',7,87]],
+    bench: [['Dumont',23,82],['Morel',2,83],['Lemaire',18,84],['Renaud',20,84],['Girard',15,85]],
+  },
+  GER: {
+    id: 'GER', name: 'Allemagne', short: 'GER', formation: '4231', stratIdx: 2, style: 'Pressing · 4-2-3-1',
+    homeKit: { name: 'Blanc', shirt: '#f8fafc', trim: '#111827', shorts: '#111827', socks: '#f8fafc', num: '#111827' },
+    awayKit: { name: 'Noir', shirt: '#18181b', trim: '#eab308', shorts: '#18181b', socks: '#18181b', num: '#f8fafc' },
+    players: [['Bauer',1,88],['Lindner',3,85],['Richter',4,87],['Keller',5,86],['Vogel',2,85],['Hartmann',6,88],['Seidel',8,85],['Berger',10,89],['Wolf',17,87],['Krause',9,85],['Beck',11,87]],
+    bench: [['Koenig',12,84],['Schmitt',15,83],['Franke',18,84],['Engel',7,84],['Albrecht',20,83]],
+  },
+  POR: {
+    id: 'POR', name: 'Portugal', short: 'POR', formation: '433', stratIdx: 1, style: 'Technique · 4-3-3',
+    homeKit: { name: 'Grenat', shirt: '#991b1b', trim: '#15803d', shorts: '#15803d', socks: '#991b1b', num: '#facc15' },
+    awayKit: { name: 'Blanc', shirt: '#f1f5f9', trim: '#991b1b', shorts: '#1e3a8a', socks: '#f1f5f9', num: '#1e3a8a' },
+    players: [['Azevedo',1,87],['Figueira',19,86],['Tavares',4,87],['Pacheco',3,84],['Nogueira',2,86],['Borges',8,88],['Ferreira',6,86],['Matos',10,89],['Coelho',11,87],['Teixeira',9,85],['Cardoso',7,87]],
+    bench: [['Gouveia',12,83],['Bastos',5,83],['Sampaio',16,84],['Pinheiro',17,84],['Soares',21,84]],
+  },
+  NED: {
+    id: 'NED', name: 'Pays-Bas', short: 'NED', formation: '433', stratIdx: 3, style: 'Total · 4-3-3',
+    homeKit: { name: 'Orange', shirt: '#ea580c', trim: '#18181b', shorts: '#18181b', socks: '#ea580c', num: '#ffffff' },
+    awayKit: { name: 'Bleu nuit', shirt: '#1e3a8a', trim: '#ea580c', shorts: '#1e3a8a', socks: '#1e3a8a', num: '#f8fafc' },
+    players: [['Vermeer',1,85],['Bakker',5,85],['Smit',4,88],['Koster',3,85],['Kuiper',2,85],['Vos',8,87],['Dekker',6,84],['Hoek',10,87],['Mulder',11,86],['Brouwer',9,84],['Pieters',7,86]],
+    bench: [['Vries',13,82],['Meijer',14,83],['Hendriks',16,83],['Kok',17,83],['Visser',19,82]],
+  },
+  BEL: {
+    id: 'BEL', name: 'Belgique', short: 'BEL', formation: '4231', stratIdx: 1, style: 'Transitions · 4-2-3-1',
+    homeKit: { name: 'Rouge', shirt: '#b91c1c', trim: '#111827', shorts: '#111827', socks: '#b91c1c', num: '#facc15' },
+    awayKit: { name: 'Ciel', shirt: '#7dd3fc', trim: '#451a03', shorts: '#451a03', socks: '#7dd3fc', num: '#1e293b' },
+    players: [['Peeters',1,88],['Wouters',3,82],['Maes',5,84],['Jacobs',4,83],['Claes',2,84],['De Smet',6,85],['Goossens',8,84],['De Vries',7,89],['Cools',11,86],['Luyten',9,86],['Verhoeven',10,85]],
+    bench: [['Verbeke',12,82],['Smets',15,81],['Huygens',16,82],['Dumont',17,83],['Bogaert',19,82]],
+  },
+  BRA: {
+    id: 'BRA', name: 'Brésil', short: 'BRA', formation: '415', stratIdx: 3, style: 'Offensif · 4-1-5',
+    homeKit: { name: 'Or', shirt: '#facc15', trim: '#15803d', shorts: '#1d4ed8', socks: '#f8fafc', num: '#15803d' },
+    awayKit: { name: 'Bleu', shirt: '#1d4ed8', trim: '#facc15', shorts: '#f8fafc', socks: '#1d4ed8', num: '#facc15' },
+    players: [['Farias',1,88],['Prado',6,84],['Camargo',4,87],['Toledo',3,86],['Bittencourt',2,85],['Santana',5,87],['Mendonca',8,86],['Lacerda',10,88],['Barros',11,90],['Resende',9,86],['Nobre',7,89]],
+    bench: [['Queiroz',12,85],['Siqueira',13,84],['Macedo',14,84],['Guedes',15,84],['Rangel',19,83]],
+  },
+  ARG: {
+    id: 'ARG', name: 'Argentine', short: 'ARG', formation: '442_DIAMOND', stratIdx: 2, style: 'Grinta · 4-4-2 ♦',
+    homeKit: { name: 'Ciel & blanc', shirt: '#60a5fa', trim: '#ffffff', shorts: '#111827', socks: '#f8fafc', num: '#111827' },
+    awayKit: { name: 'Violet', shirt: '#4c1d95', trim: '#60a5fa', shorts: '#4c1d95', socks: '#4c1d95', num: '#f8fafc' },
+    players: [['Quiroga',23,88],['Paz',3,84],['Brizuela',13,87],['Ledesma',19,85],['Roldan',4,85],['Guzman',7,87],['Peralta',5,86],['Aguirre',8,87],['Ferreyra',10,92],['Villalobos',9,88],['Carrizo',11,87]],
+    bench: [['Benavidez',12,83],['Irigoyen',2,83],['Godoy',16,84],['Bogado',18,84],['Carranza',22,86]],
+  },
+  MAR: {
+    id: 'MAR', name: 'Maroc', short: 'MAR', formation: '541', stratIdx: 0, style: 'Compact · 5-4-1',
+    homeKit: { name: 'Rouge', shirt: '#b91c1c', trim: '#15803d', shorts: '#15803d', socks: '#b91c1c', num: '#f8fafc' },
+    awayKit: { name: 'Blanc', shirt: '#f8fafc', trim: '#15803d', shorts: '#f8fafc', socks: '#b91c1c', num: '#b91c1c' },
+    players: [['Berrada',1,86],['Kettani',3,83],['Filali',5,85],['Tazi',6,84],['Bennani',4,83],['Chraibi',2,88],['Lahlou',8,85],['Naciri',14,84],['Alami',7,84],['Kadiri',17,83],['Benali',9,84]],
+    bench: [['Skalli',12,80],['Mansouri',15,81],['Haddad',16,81],['Rami',18,81],['Idrissi',19,82]],
+  },
+  JPN: {
+    id: 'JPN', name: 'Japon', short: 'JPN', formation: '4231', stratIdx: 2, style: 'Collectif · 4-2-3-1',
+    homeKit: { name: 'Bleu roi', shirt: '#1e3a8a', trim: '#e11d48', shorts: '#f8fafc', socks: '#1e3a8a', num: '#ffffff' },
+    awayKit: { name: 'Blanc', shirt: '#f8fafc', trim: '#1e3a8a', shorts: '#1e3a8a', socks: '#f8fafc', num: '#1e3a8a' },
+    players: [['Aoki',1,82],['Hayashi',5,83],['Takeda',4,83],['Ishida',3,84],['Kato',2,83],['Hasegawa',6,84],['Fujita',8,84],['Kuroda',10,86],['Saito',7,85],['Matsuda',9,83],['Ono',11,84]],
+    bench: [['Shimizu',12,80],['Ikeda',13,81],['Yamada',14,81],['Kondo',18,81],['Nomura',19,81]],
   },
 };
 
