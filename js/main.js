@@ -3206,28 +3206,30 @@ function renderTeamPicker() {
   const filters = document.getElementById('clubFilters');
   if (filters) filters.style.display = picker.mode === 'CLUBS' ? 'grid' : 'none';
 
-  const hp = getTeamById(game.homeTeamId) || PRESET_TEAMS.ESP;
-  const ap = getTeamById(game.awayTeamId) || PRESET_TEAMS.ITA;
+  const hp = getTeamMeta('home');
+  const ap = getTeamMeta('away');
   const { homeKit, awayKit, awayUsesAlt } = resolveMatchKits(game.homeTeamId, game.awayTeamId);
-  const hMeta = hp.country ? `${COUNTRIES[hp.country]?.flag || ''} D${hp.div} · ${hp.rep}` : hp.homeKit.name;
-  const aMeta = ap.country ? `${COUNTRIES[ap.country]?.flag || ''} D${ap.div} · ${ap.rep}` : ap.homeKit.name;
+  const hMeta = hp.country ? `${COUNTRIES[hp.country]?.flag || ''} D${hp.div} · ${hp.rep}` : (hp.homeKit?.name || 'Dom.');
+  const aMeta = ap.country ? `${COUNTRIES[ap.country]?.flag || ''} D${ap.div} · ${ap.rep}` : (ap.homeKit?.name || 'Dom.');
+  const hForm = (game.state === 'HALF_TIME' ? game.homeFormation : hp.formation) || game.homeFormation || '433';
+  const aForm = (game.state === 'HALF_TIME' ? game.awayFormation : ap.formation) || game.awayFormation || '442';
 
   document.getElementById('matchupHero').innerHTML = `
     <div class="mh-side">
       <div class="mh-jersey" style="background:${homeKit.shirt};color:${homeKit.num};">${hp.short}</div>
-      <div><div class="mh-name">${hp.name}</div><div class="mh-meta">${hMeta} · ${hp.formation.replace('_DIAMOND',' ♦')}</div></div>
+      <div><div class="mh-name">${hp.name}</div><div class="mh-meta">${hMeta} · ${hForm.replace('_DIAMOND',' ♦')}</div></div>
     </div>
     <div class="mh-vs">VS</div>
     <div class="mh-side away">
       <div class="mh-jersey" style="background:${awayKit.shirt};color:${awayKit.num};">${ap.short}</div>
-      <div><div class="mh-name">${ap.name}</div><div class="mh-meta">${aMeta}${awayUsesAlt ? ' (Ext.)' : ''} · ${ap.formation.replace('_DIAMOND',' ♦')}</div></div>
+      <div><div class="mh-name">${ap.name}</div><div class="mh-meta">${aMeta}${awayUsesAlt ? ' (Ext.)' : ''} · ${aForm.replace('_DIAMOND',' ♦')}</div></div>
     </div>
   `;
 
   document.getElementById('homeRosterBox').innerHTML = `<div style="font-weight:900;color:var(--gold);margin-bottom:3px;">${hp.name}</div>` + game.home.map((p) => `<div class="squad-row"><span>#${p.num} ${p.name}</span><span>${p.ovr}</span></div>`).join('');
   document.getElementById('awayRosterBox').innerHTML = `<div style="font-weight:900;color:#fca5a5;margin-bottom:3px;">${ap.name}</div>` + game.away.map((p) => `<div class="squad-row"><span>#${p.num} ${p.name}</span><span>${p.ovr}</span></div>`).join('');
 
-  renderPickerList();
+  if (game.state !== 'HALF_TIME') renderPickerList();
 }
 
 initTeamPickerControls();
