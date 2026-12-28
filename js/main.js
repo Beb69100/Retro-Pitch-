@@ -2421,7 +2421,7 @@ function step(dt) {
   const excludePasserId = (isBallFlying && game.ball.flightTime < 0.35) ? game.ball.passerId : null;
   const chaseTargetX = isBallLoose ? game.ball.x : game.ball.targetX;
   const chaseTargetY = isBallLoose ? game.ball.y : game.ball.targetY;
-  cconst intendedMate = isBallFlying && game.ball.targetPlayerId
+  const intendedMate = isBallFlying && game.ball.targetPlayerId
     ? game.home.find((p) => !p.hidden && p.id === game.ball.targetPlayerId)
     : null;
   const activeChaser = (isBallFlying || isBallLoose)
