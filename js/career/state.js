@@ -8,6 +8,18 @@ import {
   rollWeather,
 } from './generator.js';
 import { applyWeeklyFinance } from './market.js';
+import {
+  buildEuropeanCups,
+  getEuroCompMeta,
+  resolveEuroMatch,
+  EURO_TRIGGER_ROUNDS,
+} from './europe.js';
+import {
+  isSeasonOver,
+  prepareOffseason,
+  startNextSeason,
+  getGlobalStats,
+} from './season.js';
 
 let activeCareer = null;
 let activeSlot = 1;
@@ -18,6 +30,7 @@ export function getActiveSlot() { return activeSlot; }
 export async function createNewCareer({ slot, managerName, clubId }) {
   activeSlot = slot;
   activeCareer = generateCareerWorld({ managerName, clubId });
+  ensureCareerFields(activeCareer);
   await saveActiveCareer();
   return activeCareer;
 }
@@ -27,25 +40,16 @@ export async function openCareerFromSlot(slot) {
   if (!payload?.data?.clubs) return null;
   activeSlot = slot;
   activeCareer = payload.data;
-  ensurePalier2Fields(activeCareer);
+  ensureCareerFields(activeCareer);
   return activeCareer;
-}
-
-function ensurePalier2Fields(career) {
-  if (!career) return;
-  if (typeof career.focusPlayerId === 'undefined') career.focusPlayerId = null;
-  if (typeof career.pendingBreak === 'undefined') career.pendingBreak = false;
-  if (typeof career.scoutsUsedThisWeek === 'undefined') career.scoutsUsedThisWeek = 0;
-  if (!career.cup) {
-    career.cup = initNationalCup(career);
-  }
 }
 
 function initNationalCup(career) {
   if (!career || career.phase === 'INTRO') {
     return { active: false, roundName: '', opponentId: null, isHome: true, eliminated: false, won: false, stage: 0 };
   }
-  const c = career.countries[career.countryId];
+  const c = career.countries?.[career.countryId];
+  if (!c) return { active: false, roundName: '', opponentId: null, isHome: true, eliminated: false, won: false, stage: 0 };
   const pool = [...c.leagues[1].clubIds, ...c.leagues[2].clubIds].filter((id) => id !== career.userClubId);
   const opp = pool[Math.floor(Math.random() * pool.length)];
   return {
@@ -59,6 +63,23 @@ function initNationalCup(career) {
     eliminated: false,
     won: false,
   };
+}
+
+function ensureCareerFields(career) {
+  if (!career) return;
+  if (typeof career.focusPlayerId === 'undefined') career.focusPlayerId = null;
+  if (typeof career.pendingBreak === 'undefined') career.pendingBreak = false;
+  if (typeof career.scoutsUsedThisWeek === 'undefined') career.scoutsUsedThisWeek = 0;
+  if (!Array.isArray(career.seasonArchive)) career.seasonArchive = [];
+  if (!career.cup) career.cup = initNationalCup(career);
+  if (!career.europe) {
+    career.europe = career.phase === 'SEASON'
+      ? buildEuropeanCups(career)
+      : { active: false, comps: { UCL: [], UEL: [], UECL: [] }, userComp: null, champions: { UCL: null, UEL: null, UECL: null } };
+  }
+  if (career.europe && !Array.isArray(career.europe.triggerRounds)) {
+    career.europe.triggerRounds = [...EURO_TRIGGER_ROUNDS];
+  }
 }
 
 const CUP_STAGE_NAMES = ['', '16es de finale', '8es de finale', 'Quarts de finale', 'Demi-finale', 'FINALE'];
@@ -161,13 +182,36 @@ export function getUserLeague() {
 }
 
 export function getNextFixture() {
-  if (!activeCareer) return null;
-  ensurePalier2Fields(activeCareer);
+  if (!activeCareer || activeCareer.phase === 'OFFSEASON') return null;
+  ensureCareerFields(activeCareer);
+  const userClub = getUserClub();
+  if (!userClub) return null;
+
+  if (activeCareer.europe?.active && activeCareer.europe.pendingMatch && !activeCareer.europe.eliminated && !activeCareer.europe.won) {
+    const opp = activeCareer.clubs[activeCareer.europe.opponentId];
+    if (opp) {
+      const meta = getEuroCompMeta(activeCareer.europe.userComp);
+      const homeClub = activeCareer.europe.isHome ? userClub : opp;
+      const awayClub = activeCareer.europe.isHome ? opp : userClub;
+      return {
+        comp: 'EURO',
+        compLabel: `${meta.icon} ${meta.name} ·${activeCareer.europe.roundName}`,
+        round: activeCareer.roundIdx + 1,
+        totalRounds: activeCareer.totalRounds,
+        weather: rollWeather(activeCareer.countryId, activeCareer.roundIdx, activeCareer.totalRounds),
+        homeId: homeClub.id,
+        awayId: awayClub.id,
+        homeClub,
+        awayClub,
+        isHome: homeClub.id === userClub.id,
+        isIntro: false,
+      };
+    }
+  }
 
   if (activeCareer.cup?.active && activeCareer.cup.pendingMatch && !activeCareer.cup.eliminated && !activeCareer.cup.won) {
     const opp = activeCareer.clubs[activeCareer.cup.opponentId];
-    const userClub = getUserClub();
-    if (opp && userClub) {
+    if (opp) {
       const homeClub = activeCareer.cup.isHome ? userClub : opp;
       const awayClub = activeCareer.cup.isHome ? opp : userClub;
       return {
@@ -234,7 +278,7 @@ function applyWeeklyTraining(career) {
         const avg = p.pos === 'GK' ? p.st[4] : Math.round((p.st[0] + p.st[1] + p.st[2] + p.st[3]) / 4);
         if (avg > p.ovr && p.ovr < p.pot) {
           p.ovr += 1;
-          if (idx < 16 || isFocus) notes.push(`${p.n} progresse (OVR ${p.ovr})`);
+          if (idx < 16 || isFocus) notes.push(`${p.n} progresse (OVR${p.ovr})`);
         }
       }
     }
@@ -302,7 +346,7 @@ export async function recordCareerMatchResult({
   injuries = [], cards = [], comp = 'LEAGUE',
 }) {
   if (!activeCareer) return null;
-  ensurePalier2Fields(activeCareer);
+  ensureCareerFields(activeCareer);
   const userLg = getUserLeague();
   const userClub = getUserClub();
   const isHome = homeId === userClub.id;
@@ -313,7 +357,12 @@ export async function recordCareerMatchResult({
   let otherResults = [];
   let roundNum = activeCareer.roundIdx + 1;
 
-  if (comp === 'CUP') {
+  if (comp === 'EURO') {
+    const wonTie = myG > opG ? true : (myG < opG ? false : Math.random() < 0.52);
+    const penTxt = myG === opG ? (wonTie ? ' (t.a.b. gagnés)' : ' (t.a.b. perdus)') : '';
+    const res = resolveEuroMatch(activeCareer, wonTie);
+    cupNote = `${res.note}${penTxt}`;
+  } else if (comp === 'CUP') {
     const cup = activeCareer.cup;
     cup.pendingMatch = false;
     let wonTie = myG > opG;
@@ -365,6 +414,10 @@ export async function recordCareerMatchResult({
       if (cup?.active && !cup.eliminated && !cup.won && cup.triggerRounds?.includes(activeCareer.roundIdx)) {
         cup.pendingMatch = true;
       }
+      const euro = activeCareer.europe;
+      if (euro?.active && !euro.eliminated && !euro.won && (euro.triggerRounds || EURO_TRIGGER_ROUNDS).includes(activeCareer.roundIdx)) {
+        euro.pendingMatch = true;
+      }
       if ([8, 16, 25].includes(activeCareer.roundIdx)) {
         activeCareer.pendingBreak = true;
       }
@@ -404,20 +457,29 @@ export async function recordCareerMatchResult({
   const trainingNotes = applyWeeklyTraining(activeCareer);
   const finance = applyWeeklyFinance(activeCareer, isHome);
   const finishedIntro = activeCareer.phase === 'INTRO' && activeCareer.roundIdx >= activeCareer.roundFixtures.length;
+  const seasonFinished = isSeasonOver(activeCareer) && !activeCareer.cup?.pendingMatch && !activeCareer.europe?.pendingMatch;
+  const hClub = activeCareer.clubs[homeId];
+  const aClub = activeCareer.clubs[awayId];
 
   const report = {
     season: activeCareer.season,
     comp,
     round: roundNum,
-    homeName: activeCareer.clubs[homeId].name,
-    awayName: activeCareer.clubs[awayId].name,
+    homeName: hClub?.name || homeId,
+    awayName: aClub?.name || awayId,
+    homeShort: hClub?.short || 'DOM',
+    awayShort: aClub?.short || 'EXT',
+    homeShirt: hClub?.homeKit?.shirt || '#1d4ed8',
+    homeNum: hClub?.homeKit?.num || '#ffffff',
+    awayShirt: aClub?.homeKit?.shirt || '#b91c1c',
+    awayNum: aClub?.homeKit?.num || '#ffffff',
     hg, ag, weather, simulated, scorers, injuries, cards, otherResults, finishedIntro,
-    trainingNotes, cupNote, finance, outcome,
+    seasonFinished, trainingNotes, cupNote, finance, outcome,
   };
   activeCareer.lastMatchReport = report;
   activeCareer.history.unshift({
-    s: activeCareer.season, r: comp === 'CUP' ? 'C' : report.round,
-    h: activeCareer.clubs[homeId].short, a: activeCareer.clubs[awayId].short, hg, ag,
+    s: activeCareer.season, r: comp === 'CUP' ? 'C' : (comp === 'EURO' ? 'E' : report.round),
+    h: hClub?.short || 'DOM', a: aClub?.short || 'EXT', hg, ag,
   });
   if (activeCareer.history.length > 40) activeCareer.history.pop();
 
@@ -462,8 +524,27 @@ export async function startSeason1FromIntro() {
   activeCareer.pendingBreak = false;
   activeCareer.scoutsUsedThisWeek = 0;
   activeCareer.cup = initNationalCup(activeCareer);
+  activeCareer.europe = buildEuropeanCups(activeCareer);
   await saveActiveCareer();
   return activeCareer;
+}
+
+export async function enterOffseason() {
+  if (!activeCareer) return null;
+  const summary = prepareOffseason(activeCareer);
+  await saveActiveCareer();
+  return summary;
+}
+
+export async function confirmNextSeason(chosenClubId = null) {
+  if (!activeCareer) return null;
+  startNextSeason(activeCareer, chosenClubId);
+  await saveActiveCareer();
+  return activeCareer;
+}
+
+export function getCareerGlobalStats() {
+  return getGlobalStats(activeCareer);
 }
 
 export function toEngineTeamPayload(club) {
