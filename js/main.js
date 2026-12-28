@@ -14,6 +14,8 @@ import { WEATHER_TYPES } from './data/countries.js';
    PARAMÈTRES UTILISATEUR & PWA
    ========================================================================= */
 const settings = loadSettings();
+if (![8, 9, 11].includes(Number(settings.teamSize))) settings.teamSize = 8;
+else settings.teamSize = Number(settings.teamSize);
 
 initPWA({
   bannerEl: document.getElementById('installBanner'),
@@ -198,7 +200,46 @@ const sfx = {
 
 window.addEventListener('pointerdown', () => { if (sfx.enabled) sfx.ensure(); }, { passive: true });
 
-const HALF_L = 52.5, HALF_W = 34.0, GOAL_HALF_W = 6.2, PLAYER_RADIUS = 2.05;
+const HALF_L = 52.5, HALF_W = 34.0, GOAL_HALF_W = 6.2;
+let PLAYER_RADIUS = 1.65;
+
+function getTeamSize() {
+  const n = Number(settings.teamSize);
+  return [8, 9, 11].includes(n) ? n : 8;
+}
+function syncPlayerRadius() {
+  const sz = getTeamSize();
+  PLAYER_RADIUS = sz === 8 ? 1.65 : sz === 9 ? 1.82 : 2.05;
+}
+function applyActiveTeamSize() {
+  syncPlayerRadius();
+  if (game.tuto.active) return;
+  const keepOutfield = getTeamSize() - 1;
+
+  // Attaque : garde GK + les plus offensifs (latéraux conservés en 5-3-2)
+  const hShape = BASE_SHAPES[game.homeFormation] || BASE_SHAPES['433'];
+  const hOrder = game.home
+    .map((p, i) => ({ i, bx: hShape[i]?.[0] ?? -40 }))
+    .filter((o) => o.i !== 0)
+    .sort((a, b) => b.bx - a.bx || a.i - b.i);
+  const hKeep = new Set([0, ...hOrder.slice(0, keepOutfield).map((o) => o.i)]);
+  game.home.forEach((p, i) => { p.hidden = !hKeep.has(i); });
+
+  // Défense : garde GK + les plus défensifs (attaquants adverses masqués)
+  const aShape = BASE_SHAPES[game.awayFormation] || BASE_SHAPES['442'];
+  const aOrder = game.away
+    .map((p, i) => ({ i, bx: aShape[i]?.[0] ?? 0 }))
+    .filter((o) => o.i !== 0)
+    .sort((a, b) => a.bx - b.bx || a.i - b.i);
+  const aKeep = new Set([0, ...aOrder.slice(0, keepOutfield).map((o) => o.i)]);
+  game.away.forEach((p, i) => { p.hidden = !aKeep.has(i); });
+
+  if (game.ball.ownerId) {
+    const owner = game.home.find((p) => p.id === game.ball.ownerId);
+    if (owner) owner.hidden = false;
+  }
+}
+syncPlayerRadius();
 
 const TUTO_STEPS = [
   {
@@ -805,6 +846,7 @@ function applyKickOffPlacement() {
   game.away.forEach((p, i) => { p.hidden = false; p.x = awaySlots[i][0]; p.y = awaySlots[i][1]; p.vx = 0; p.vy = 0; p.speed = 0; p.tackleTimer = 0; p.fallTimer = 0; p.diveTimer = 0; p.diveDelay = 0; p.rushing = false; });
   game.ball.x = -1.4; game.ball.y = 0; game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.trail = [];
   game.ball.ownerId = game.home[9].id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE'; game.ball.passerId = null; game.ball.targetPlayerId = null; game.ball.isOneTwoPass = false;
+  applyActiveTeamSize();
   game.pendingStopReport = null; game.slingshot = null; game.shotPreview = null; game.simPlan = null;
   game.kickOffWaiting = true; game.waveWaiting = false; game.setPieceType = 'KICKOFF'; game.state = 'SET_PIECE';
   syncHudControls();
@@ -833,6 +875,8 @@ function startPenalty(fouledPlayer) {
 
   game.ball.x = penX; game.ball.y = 0; game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.trail = [];
   game.ball.ownerId = taker.id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE';
+  applyActiveTeamSize();
+  syncHudControls();
   syncHudControls();
   showBanner('PÉNALTY !', `Faute sur ${fouledPlayer.name} · Glisse vers un coin du but`, 'setpiece', 1800);
 }
@@ -881,6 +925,8 @@ function startFreeKick(fx, fy, fouledPlayer) {
 
   game.ball.x = kickX; game.ball.y = kickY; game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.trail = [];
   game.ball.ownerId = taker.id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE';
+  applyActiveTeamSize();
+  syncHudControls();
   syncHudControls();
   showBanner('COUP FRANC !', `Faute sur ${fouledPlayer.name} · Tire au-dessus du mur ou centre`, 'setpiece', 1800);
 }
@@ -909,8 +955,9 @@ function startWave(isKickOff = false) {
     p.y = i === 0 ? 0 : awayShape[i][1]; p.vx = 0; p.vy = 0; p.speed = 0;
     p.tackleTimer = 0; p.fallTimer = 0; p.diveTimer = 0; p.diveDelay = 0; p.rushing = false;
   });
-  const carrier = game.home[s.owner]; carrier.x = s.x; carrier.y = s.y;
+ const carrier = game.home[s.owner]; carrier.x = s.x; carrier.y = s.y;
   game.ball.x = s.x + 1.2; game.ball.y = s.y; game.ball.ownerId = carrier.id; game.ball.ownerTeam = 'home'; game.state = 'WAVE_ATTACK';
+  applyActiveTeamSize();
   syncHudControls();
 
   if (game.tutoMatch.active && game.tutoMatch.seenDefenseTip && !game.tutoMatch.seenBackTip) {
