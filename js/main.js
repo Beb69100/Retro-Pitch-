@@ -312,7 +312,6 @@ function colorContrastDist(hexA, hexB) {
   const rMean = (r1 + r2) * 0.5, dr = r1 - r2, dg = g1 - g2, db = b1 - b2;
   return Math.sqrt(((512 + rMean) * dr * dr) / 256 + 4 * dg * dg + ((767 - rMean) * db * db) / 256);
 }
-function resolveMatchKits(homeId, awayId) {
   function getActiveWeather() {
   return WEATHER_TYPES[game.weather || 'CLEAR'] || WEATHER_TYPES.CLEAR;
 }
@@ -2473,10 +2472,11 @@ initCareerUI({
     game.lastSetPieceWave = -3;
     startHalf(1);
   },
-  onClose: () => {
+onClose: () => {
+    careerMatchContext = null;
     game.careerMeta = null;
     game.weather = 'CLEAR';
-  },
+    showHomeScreen();
 });
 
 document.getElementById('careerBtn')?.addEventListener('click', () => {
