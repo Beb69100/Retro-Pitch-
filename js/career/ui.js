@@ -23,13 +23,35 @@ import {
   simulateNextCareerMatch,
   startSeason1FromIntro,
   toEngineTeamPayload,
+  saveActiveCareer,
 } from './state.js';
+import {
+  isTransferWindowOpen,
+  getWindowLabel,
+  getScoutsRemaining,
+  getScoutedOvrDisplay,
+  scoutPlayer,
+  ensureFreeAgents,
+  searchMarketPlayers,
+  buyPlayer,
+  loanPlayer,
+  signFreeAgent,
+  sellPlayer,
+  INFRA_DEFS,
+  getInfraUpgradeCost,
+  upgradeInfra,
+  computeWeeklyFinance,
+} from './market.js';
 import { loadCareerSlot } from '../storage.js';
 
 let rootEl = null;
 let onPlayMatchCb = null;
 let onCloseCb = null;
-let currentTab = 'HOME'; // HOME | SQUAD | TABLE | CLUB
+let currentTab = 'HOME'; // HOME | SQUAD | MARKET | TABLE | CLUB
+let marketSubTab = 'SEARCH'; // SEARCH | FREE | SELL
+let marketPos = 'ALL';
+let marketQuery = '';
+let noticeMsg = '';
 let selectedSlot = 1;
 let createCountry = 'FRA';
 let createClubId = null;
@@ -45,6 +67,13 @@ const TRAIN_LABELS = {
   REST: 'Repos',
 };
 
+const fmtMoney = (n) => {
+  const abs = Math.abs(n || 0);
+  const sign = (n || 0) < 0 ? '-' : '';
+  if (abs >= 1000000) return `${sign}${(abs / 1000000).toFixed(2)} M€`;
+  return `${sign}${Math.round(abs / 1000)} k€`;
+};
+
 export function initCareerUI({ container, onPlayMatch, onClose }) {
   rootEl = container;
   onPlayMatchCb = onPlayMatch;
@@ -55,6 +84,7 @@ export async function openCareerScreen() {
   if (!rootEl) return;
   rootEl.classList.add('open');
   view = 'SLOTS';
+  noticeMsg = '';
   await render();
 }
 
@@ -68,6 +98,7 @@ export async function returnToCareerFromMatch(report) {
   if (!rootEl) return;
   rootEl.classList.add('open');
   view = report ? 'REPORT' : 'HUB';
+  noticeMsg = '';
   await render();
 }
 
@@ -220,13 +251,14 @@ function renderReport() {
       ${r.cupNote ? `<div style="font-size:12px;font-weight:800;color:#fde047;margin-bottom:4px;">${r.cupNote}</div>` : ''}
       ${r.scorers?.length ? `<div style="font-size:11px;color:var(--cream);">${r.scorers.map((s) => `${s.min}' ${s.name}`).join(' · ')}</div>` : '<div style="font-size:11px;color:var(--muted);">Aucun but inscrit</div>'}
     </div>
+    ${r.finance ? `<div class="cr-panel"><strong style="font-size:11px;color:var(--gold);">Finances de la semaine :</strong><div style="font-size:11px;">TV +${fmtMoney(r.finance.tv)} · Billetterie +${fmtMoney(r.finance.tickets)} · Salaires/Infras -${fmtMoney(r.finance.wages + r.finance.upkeep)} → <strong style="color:${r.finance.net >= 0 ? '#86efac' : '#fca5a5'};">${r.finance.net >= 0 ? '+' : ''}${fmtMoney(r.finance.net)}</strong></div></div>` : ''}
     ${r.trainingNotes?.length ? `<div class="cr-panel" style="border-color:#38a169;"><strong style="font-size:11px;color:#86efac;">Entraînement :</strong><div style="font-size:11px;">${r.trainingNotes.join('<br/>')}</div></div>` : ''}
     ${r.injuries?.length ? `<div class="cr-panel" style="border-color:#ef4444;"><strong style="font-size:11px;color:#fca5a5;">Blessure :</strong> ${r.injuries.map((x) => `${x.name} (${x.weeks} sem.)`).join(', ')}</div>` : ''}
     ${r.cards?.length ? `<div class="cr-panel" style="border-color:#eab308;"><strong style="font-size:11px;color:#fde047;">Cartons :</strong> ${r.cards.map((x) => `${x.name} (${x.type === 'R' ? 'Rouge' : 'Jaune'})`).join(', ')}</div>` : ''}
     ${r.finishedIntro ? `
       <div class="cr-panel" style="border-color:#38a169;text-align:center;">
         <strong style="color:#86efac;">Intronisation terminée !</strong>
-        <p style="font-size:12px;margin:4px 0 0;">Tu es prêt pour la Saison 1 complète (Championnat + Coupe + Trêves).</p>
+        <p style="font-size:12px;margin:4px 0 0;">Tu es prêt pour la Saison 1 complète (Championnat + Coupe + Mercato + Trêves).</p>
       </div>
       <button class="primary" id="crGoS1Btn" style="width:100%;">Démarrer la Saison 1</button>
     ` : `<button class="primary" id="crContBtn" style="width:100%;">Continuer</button>`}
@@ -235,6 +267,99 @@ function renderReport() {
   if (cont) cont.onclick = () => { view = 'HUB'; currentTab = 'HOME'; render(); };
   const s1 = rootEl.querySelector('#crGoS1Btn');
   if (s1) s1.onclick = async () => { await startSeason1FromIntro(); view = 'HUB'; currentTab = 'HOME'; render(); };
+}
+
+function renderMarketTab(career, club) {
+  const open = isTransferWindowOpen(career);
+  const scoutsLeft = getScoutsRemaining(career);
+  let listHtml = '';
+
+  if (marketSubTab === 'SEARCH') {
+    const hits = searchMarketPlayers(career, { pos: marketPos, query: marketQuery });
+    listHtml = `
+      <div class="row">
+        <input id="mkSearchInput" class="cr-input" placeholder="Nom joueur ou club..." value="${marketQuery}" />
+        <button id="mkSearchBtn" style="flex:0 0 auto;">OK</button>
+      </div>
+      <div class="row">
+        ${['ALL', 'GK', 'DC', 'MC', 'BU'].map((pos) => `<button data-mpos="${pos}" class="${marketPos === pos ? 'active' : ''}">${pos === 'ALL' ? 'Tous' : pos}</button>`).join('')}
+      </div>
+      <div class="cr-panel scroll">
+        ${hits.map(({ player: p, club: c }) => {
+          const ovrTxt = getScoutedOvrDisplay(p, club);
+          const buyPrice = Math.round((p.val * 1.1) / 10000) * 10000;
+          return `
+            <div class="cr-card" style="cursor:default;">
+              <div>
+                <strong>${p.n} <small style="color:var(--gold);">(${ovrTxt})</small></strong>
+                <span>${p.pos} · ${p.age}a · ${c.name} · ${fmtMoney(buyPrice)}</span>
+              </div>
+              <div style="display:flex;gap:4px;flex-shrink:0;">
+                ${!p.known ? `<button data-scout="${p.id}" style="flex:0 0 auto;">👁️</button>` : ''}
+                ${open ? `<button class="primary" data-buy="${p.id}" data-from="${c.id}" style="flex:0 0 auto;padding:5px 7px;font-size:10px;">Acheter</button>` : ''}
+                ${open && p.age <= 24 ? `<button data-loan="${p.id}" data-from="${c.id}" style="flex:0 0 auto;padding:5px 6px;font-size:10px;">Prêt</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else if (marketSubTab === 'FREE') {
+    const freeList = ensureFreeAgents(career);
+    listHtml = `
+      <div class="cr-panel scroll">
+        ${freeList.map((p) => {
+          const ovrTxt = getScoutedOvrDisplay(p, club);
+          return `
+            <div class="cr-card" style="cursor:default;">
+              <div>
+                <strong>${p.n} <small style="color:var(--gold);">(${ovrTxt})</small></strong>
+                <span>${p.pos} · ${p.age}a · Libre · Sal. ${fmtMoney(p.sal)}/s</span>
+              </div>
+              <div style="display:flex;gap:4px;flex-shrink:0;">
+                ${!p.known ? `<button data-scout="${p.id}" style="flex:0 0 auto;">👁️</button>` : ''}
+                <button class="primary" data-signfree="${p.id}" style="flex:0 0 auto;padding:5px 7px;font-size:10px;">Signer</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else {
+    listHtml = `
+      <div class="cr-panel scroll">
+        ${club.roster.map((p) => {
+          const salePrice = Math.max(50000, Math.round((p.val * 0.85) / 10000) * 10000);
+          return `
+            <div class="cr-card" style="cursor:default;">
+              <div>
+                <strong>${p.n} <small style="color:var(--gold);">(${p.ovr})</small></strong>
+                <span>${p.pos} · ${p.age}a · ${p.onLoanFrom ? 'En prêt' : `Revente ~${fmtMoney(salePrice)}`}</span>
+              </div>
+              ${open && !p.onLoanFrom ? `<button class="danger" data-sell="${p.id}" style="flex:0 0 auto;padding:5px 7px;font-size:10px;">Vendre</button>` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="cr-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+        <strong>Budget : <span style="color:${club.budget >= 0 ? '#86efac' : '#fca5a5'};">${fmtMoney(club.budget)}</span></strong>
+        <span class="badge">${getWindowLabel(career)}</span>
+      </div>
+      <div style="font-size:10px;color:var(--muted);">Scouting : ${scoutsLeft} observation(s) restante(s) cette semaine</div>
+      <div class="row">
+        <button data-msub="SEARCH" class="${marketSubTab === 'SEARCH' ? 'active' : ''}">Rechercher</button>
+        <button data-msub="FREE" class="${marketSubTab === 'FREE' ? 'active' : ''}">Libres</button>
+        <button data-msub="SELL" class="${marketSubTab === 'SELL' ? 'active' : ''}">Vendre</button>
+      </div>
+    </div>
+    ${noticeMsg ? `<div class="cr-panel" style="border-color:var(--gold);font-size:11px;color:#fde047;">${noticeMsg}</div>` : ''}
+    ${listHtml}
+  `;
 }
 
 function renderHub() {
@@ -257,7 +382,7 @@ function renderHub() {
           <span class="badge">${phaseLabel}</span>
         </div>
         <div style="font-size:11px;color:var(--muted);">
-          ${COUNTRIES[career.countryId].flag} ${lg.name} · Budget ${(club.budget / 1000000).toFixed(2)} M€ · Rép. ${career.manager.rep}
+          ${COUNTRIES[career.countryId].flag} ${lg.name} · Budget ${fmtMoney(club.budget)} · Rép. ${career.manager.rep}
         </div>
         ${club.adaptLeft > 0 ? `<div style="font-size:10px;color:#fde047;">Rodage tactique : ${club.adaptLeft} match(s) restant(s)</div>` : ''}
       </div>
@@ -330,6 +455,8 @@ function renderHub() {
         }).join('')}
       </div>
     `;
+  } else if (currentTab === 'MARKET') {
+    body = renderMarketTab(career, club);
   } else if (currentTab === 'TABLE') {
     body = `
       <div class="cr-panel scroll">
@@ -348,20 +475,37 @@ function renderHub() {
       </div>
     `;
   } else {
+    const fin = computeWeeklyFinance(career, true);
     body = `
+      ${noticeMsg ? `<div class="cr-panel" style="border-color:var(--gold);font-size:11px;color:#fde047;">${noticeMsg}</div>` : ''}
       <div class="cr-panel">
-        <label class="cr-lbl">Renommer le club</label>
+        <label class="cr-lbl">Finances hebdomadaires (match à dom.)</label>
+        <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Trésorerie</span><strong style="color:${club.budget >= 0 ? '#86efac' : '#fca5a5'};">${fmtMoney(club.budget)}</strong></div>
+        <div style="font-size:10px;display:flex;justify-content:space-between;color:var(--muted);"><span>Droits TV + Billetterie</span><span>+${fmtMoney(fin.tv + fin.tickets)}</span></div>
+        <div style="font-size:10px;display:flex;justify-content:space-between;color:var(--muted);"><span>Salaires + Entretien</span><span>-${fmtMoney(fin.wages + fin.upkeep)}</span></div>
+      </div>
+      <div class="cr-panel scroll">
+        <label class="cr-lbl">Infrastructures (Niv. 1 à 5)</label>
+        ${INFRA_DEFS.map((d) => {
+          const lvl = club.infra?.[d.key] || 1;
+          const cost = getInfraUpgradeCost(d.key, lvl);
+          return `
+            <div class="cr-card" style="cursor:default;">
+              <div>
+                <strong>${d.label} · Niv. ${lvl}/5</strong>
+                <span>${d.desc}</span>
+              </div>
+              ${cost ? `<button class="primary" data-upinfra="${d.key}" style="flex:0 0 auto;padding:5px 7px;font-size:10px;">${fmtMoney(cost)}</button>` : '<span class="badge">MAX</span>'}
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="cr-panel">
+        <label class="cr-lbl">Renommer le club · Coach ${career.manager.name} (${career.manager.age}a)</label>
         <div class="row">
           <input id="crRenameInput" class="cr-input" value="${club.name}" maxlength="26" />
           <button class="primary" id="crRenameBtn" style="flex:0 0 auto;">OK</button>
         </div>
-      </div>
-      <div class="cr-panel">
-        <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Coach</span><strong>${career.manager.name} (${career.manager.age} ans)</strong></div>
-        <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Âge de retraite</span><strong>${career.manager.retireAge} ans</strong></div>
-        <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Réputation</span><strong>${career.manager.rep} / 99</strong></div>
-        <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Stade</span><strong>${club.stadiumCap.toLocaleString('fr-FR')} places</strong></div>
-        <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Trophées</span><strong>${career.manager.trophies?.length || 0}</strong></div>
       </div>
     `;
   }
@@ -375,14 +519,15 @@ function renderHub() {
     <div class="cr-tabs">
       <button data-tab="HOME" class="${currentTab === 'HOME' ? 'active' : ''}">Match</button>
       <button data-tab="SQUAD" class="${currentTab === 'SQUAD' ? 'active' : ''}">Équipe</button>
-      <button data-tab="TABLE" class="${currentTab === 'TABLE' ? 'active' : ''}">Classement</button>
+      <button data-tab="MARKET" class="${currentTab === 'MARKET' ? 'active' : ''}">Mercato</button>
+      <button data-tab="TABLE" class="${currentTab === 'TABLE' ? 'active' : ''}">Class.</button>
       <button data-tab="CLUB" class="${currentTab === 'CLUB' ? 'active' : ''}">Club</button>
     </div>
   `;
 
-  rootEl.querySelector('#crExitBtn').onclick = () => { view = 'SLOTS'; render(); };
+  rootEl.querySelector('#crExitBtn').onclick = () => { view = 'SLOTS'; noticeMsg = ''; render(); };
   rootEl.querySelectorAll('[data-tab]').forEach((b) => {
-    b.onclick = () => { currentTab = b.dataset.tab; pickSwapIdx = null; render(); };
+    b.onclick = () => { currentTab = b.dataset.tab; pickSwapIdx = null; noticeMsg = ''; render(); };
   });
 
   const autoFix = rootEl.querySelector('#crAutoFixBtn');
@@ -433,6 +578,71 @@ function renderHub() {
       if (pickSwapIdx === null) pickSwapIdx = idx;
       else if (pickSwapIdx === idx) pickSwapIdx = null;
       else { swapSquadPlayers(pickSwapIdx, idx); pickSwapIdx = null; }
+      render();
+    };
+  });
+
+  // Actions Mercato & Scouting
+  rootEl.querySelectorAll('[data-msub]').forEach((b) => {
+    b.onclick = () => { marketSubTab = b.dataset.msub; noticeMsg = ''; render(); };
+  });
+  rootEl.querySelectorAll('[data-mpos]').forEach((b) => {
+    b.onclick = () => { marketPos = b.dataset.mpos; render(); };
+  });
+  const mkSearchBtn = rootEl.querySelector('#mkSearchBtn');
+  if (mkSearchBtn) {
+    mkSearchBtn.onclick = () => {
+      marketQuery = rootEl.querySelector('#mkSearchInput')?.value || '';
+      render();
+    };
+  }
+  rootEl.querySelectorAll('[data-scout]').forEach((b) => {
+    b.onclick = async () => {
+      const res = scoutPlayer(career, b.dataset.scout);
+      noticeMsg = res.msg;
+      await saveActiveCareer();
+      render();
+    };
+  });
+  rootEl.querySelectorAll('[data-buy]').forEach((b) => {
+    b.onclick = async () => {
+      const res = buyPlayer(career, b.dataset.buy, b.dataset.from);
+      noticeMsg = res.msg;
+      await saveActiveCareer();
+      render();
+    };
+  });
+  rootEl.querySelectorAll('[data-loan]').forEach((b) => {
+    b.onclick = async () => {
+      const res = loanPlayer(career, b.dataset.loan, b.dataset.from);
+      noticeMsg = res.msg;
+      await saveActiveCareer();
+      render();
+    };
+  });
+  rootEl.querySelectorAll('[data-signfree]').forEach((b) => {
+    b.onclick = async () => {
+      const res = signFreeAgent(career, b.dataset.signfree);
+      noticeMsg = res.msg;
+      await saveActiveCareer();
+      render();
+    };
+  });
+  rootEl.querySelectorAll('[data-sell]').forEach((b) => {
+    b.onclick = async () => {
+      const res = sellPlayer(career, b.dataset.sell);
+      noticeMsg = res.msg;
+      await saveActiveCareer();
+      render();
+    };
+  });
+
+  // Infrastructures & Renommage
+  rootEl.querySelectorAll('[data-upinfra]').forEach((b) => {
+    b.onclick = async () => {
+      const res = upgradeInfra(career, b.dataset.upinfra);
+      noticeMsg = res.msg;
+      await saveActiveCareer();
       render();
     };
   });
