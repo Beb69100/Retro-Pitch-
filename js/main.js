@@ -473,6 +473,7 @@ const game = {
     shotGoalLineY: 0, shotOverBar: false, shotPower: 0.6, gkChecked: false, wallChecked: false,
   },
   gkDiveY: 0, homeGkDiveY: 0, netShake: 0, botNetShake: 0, camShake: 0, clockAnim: 0,
+  camMinX: -HALF_L, camMaxX: HALF_L,
   particles: [],
   selectedMateId: null, pendingStopReport: null, lastTapTime: 0,
   activePointers: new Map(),
@@ -534,13 +535,55 @@ function getFieldRect() {
   const r = stageWrap.getBoundingClientRect();
   return { w: r.width, h: r.height, fx: 16, fy: 34, fw: r.width - 32, fh: r.height - 68 };
 }
+function getCameraTarget() {
+  if (['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) {
+    return { minX: -HALF_L, maxX: HALF_L };
+  }
+  if (game.tuto.active) {
+    const curStep = TUTO_STEPS[game.tuto.stepIdx]?.id;
+    if (curStep === 'SHOT') return { minX: 6, maxX: HALF_L };
+    const minX = clamp(game.ball.x - 14, -HALF_L, HALF_L - 65);
+    return { minX, maxX: minX + 65 };
+  }
+  if (game.state === 'SIM_DEFENSE') {
+    return { minX: -HALF_L, maxX: 16 };
+  }
+  if (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY') {
+    return { minX: 8, maxX: HALF_L };
+  }
+  if (game.state === 'SET_PIECE' && game.setPieceType === 'FREE_KICK') {
+    return { minX: clamp(game.ball.x - 12, -22, 0), maxX: HALF_L };
+  }
+  const minX = clamp(game.ball.x - 32, -22, -2);
+  return { minX, maxX: HALF_L };
+}
+function updateCamera(dt, instant = false) {
+  const t = getCameraTarget();
+  if (instant) {
+    game.camMinX = t.minX;
+    game.camMaxX = t.maxX;
+    return;
+  }
+  const k = Math.min(1, dt * (game.state === 'SIM_DEFENSE' ? 4.2 : 3.8));
+  game.camMinX += (t.minX - game.camMinX) * k;
+  game.camMaxX += (t.maxX - game.camMaxX) * k;
+}
 function toScreen(x, y, z = 0) {
   const f = getFieldRect();
-  return { sx: f.fx + ((y + HALF_W) / (HALF_W * 2)) * f.fw, sy: f.fy + ((HALF_L - x) / (HALF_L * 2)) * f.fh - z * 5.2 };
+  const spanX = Math.max(20, game.camMaxX - game.camMinX);
+  const zoomY = (HALF_L * 2) / spanX;
+  return {
+    sx: f.fx + ((y + HALF_W) / (HALF_W * 2)) * f.fw,
+    sy: f.fy + ((game.camMaxX - x) / spanX) * f.fh - z * 5.2 * Math.min(1.5, zoomY * 0.85),
+  };
 }
 function toCanon(sx, sy) {
   const f = getFieldRect();
-  return { y: ((sx - f.fx) / f.fw) * (HALF_W * 2) - HALF_W, x: HALF_L - ((sy - f.fy) / f.fh) * (HALF_L * 2) };
+  const spanX = Math.max(20, game.camMaxX - game.camMinX);
+  return {
+    y: ((sx - f.fx) / f.fw) * (HALF_W * 2) - HALF_W,
+    x: game.camMaxX - ((sy - f.fy) / f.fh) * spanX,
+  };
 }
 // Correctif horloge : 2e mi-temps démarre bien à 45' (et non 90')
 function getMinute() {
@@ -698,7 +741,8 @@ function setupTutoDrill(stepIdx) {
     game.away[0].x = HALF_L - 1.6; game.away[0].y = 0;
   }
 
-  game.ball.x = owner.x + 1.4; game.ball.y = owner.y; game.ball.ownerId = owner.id; game.ball.ownerTeam = 'home';
+ game.ball.x = owner.x + 1.4; game.ball.y = owner.y; game.ball.ownerId = owner.id; game.ball.ownerTeam = 'home';
+  updateCamera(0, true);
   document.getElementById('tutoHudTitle').textContent = `Étape ${stepIdx + 1}/${TUTO_STEPS.length} · ${st.title}`;
   document.getElementById('tutoHudGoal').textContent = st.hud;
   document.getElementById('tutoStepHud').classList.add('show');
@@ -1820,7 +1864,12 @@ function step(dt) {
     return pt.life > 0;
   });
 
-  if (game.paused || ['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) return;
+  if (['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) {
+    updateCamera(dt, true);
+    return;
+  }
+  if (game.paused) return;
+  updateCamera(dt);
 
   if (game.pendingStopReport) {
     game.pendingStopReport.timer -= dt;
@@ -2287,6 +2336,8 @@ function drawGoalCage(isTop) {
 
 function drawPlayerFigure(p, kit, isHome, isOwner, isSel) {
   const { sx, sy } = toScreen(p.x, p.y);
+  const fView = getFieldRect();
+  if (sy < fView.fy - 30 || sy > fView.fy + fView.fh + 30) return;
   const fallenNow = p.fallTimer > 0;
   const moveRatio = clamp(p.speed / 10, 0, 1.35);
   const isIdle = fallenNow || moveRatio < 0.08 || (isOwner && p.stopped && !p.sprintHeld);
@@ -2463,17 +2514,7 @@ function render() {
   ctx.fillStyle = '#1e5025';
   ctx.fillRect(-10, -10, f.w + 20, f.h + 20);
 
-  const stripes = 12, sh = f.fh / stripes;
-  for (let i = 0; i < stripes; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#2f8239' : '#287231';
-    ctx.fillRect(f.fx, f.fy + i * sh, f.fw, sh + 1);
-  }
-  if (turfPattern) {
-    ctx.fillStyle = turfPattern;
-    ctx.fillRect(f.fx, f.fy, f.fw, f.fh);
-  }
-
-  ctx.fillStyle = '#16202a';
+ctx.fillStyle = '#16202a';
   ctx.fillRect(2, f.fy + 20, 9, f.fh - 40);
   ctx.fillRect(f.w - 11, f.fy + 20, 9, f.fh - 40);
   const boardColors = ['#b91c1c', '#1d4ed8', '#ca8a04', '#f3f4f6'];
@@ -2484,12 +2525,60 @@ function render() {
     ctx.fillRect(f.w - 10, by, 7, ((f.fh - 48) / 8) - 4);
   }
 
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(f.fx - 6, f.fy - 28, f.fw + 12, f.fh + 56);
+  ctx.clip();
+
+  const stripeWorld = (HALF_L * 2) / 12;
+  for (let i = 0; i < 12; i++) {
+    const sTop = toScreen(HALF_L - i * stripeWorld, 0).sy;
+    const sBot = toScreen(HALF_L - (i + 1) * stripeWorld, 0).sy;
+    ctx.fillStyle = i % 2 === 0 ? '#2f8239' : '#287231';
+    ctx.fillRect(f.fx, sTop, f.fw, sBot - sTop + 1);
+  }
+  if (turfPattern) {
+    ctx.fillStyle = turfPattern;
+    ctx.fillRect(f.fx, f.fy, f.fw, f.fh);
+  }
+
+  const spanX = Math.max(20, game.camMaxX - game.camMinX);
+  const scaleY = f.fw / (HALF_W * 2);
+  const scaleX = f.fh / spanX;
+  const rx = 9.15 * scaleY, ry = 9.15 * scaleX;
+  const fieldTL = toScreen(HALF_L, -HALF_W), fieldBR = toScreen(-HALF_L, HALF_W);
+
   ctx.strokeStyle = 'rgba(252, 250, 240, 0.88)'; ctx.lineWidth = 2;
-  ctx.strokeRect(f.fx, f.fy, f.fw, f.fh);
+  ctx.strokeRect(fieldTL.sx, fieldTL.sy, fieldBR.sx - fieldTL.sx, fieldBR.sy - fieldTL.sy);
 
   const mid = toScreen(0, 0);
   ctx.beginPath(); ctx.moveTo(f.fx, mid.sy); ctx.lineTo(f.fx + f.fw, mid.sy); ctx.stroke();
-  ctx.beginPath(); ctx.arc(mid.sx, mid.sy, f.fw * 0.145, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(mid.sx, mid.sy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = '#fcfaf0'; ctx.beginPath(); ctx.arc(mid.sx, mid.sy, 2.5, 0, Math.PI * 2); ctx.fill();
+
+  const pTopL = toScreen(HALF_L, -18), pTopR = toScreen(HALF_L - 16.5, 18);
+  ctx.strokeRect(pTopL.sx, pTopL.sy, pTopR.sx - pTopL.sx, pTopR.sy - pTopL.sy);
+  const sTopL = toScreen(HALF_L, -9), sTopR = toScreen(HALF_L - 5.5, 9);
+  ctx.strokeRect(sTopL.sx, sTopL.sy, sTopR.sx - sTopL.sx, sTopR.sy - sTopL.sy);
+  const penTop = toScreen(HALF_L - 11, 0);
+  ctx.beginPath(); ctx.arc(penTop.sx, penTop.sy, 2.2, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(penTop.sx, penTop.sy, rx, ry, 0, 0.21 * Math.PI, 0.79 * Math.PI); ctx.stroke();
+
+  const pBotL = toScreen(-HALF_L + 16.5, -18), pBotR = toScreen(-HALF_L, 18);
+  ctx.strokeRect(pBotL.sx, pBotL.sy, pBotR.sx - pBotL.sx, pBotR.sy - pBotL.sy);
+  const sBotL = toScreen(-HALF_L + 5.5, -9), sBotR = toScreen(-HALF_L, 9);
+  ctx.strokeRect(sBotL.sx, sBotL.sy, sBotR.sx - sBotL.sx, sBotR.sy - sBotL.sy);
+  const penBot = toScreen(-HALF_L + 11, 0);
+  ctx.beginPath(); ctx.arc(penBot.sx, penBot.sy, 2.2, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(penBot.sx, penBot.sy, rx, ry, 0, 1.21 * Math.PI, 1.79 * Math.PI); ctx.stroke();
+
+  const crX = 2.0 * scaleY, crY = 2.0 * scaleX;
+  const cTL = toScreen(HALF_L, -HALF_W), cTR = toScreen(HALF_L, HALF_W);
+  const cBL = toScreen(-HALF_L, -HALF_W), cBR = toScreen(-HALF_L, HALF_W);
+  ctx.beginPath(); ctx.ellipse(cTL.sx, cTL.sy, crX, crY, 0, 0, Math.PI * 0.5); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cTR.sx, cTR.sy, crX, crY, 0, Math.PI * 0.5, Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cBL.sx, cBL.sy, crX, crY, 0, -Math.PI * 0.5, 0); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cBR.sx, cBR.sy, crX, crY, 0, Math.PI, Math.PI * 1.5); ctx.stroke();
   ctx.fillStyle = '#fcfaf0'; ctx.beginPath(); ctx.arc(mid.sx, mid.sy, 2.5, 0, Math.PI * 2); ctx.fill();
 
   const pTopL = toScreen(HALF_L, -18), pTopR = toScreen(HALF_L - 16.5, 18);
@@ -2599,8 +2688,9 @@ function render() {
   }
 
   drawFootball(game.ball.x, game.ball.y, game.ball.z);
+  ctx.restore();
 
-  if (!game.tuto.active && !game.paused && (game.waveWaiting || (game.kickOffWaiting && game.setPieceType === 'KICKOFF'))) {
+  if (!game.tuto.active && !game.paused && (game.waveWaiting || (game.kickOffWaiting && game.setPieceType === 'KICKOFF'))) {{
     const label = game.waveWaiting ? 'TOUCHE POUR LANCER L\'ACTION' : 'ENGAGEMENT · TOUCHE POUR JOUER';
     ctx.save();
     ctx.globalAlpha = 0.72 + Math.sin(game.clockAnim * 4) * 0.22;
