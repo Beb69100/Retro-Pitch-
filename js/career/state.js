@@ -7,6 +7,7 @@ import {
   computeTeamOvr,
   rollWeather,
 } from './generator.js';
+import { applyWeeklyFinance } from './market.js';
 
 let activeCareer = null;
 let activeSlot = 1;
@@ -34,6 +35,7 @@ function ensurePalier2Fields(career) {
   if (!career) return;
   if (typeof career.focusPlayerId === 'undefined') career.focusPlayerId = null;
   if (typeof career.pendingBreak === 'undefined') career.pendingBreak = false;
+  if (typeof career.scoutsUsedThisWeek === 'undefined') career.scoutsUsedThisWeek = 0;
   if (!career.cup) {
     career.cup = initNationalCup(career);
   }
@@ -48,7 +50,7 @@ function initNationalCup(career) {
   const opp = pool[Math.floor(Math.random() * pool.length)];
   return {
     active: true,
-    stage: 1, // 1: 16es, 2: 8es, 3: Quarts, 4: Demies, 5: Finale
+    stage: 1,
     roundName: '16es de finale',
     opponentId: opp,
     isHome: Math.random() < 0.5,
@@ -162,7 +164,6 @@ export function getNextFixture() {
   if (!activeCareer) return null;
   ensurePalier2Fields(activeCareer);
 
-  // Priorité à un match de Coupe Nationale en attente
   if (activeCareer.cup?.active && activeCareer.cup.pendingMatch && !activeCareer.cup.eliminated && !activeCareer.cup.won) {
     const opp = activeCareer.clubs[activeCareer.cup.opponentId];
     const userClub = getUserClub();
@@ -205,7 +206,6 @@ export function getNextFixture() {
   };
 }
 
-// Applique l'entraînement hebdomadaire (progression des attributs + forme/fatigue)
 function applyWeeklyTraining(career) {
   const club = career.clubs[career.userClubId];
   if (!club) return [];
@@ -215,15 +215,13 @@ function applyWeeklyTraining(career) {
 
   club.roster.forEach((p, idx) => {
     if (p.inj > 0) return;
-    // Récupération ou fatigue selon le programme
     const fitDelta = plan === 'REST' ? 16 : (plan === 'FITNESS' ? -4 : 6);
     p.fit = Math.max(45, Math.min(100, (p.fit ?? 100) + fitDelta));
 
-    // Progression d'attributs (surtout joueurs jeunes / sous leur potentiel)
     const isFocus = p.id === career.focusPlayerId;
     const baseChance = (p.age <= 23 ? 0.22 : p.age <= 27 ? 0.10 : 0.03) * infraBonus * (isFocus ? 2.2 : 1);
     if (p.ovr < p.pot && Math.random() < baseChance) {
-      let statIdx = 2; // passing par défaut
+      let statIdx = 2;
       if (p.pos === 'GK') statIdx = 4;
       else if (plan === 'FITNESS') statIdx = 0;
       else if (plan === 'ATTACK') statIdx = 1;
@@ -233,7 +231,6 @@ function applyWeeklyTraining(career) {
 
       if (p.st[statIdx] < 97) {
         p.st[statIdx] += 1;
-        // Recalcul doux de l'OVR
         const avg = p.pos === 'GK' ? p.st[4] : Math.round((p.st[0] + p.st[1] + p.st[2] + p.st[3]) / 4);
         if (avg > p.ovr && p.ovr < p.pot) {
           p.ovr += 1;
@@ -243,7 +240,6 @@ function applyWeeklyTraining(career) {
     }
   });
 
-  // Entraînement tactique accélère un peu le rodage
   if (plan === 'TACTICAL' && club.adaptLeft > 0 && Math.random() < 0.45) {
     club.adaptLeft = Math.max(0, club.adaptLeft - 1);
   }
@@ -364,7 +360,6 @@ export async function recordCareerMatchResult({
     simulateOtherLeaguesRound(activeCareer);
     activeCareer.roundIdx += 1;
 
-    // Déclencher la Coupe Nationale ou une Trêve Internationale en Saison 1+
     if (activeCareer.phase === 'SEASON') {
       const cup = activeCareer.cup;
       if (cup?.active && !cup.eliminated && !cup.won && cup.triggerRounds?.includes(activeCareer.roundIdx)) {
@@ -376,7 +371,6 @@ export async function recordCareerMatchResult({
     }
   }
 
-  // Adaptation tactique, fatigue de match, blessures, suspensions & entraînement
   if (userClub.adaptLeft > 0) userClub.adaptLeft = Math.max(0, userClub.adaptLeft - 1);
 
   const outcome = myG > opG ? 'W' : (myG < opG ? 'L' : 'D');
@@ -403,85 +397,4 @@ export async function recordCareerMatchResult({
     if (cd.type === 'R') { p.sus = 1; p.gs[5] += 1; }
     else {
       p.yc += 1; p.gs[4] += 1;
-      if (p.yc >= 5) { p.yc = 0; p.sus = 1; }
-    }
-  }
-
-  const trainingNotes = applyWeeklyTraining(activeCareer);
-  const finishedIntro = activeCareer.phase === 'INTRO' && activeCareer.roundIdx >= activeCareer.roundFixtures.length;
-
-  const report = {
-    season: activeCareer.season,
-    comp,
-    round: roundNum,
-    homeName: activeCareer.clubs[homeId].name,
-    awayName: activeCareer.clubs[awayId].name,
-    hg, ag, weather, simulated, scorers, injuries, cards, otherResults, finishedIntro,
-    trainingNotes, cupNote, outcome,
-  };
-  activeCareer.lastMatchReport = report;
-  activeCareer.history.unshift({
-    s: activeCareer.season, r: comp === 'CUP' ? 'C' : report.round,
-    h: activeCareer.clubs[homeId].short, a: activeCareer.clubs[awayId].short, hg, ag,
-  });
-  if (activeCareer.history.length > 40) activeCareer.history.pop();
-
-  await saveActiveCareer();
-  return report;
-}
-
-export async function simulateNextCareerMatch() {
-  const fix = getNextFixture();
-  if (!fix) return null;
-  const sim = simulateMatch(fix.homeClub, fix.awayClub, { weather: fix.weather });
-  const myInjuries = fix.isHome ? sim.injuries : [];
-  const myCards = fix.isHome ? sim.cards : [];
-  return recordCareerMatchResult({
-    homeId: fix.homeId,
-    awayId: fix.awayId,
-    hg: sim.hg,
-    ag: sim.ag,
-    scorers: sim.scorers,
-    weather: sim.weather,
-    simulated: true,
-    injuries: myInjuries,
-    cards: myCards,
-    comp: fix.comp,
-  });
-}
-
-export async function startSeason1FromIntro() {
-  if (!activeCareer) return null;
-  advanceToSeason1(activeCareer);
-  activeCareer.pendingBreak = false;
-  activeCareer.cup = initNationalCup(activeCareer);
-  await saveActiveCareer();
-  return activeCareer;
-}
-
-export function toEngineTeamPayload(club) {
-  const ovr = computeTeamOvr(club);
-  const mapPlayer = (p, i, isBench) => ({
-    id: p.id,
-    name: p.n.split(' ').slice(-1)[0],
-    num: p.num,
-    ovr: p.ovr,
-    role: isBench ? 'SUB' : p.pos,
-    fit: p.fit ?? 100,
-    stats: { pace: p.st[0], shooting: p.st[1], passing: p.st[2], defending: p.st[3], gk: p.st[4] },
-    _idx: i,
-  });
-  return {
-    id: club.id,
-    name: club.name,
-    short: club.short,
-    ovr,
-    formation: club.form,
-    stratIdx: club.stratIdx,
-    homeKit: club.homeKit,
-    awayKit: club.awayKit,
-    adaptLeft: club.adaptLeft || 0,
-    pitch: club.roster.slice(0, 11).map((p, i) => mapPlayer(p, i, false)),
-    bench: club.roster.slice(11, 16).map((p, i) => mapPlayer(p, i, true)),
-  };
-}
+      if (p.yc >=
