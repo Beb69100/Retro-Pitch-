@@ -6,6 +6,8 @@ import {
   importCareerJson,
 } from './storage.js';
 import { initPWA } from './pwa.js';
+import { initCareerUI, openCareerScreen, returnToCareerFromMatch } from './career/ui.js';
+import { recordCareerMatchResult } from './career/state.js';
 
 /* =========================================================================
    PARAMÈTRES UTILISATEUR & PWA
