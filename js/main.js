@@ -364,6 +364,40 @@ function buildSquadFromPreset(presetId, side) {
   };
 }
 
+function buildCareerSquad(payload, side) {
+  return {
+    pitch: payload.pitch.map((p, i) => ({
+      ...createPlayerObj(p.name, p.num, p.ovr, p.role, p.id, side, i),
+      stats: p.stats,
+      stamina: clamp(p.fit ?? 100, 35, 100),
+    })),
+    bench: payload.bench.map((p, i) => ({
+      ...createPlayerObj(p.name, p.num, p.ovr, 'SUB', p.id, side, i),
+      stats: p.stats,
+      stamina: clamp(p.fit ?? 100, 35, 100),
+    })),
+  };
+}
+
+function rollPlayedMatchEvents() {
+  const injuries = [];
+  const cards = [];
+  const outfield = game.home.filter((p) => p.role !== 'GK');
+  if (outfield.length > 0 && Math.random() < 0.08) {
+    const p = outfield[Math.floor(Math.random() * outfield.length)];
+    injuries.push({ playerId: p.id, name: p.name, weeks: 1 + Math.floor(Math.random() * 3) });
+  }
+  const cardRolls = Math.random() < 0.45 ? (Math.random() < 0.25 ? 2 : 1) : 0;
+  const used = new Set();
+  for (let i = 0; i < cardRolls && i < outfield.length; i++) {
+    const p = outfield[Math.floor(Math.random() * outfield.length)];
+    if (used.has(p.id)) continue;
+    used.add(p.id);
+    cards.push({ playerId: p.id, name: p.name, type: Math.random() < 0.06 ? 'R' : 'Y' });
+  }
+  return { injuries, cards };
+}
+
 const game = {
   state: 'HOME',
   setPieceType: 'KICKOFF',
@@ -373,6 +407,11 @@ const game = {
   half: 1, halfDuration: 90, elapsed: 0, wave: 0, waveTime: 0, waveMax: 24,
   simTimer: 0, simDuration: 3.0, simOutcome: null, simStartMinute: 0, simReason: '', simPlan: null,
   goalPause: 0, kickOffWaiting: false,
+  weather: 'CLEAR',
+  careerMeta: null,
+  careerFixture: null,
+  matchScorers: [],
+  rainDrops: Array.from({ length: 48 }, () => ({ x: Math.random(), y: Math.random(), spd: 0.7 + Math.random() * 0.6 })),
   homeTeamId: 'ESP', awayTeamId: 'ITA', homeFormation: '433', awayFormation: '532', homeStratIdx: 3, awayStratIdx: 0,
   paused: false, score: { home: 0, away: 0 },
   homeSquad: buildSquadFromPreset('ESP', 'home'), awaySquad: buildSquadFromPreset('ITA', 'away'),
@@ -482,19 +521,19 @@ function showCoachTip(title, text) {
    ========================================================================= */
 let pendingImportSlot = 1;
 
-function renderSaveSlots() {
+async function renderSaveSlots() {
   const wrap = document.getElementById('saveSlotsList');
   if (!wrap) return;
   wrap.innerHTML = '';
-  [1, 2, 3].forEach((slot) => {
-    const save = loadCareerSlot(slot);
+  for (const slot of [1, 2, 3]) {
+    const save = await loadCareerSlot(slot);
     const row = document.createElement('div');
     row.className = 'save-slot-row';
     const meta = document.createElement('div');
     meta.className = 'save-slot-meta';
     if (save) {
       const dateStr = save.savedAt ? new Date(save.savedAt).toLocaleDateString('fr-FR') : '';
-      const label = save.data?.clubName || 'Carrière enregistrée';
+      const label = save.data?.clubName || save.data?.clubs?.[save.data?.userClubId]?.name || 'Carrière enregistrée';
       meta.innerHTML = `<strong>Emplacement ${slot} · ${label}</strong><span>Sauvegardé le ${dateStr}</span>`;
     } else {
       meta.innerHTML = `<strong>Emplacement ${slot} · Vide</strong><span>Prêt pour le mode Carrière</span>`;
@@ -504,8 +543,8 @@ function renderSaveSlots() {
     if (save) {
       const expBtn = document.createElement('button');
       expBtn.textContent = 'Exporter';
-      expBtn.onclick = () => {
-        const json = exportCareerJson(slot);
+      expBtn.onclick = async () => {
+        const json = await exportCareerJson(slot);
         if (!json) return;
         const blob = new Blob([json], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
@@ -527,7 +566,7 @@ function renderSaveSlots() {
     row.appendChild(meta);
     row.appendChild(btns);
     wrap.appendChild(row);
-  });
+  }
 }
 
 document.getElementById('importFileInput').addEventListener('change', async (e) => {
@@ -536,8 +575,8 @@ document.getElementById('importFileInput').addEventListener('change', async (e) 
   if (!file) return;
   try {
     const text = await file.text();
-    importCareerJson(pendingImportSlot, text);
-    renderSaveSlots();
+    await importCareerJson(pendingImportSlot, text);
+    await renderSaveSlots();
     showBanner('IMPORTÉ', `Sauvegarde chargée dans l'emplacement ${pendingImportSlot}`, 'setpiece', 1400);
   } catch {
     showBanner('ERREUR', 'Fichier de sauvegarde invalide', 'conceded', 1400);
@@ -675,6 +714,7 @@ function startTutorial() {
   game.tutoMatch = { active: false, seenDefenseTip: false, seenBackTip: false };
   game.tuto = { active: true, stepIdx: 0, awaitingAction: false, phase: 0, runnerId: null, dribbledCount: 0 };
   game.state = 'TUTORIAL';
+  game.careerFixture = null; game.careerMeta = null; game.weather = 'CLEAR'; game.matchScorers = [];
   game.homeTeamId = 'FRA'; game.awayTeamId = 'ITA';
   game.homeSquad = buildSquadFromPreset('FRA', 'home');
   game.awaySquad = buildSquadFromPreset('ITA', 'away');
@@ -684,6 +724,7 @@ function startTutorial() {
 
 function startTutoMatch() {
   game.tutoMatch = { active: true, seenDefenseTip: false, seenBackTip: false };
+  game.careerFixture = null; game.careerMeta = null; game.weather = 'CLEAR'; game.matchScorers = [];
   game.homeTeamId = 'FRA'; game.awayTeamId = 'ITA';
   game.homeFormation = '442'; game.awayFormation = '532';
   game.homeStratIdx = 1; game.awayStratIdx = 0;
@@ -704,6 +745,10 @@ function endTutorial() {
 function showHomeScreen() {
   endTutorial(); closePauseMenu(); closeSettingsModal();
   game.tutoMatch.active = false;
+  game.careerFixture = null;
+  game.careerMeta = null;
+  game.weather = 'CLEAR';
+  game.matchScorers = [];
   document.getElementById('tacticsDrawer').classList.remove('open');
   document.getElementById('overlay').classList.remove('open');
   document.getElementById('simCard').classList.remove('show', 'offside', 'safe');
@@ -715,6 +760,10 @@ function showHomeScreen() {
 
 function openTeamSelect() {
   game.tutoMatch.active = false;
+  game.careerFixture = null;
+  game.careerMeta = null;
+  game.weather = 'CLEAR';
+  game.matchScorers = [];
   document.getElementById('homeScreen').classList.remove('open');
   game.state = 'PRE_MATCH';
   syncHudControls();
@@ -1148,6 +1197,7 @@ function triggerGoal() {
     reportTutoAction('SHOT', 'Superbe tir cadré au fond des filets !', 700);
   } else {
     game.score.home += 1; game.goalPause = 1.3;
+    game.matchScorers.push({ playerId: scorer.id, name: scorer.name, min: getMinute(), team: 'home' });
     showBanner('BUT !', `${scorer.name} · ${getMinute()}'`, 'goal', 1200);
   }
 }
@@ -1156,6 +1206,7 @@ function triggerConcededGoal(scorer) {
   sfx.concede();
   game.camShake = 0.35;
   game.score.away += 1;
+  game.matchScorers.push({ playerId: scorer.id, name: scorer.name, min: getMinute(), team: 'away' });
   game.botNetShake = 1.0;
   game.goalPause = 1.45;
   document.getElementById('simCard').classList.remove('show', 'offside', 'safe');
@@ -1164,17 +1215,25 @@ function triggerConcededGoal(scorer) {
 }
 
 function openOverlay(mode) {
-  if (mode === 'FULL_TIME' && careerMatchContext) {
-    const fix = careerMatchContext;
-    careerMatchContext = null;
+  if (mode === 'FULL_TIME' && game.careerFixture) {
+    const fix = game.careerFixture;
+    const hg = fix.isHome ? game.score.home : game.score.away;
+    const ag = fix.isHome ? game.score.away : game.score.home;
+    const scorers = [...game.matchScorers];
+    const { injuries, cards } = rollPlayedMatchEvents();
+    game.careerFixture = null;
     game.careerMeta = null;
     game.weather = 'CLEAR';
+    game.matchScorers = [];
     document.getElementById('overlay').classList.remove('open');
     recordCareerMatchResult({
       homeId: fix.homeId,
       awayId: fix.awayId,
-      hg: game.score.home,
-      ag: game.score.away,
+      hg,
+      ag,
+      scorers,
+      injuries,
+      cards,
       weather: fix.weather,
       comp: fix.comp,
       simulated: false,
@@ -1200,8 +1259,34 @@ function openOverlay(mode) {
   ov.classList.add('open');
   syncHudControls();
 }
-function startHalf(n) { sfx.whistle(false); game.half = n; game.elapsed = 0; game.home.forEach((p) => { p.stamina = clamp(p.stamina + 20, 0, 100); }); document.getElementById('overlay').classList.remove('open'); startWave(true); }
-function restartFullMatch() { closePauseMenu(); game.score = { home: 0, away: 0 }; game.wave = 0; game.lastSetPieceWave = -3; game.homeSquad = buildSquadFromPreset(game.homeTeamId, 'home'); game.awaySquad = buildSquadFromPreset(game.awayTeamId, 'away'); startHalf(1); }
+
+function startHalf(n) {
+  sfx.whistle(false);
+  game.half = n;
+  game.elapsed = 0;
+  if (n === 2) {
+    game.home.forEach((p) => { p.stamina = clamp(p.stamina + 20, 0, 100); });
+  }
+  document.getElementById('overlay').classList.remove('open');
+  startWave(true);
+}
+
+function restartFullMatch() {
+  closePauseMenu();
+  game.score = { home: 0, away: 0 };
+  game.matchScorers = [];
+  game.wave = 0;
+  game.lastSetPieceWave = -3;
+  if (game.careerFixture && game.careerMeta) {
+    game.homeSquad = buildCareerSquad(game.careerMeta.home, 'home');
+    game.awaySquad = buildCareerSquad(game.careerMeta.away, 'away');
+  } else {
+    game.homeSquad = buildSquadFromPreset(game.homeTeamId, 'home');
+    game.awaySquad = buildSquadFromPreset(game.awayTeamId, 'away');
+  }
+  startHalf(1);
+}
+
 function openPauseMenu() { if (['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME', 'TUTORIAL'].includes(game.state)) return; game.paused = true; document.getElementById('pauseMenu').classList.add('open'); }
 function closePauseMenu() { game.paused = false; document.getElementById('pauseMenu').classList.remove('open'); }
 function openTacticsDrawer() { document.getElementById('pauseMenu').classList.remove('open'); game.subPick = { pitchIdx: null, benchIdx: null }; renderTacticsDrawer(); document.getElementById('tacticsDrawer').classList.add('open'); }
@@ -2173,6 +2258,35 @@ function render() {
   }
 
   drawFootball(game.ball.x, game.ball.y, game.ball.z);
+
+  if (game.weather === 'RAIN' || game.weather === 'STORM' || game.weather === 'SNOW') {
+    ctx.save();
+    const isSnow = game.weather === 'SNOW';
+    const count = game.weather === 'STORM' ? game.rainDrops.length : Math.floor(game.rainDrops.length * 0.65);
+    ctx.strokeStyle = game.weather === 'STORM' ? 'rgba(200,225,255,0.42)' : 'rgba(210,232,255,0.32)';
+    ctx.fillStyle = 'rgba(245,250,255,0.72)';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < count; i++) {
+      const d = game.rainDrops[i];
+      const rx = ((d.x + game.clockAnim * (isSnow ? 0.03 : 0.14) * d.spd) % 1) * f.w;
+      const ry = ((d.y + game.clockAnim * (isSnow ? 0.09 : 0.85) * d.spd) % 1) * f.h;
+      if (isSnow) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 1.4 + (i % 2) * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 3, ry + 11);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  } else if (game.weather === 'FOG') {
+    ctx.fillStyle = 'rgba(218, 228, 224, 0.20)';
+    ctx.fillRect(0, 0, f.w, f.h);
+  }
+
   ctx.restore();
 
   document.getElementById('clockText').textContent = `${getMinute()}'`;
@@ -2424,7 +2538,7 @@ document.getElementById('restartMatchBtn').onclick = () => restartFullMatch();
 document.getElementById('homeScreenBtn').onclick = () => showHomeScreen();
 document.getElementById('ovBtn').onclick = () => {
   if (game.state === 'PRE_MATCH' || game.state === 'FULL_TIME') {
-    game.score = { home: 0, away: 0 }; game.wave = 0; game.lastSetPieceWave = -3;
+    game.score = { home: 0, away: 0 }; game.matchScorers = []; game.wave = 0; game.lastSetPieceWave = -3;
     game.homeSquad = buildSquadFromPreset(game.homeTeamId, 'home');
     game.awaySquad = buildSquadFromPreset(game.awayTeamId, 'away');
     startHalf(1);
@@ -2433,50 +2547,34 @@ document.getElementById('ovBtn').onclick = () => {
   }
 };
 
-let careerMatchContext = null;
-
 initCareerUI({
   container: document.getElementById('careerScreen'),
   onPlayMatch: ({ homePayload, awayPayload, fixture }) => {
-    careerMatchContext = fixture;
+    const userPayload = fixture.isHome ? homePayload : awayPayload;
+    const oppPayload = fixture.isHome ? awayPayload : homePayload;
+    game.careerFixture = fixture;
     game.weather = fixture.weather || 'CLEAR';
-    game.careerMeta = { home: homePayload, away: awayPayload };
+    game.careerMeta = { home: userPayload, away: oppPayload };
+    game.matchScorers = [];
     document.getElementById('homeScreen').classList.remove('open');
-    game.homeTeamId = fixture.homeId;
-    game.awayTeamId = fixture.awayId;
-    game.homeFormation = homePayload.formation;
-    game.awayFormation = awayPayload.formation;
-    game.homeStratIdx = homePayload.stratIdx;
-    game.awayStratIdx = awayPayload.stratIdx;
-    game.homeSquad = {
-      pitch: homePayload.pitch.map((p, i) => ({
-        ...createPlayerObj(p.name, p.num, p.ovr, p.role, p.id, 'home', i),
-        stats: p.stats,
-      })),
-      bench: homePayload.bench.map((p, i) => ({
-        ...createPlayerObj(p.name, p.num, p.ovr, 'SUB', p.id, 'home', i),
-        stats: p.stats,
-      })),
-    };
-    game.awaySquad = {
-      pitch: awayPayload.pitch.map((p, i) => ({
-        ...createPlayerObj(p.name, p.num, p.ovr, p.role, p.id, 'away', i),
-        stats: p.stats,
-      })),
-      bench: awayPayload.bench.map((p, i) => ({
-        ...createPlayerObj(p.name, p.num, p.ovr, 'SUB', p.id, 'away', i),
-        stats: p.stats,
-      })),
-    };
+    game.homeTeamId = userPayload.id;
+    game.awayTeamId = oppPayload.id;
+    game.homeFormation = userPayload.formation;
+    game.awayFormation = oppPayload.formation;
+    game.homeStratIdx = userPayload.stratIdx;
+    game.awayStratIdx = oppPayload.stratIdx;
+    game.homeSquad = buildCareerSquad(userPayload, 'home');
+    game.awaySquad = buildCareerSquad(oppPayload, 'away');
     game.score = { home: 0, away: 0 };
     game.wave = 0;
     game.lastSetPieceWave = -3;
     startHalf(1);
   },
   onClose: () => {
-    careerMatchContext = null;
+    game.careerFixture = null;
     game.careerMeta = null;
     game.weather = 'CLEAR';
+    game.matchScorers = [];
     showHomeScreen();
   },
 });
