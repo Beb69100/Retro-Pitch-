@@ -657,3 +657,45 @@ button.danger {
   color: var(--cr-gold);
   border-color: rgba(245, 200, 76, 0.35) !important;
 }
+/* Fiche joueur, attributs, contrats & séance de tirs au but */
+.cr-tag.warn { background: rgba(245, 200, 76, 0.2); color: #fde68a; padding: 1px 5px; border-radius: 6px; font-size: 9px; }
+
+.cr-info-btn {
+  width: 24px; height: 24px; border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: var(--cr-text); font-size: 11px; font-weight: 900;
+  font-style: italic; flex-shrink: 0; padding: 0;
+  display: inline-grid; place-items: center;
+}
+
+.cr-modal-bg {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(2, 6, 4, 0.78);
+  display: flex; align-items: flex-end; justify-content: center;
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+}
+.cr-modal {
+  width: 100%; max-width: 480px; max-height: 88vh; overflow-y: auto;
+  background: linear-gradient(180deg, #102018 0%, #09130e 100%);
+  border: 1px solid rgba(245, 200, 76, 0.35);
+  border-radius: 18px; padding: 14px;
+  display: flex; flex-direction: column; gap: 10px;
+  box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.5);
+}
+
+.cr-stat-list { display: flex; flex-direction: column; gap: 7px; }
+.cr-stat-row { display: grid; grid-template-columns: 62px 1fr 28px; align-items: center; gap: 8px; font-size: 12px; }
+.cr-stat-row b { text-align: right; color: var(--cr-text); font-size: 12px; }
+.cr-stat-bar { height: 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
+.cr-stat-bar i { display: block; height: 100%; border-radius: 99px; }
+.cr-stat-bar i.hi { background: #f5c84c; }
+.cr-stat-bar i.mid { background: #22c55e; }
+.cr-stat-bar i.lo { background: #94a3b8; }
+
+.cr-so-log { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; min-height: 20px; }
+.cr-so-log span { padding: 2px 5px; border-radius: 6px; font-size: 11px; background: rgba(255, 255, 255, 0.08); }
+.cr-so-log span.ok { background: rgba(34, 197, 94, 0.22); }
+.cr-so-log span.ko { background: rgba(248, 113, 113, 0.22); }
+.cr-so-dirs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 8px; }
+.cr-so-dirs button { padding: 12px 6px; font-size: 12px; }
