@@ -14,7 +14,7 @@ import { WEATHER_TYPES } from './data/countries.js';
    PARAMÈTRES UTILISATEUR & PWA
    ========================================================================= */
 const settings = loadSettings();
-if (![8, 9, 11].includes(Number(settings.teamSize))) settings.teamSize = 8;
+if (![8, 9, 11].includes(Number(settings.teamSize))) settings.teamSize = 9;
 else settings.teamSize = Number(settings.teamSize);
 
 initPWA({
@@ -203,9 +203,30 @@ window.addEventListener('pointerdown', () => { if (sfx.enabled) sfx.ensure(); },
 const HALF_L = 52.5, HALF_W = 34.0, GOAL_HALF_W = 6.2;
 let PLAYER_RADIUS = 1.65;
 
+const FORMATION_DROPS = {
+  '433': { h9: [2, 3], h8: [2, 3, 6], a9: [8, 10], a8: [8, 9, 10] },
+  '442': { h9: [2, 3], h8: [2, 3, 6], a9: [9, 10], a8: [6, 9, 10] },
+  '532': { h9: [2, 4], h8: [2, 3, 4], a9: [9, 10], a8: [7, 9, 10] },
+  '4231': { h9: [2, 3], h8: [2, 3, 6], a9: [8, 10], a8: [8, 9, 10] },
+  '541': { h9: [2, 4], h8: [2, 3, 4], a9: [6, 9], a8: [6, 9, 10] },
+  '442_DIAMOND': { h9: [2, 3], h8: [2, 3, 5], a9: [9, 10], a8: [8, 9, 10] },
+  '415': { h9: [2, 3], h8: [2, 3, 5], a9: [8, 10], a8: [8, 9, 10] },
+};
+const CENTER_SLOTS = {
+  '442_h8': 7,
+  '442_a8': 7,
+  '4231_h8': 5,
+};
+
 function getTeamSize() {
   const n = Number(settings.teamSize);
-  return [8, 9, 11].includes(n) ? n : 8;
+  return [8, 9, 11].includes(n) ? n : 9;
+}
+function getFormationPoint(formId, i, isAway) {
+  const shape = BASE_SHAPES[formId] || BASE_SHAPES['433'];
+  const [bx, by] = shape[i] || [0, 0];
+  const key = `${formId}_${isAway ? 'a' : 'h'}${getTeamSize()}`;
+  return [bx, CENTER_SLOTS[key] === i ? 0 : by];
 }
 function syncPlayerRadius() {
   const sz = getTeamSize();
@@ -214,25 +235,12 @@ function syncPlayerRadius() {
 function applyActiveTeamSize() {
   syncPlayerRadius();
   if (game.tuto.active) return;
-  const keepOutfield = getTeamSize() - 1;
+  const sz = getTeamSize();
+  const hDrops = new Set(sz === 11 ? [] : ((FORMATION_DROPS[game.homeFormation] || FORMATION_DROPS['433'])[`h${sz}`] || []));
+  const aDrops = new Set(sz === 11 ? [] : ((FORMATION_DROPS[game.awayFormation] || FORMATION_DROPS['442'])[`a${sz}`] || []));
 
-  // Attaque : garde GK + les plus offensifs (latéraux conservés en 5-3-2)
-  const hShape = BASE_SHAPES[game.homeFormation] || BASE_SHAPES['433'];
-  const hOrder = game.home
-    .map((p, i) => ({ i, bx: hShape[i]?.[0] ?? -40 }))
-    .filter((o) => o.i !== 0)
-    .sort((a, b) => b.bx - a.bx || a.i - b.i);
-  const hKeep = new Set([0, ...hOrder.slice(0, keepOutfield).map((o) => o.i)]);
-  game.home.forEach((p, i) => { p.hidden = !hKeep.has(i); });
-
-  // Défense : garde GK + les plus défensifs (attaquants adverses masqués)
-  const aShape = BASE_SHAPES[game.awayFormation] || BASE_SHAPES['442'];
-  const aOrder = game.away
-    .map((p, i) => ({ i, bx: aShape[i]?.[0] ?? 0 }))
-    .filter((o) => o.i !== 0)
-    .sort((a, b) => a.bx - b.bx || a.i - b.i);
-  const aKeep = new Set([0, ...aOrder.slice(0, keepOutfield).map((o) => o.i)]);
-  game.away.forEach((p, i) => { p.hidden = !aKeep.has(i); });
+  game.home.forEach((p, i) => { p.hidden = i !== 0 && hDrops.has(i); });
+  game.away.forEach((p, i) => { p.hidden = i !== 0 && aDrops.has(i); });
 
   if (game.ball.ownerId) {
     const owner = game.home.find((p) => p.id === game.ball.ownerId);
@@ -472,8 +480,8 @@ const game = {
     lobApex: 0, pendingOffside: false, trail: [],
     shotGoalLineY: 0, shotOverBar: false, shotPower: 0.6, gkChecked: false, wallChecked: false,
   },
-  gkDiveY: 0, homeGkDiveY: 0, netShake: 0, botNetShake: 0, camShake: 0, clockAnim: 0,
-  camMinX: -HALF_L, camMaxX: HALF_L,
+gkDiveY: 0, homeGkDiveY: 0, netShake: 0, botNetShake: 0, camShake: 0, clockAnim: 0,
+  camX: 0, camY: 0, camScale: 5.5,
   particles: [],
   selectedMateId: null, pendingStopReport: null, lastTapTime: 0,
   activePointers: new Map(),
@@ -536,45 +544,93 @@ function getFieldRect() {
   return { w: r.width, h: r.height, fx: 16, fy: 34, fw: r.width - 32, fh: r.height - 68 };
 }
 function getCameraTarget() {
+  const f = getFieldRect();
+  const limX = HALF_L + 3.5;
+  const fullScale = Math.min(f.fw / (HALF_W * 2), f.fh / (limX * 2));
   if (['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) {
-    return { minX: -HALF_L, maxX: HALF_L };
+    return { x: 0, y: 0, scale: fullScale };
   }
+
+  let targetSpanY = 50;
+  let pinTop = true;
+  let pinBottom = false;
+  let desiredX = 0;
+  let desiredY = game.ball.y * 0.55;
+
   if (game.tuto.active) {
     const curStep = TUTO_STEPS[game.tuto.stepIdx]?.id;
-    if (curStep === 'SHOT') return { minX: 6, maxX: HALF_L };
-    const minX = clamp(game.ball.x - 14, -HALF_L, HALF_L - 65);
-    return { minX, maxX: minX + 65 };
+    if (curStep === 'SHOT') {
+      targetSpanY = 40;
+      desiredY = 0;
+    } else {
+      targetSpanY = 46;
+      pinTop = false;
+      desiredX = game.ball.x + 8;
+      desiredY = game.ball.y * 0.45;
+    }
+  } else if (game.state === 'SIM_DEFENSE') {
+    targetSpanY = 48;
+    pinTop = false;
+    pinBottom = true;
+    desiredY = game.ball.y * 0.5;
+  } else if (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY') {
+    targetSpanY = 38;
+    desiredY = 0;
+  } else if (game.state === 'SET_PIECE' && game.setPieceType === 'FREE_KICK') {
+    targetSpanY = 44;
+    desiredY = game.ball.y * 0.45;
+  } else {
+    const zone = clamp((game.ball.x - 4) / 28, 0, 1);
+    targetSpanY = 50 - zone * 8;
   }
-  if (game.state === 'SIM_DEFENSE') {
-    return { minX: -HALF_L, maxX: 16 };
-  }
-  if (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY') {
-    return { minX: 8, maxX: HALF_L };
-  }
-  if (game.state === 'SET_PIECE' && game.setPieceType === 'FREE_KICK') {
-    return { minX: clamp(game.ball.x - 12, -22, 0), maxX: HALF_L };
-  }
-  const minX = clamp(game.ball.x - 32, -22, -2);
-  return { minX, maxX: HALF_L };
+
+  // Échelle strictement 1:1 (zéro étirement horizontal/vertical)
+  const minSpanX = targetSpanY * 1.15;
+  const scale = Math.min(f.fw / targetSpanY, f.fh / minSpanX);
+  const spanX = f.fh / scale;
+  const spanY = f.fw / scale;
+
+  const maxX = Math.max(0, limX - spanX * 0.5);
+  const maxY = Math.max(0, HALF_W - spanY * 0.5);
+  const targetX = pinTop ? maxX : (pinBottom ? -maxX : desiredX);
+
+  return {
+    x: clamp(targetX, -maxX, maxX),
+    y: clamp(desiredY, -maxY, maxY),
+    scale,
+  };
 }
 function updateCamera(dt, instant = false) {
   const t = getCameraTarget();
-  if (instant) {
-    game.camMinX = t.minX;
-    game.camMaxX = t.maxX;
+  if (instant || !game.camScale) {
+    game.camX = t.x;
+    game.camY = t.y;
+    game.camScale = t.scale;
     return;
   }
-  const k = Math.min(1, dt * (game.state === 'SIM_DEFENSE' ? 4.2 : 3.8));
-  game.camMinX += (t.minX - game.camMinX) * k;
-  game.camMaxX += (t.maxX - game.camMaxX) * k;
+  const k = Math.min(1, dt * (game.state === 'SIM_DEFENSE' ? 4.2 : 3.5));
+  game.camX += (t.x - game.camX) * k;
+  game.camY += (t.y - game.camY) * k;
+  game.camScale += (t.scale - game.camScale) * k;
 }
 function toScreen(x, y, z = 0) {
   const f = getFieldRect();
-  const spanX = Math.max(20, game.camMaxX - game.camMinX);
-  const zoomY = (HALF_L * 2) / spanX;
+  const s = game.camScale || Math.min(f.fw / (HALF_W * 2), f.fh / (HALF_L * 2));
+  const cx = f.fx + f.fw * 0.5;
+  const cy = f.fy + f.fh * 0.5;
   return {
-    sx: f.fx + ((y + HALF_W) / (HALF_W * 2)) * f.fw,
-    sy: f.fy + ((game.camMaxX - x) / spanX) * f.fh - z * 5.2 * Math.min(1.5, zoomY * 0.85),
+    sx: cx + (y - game.camY) * s,
+    sy: cy + (game.camX - x) * s - z * s * 0.85,
+  };
+}
+function toCanon(sx, sy) {
+  const f = getFieldRect();
+  const s = game.camScale || Math.min(f.fw / (HALF_W * 2), f.fh / (HALF_L * 2));
+  const cx = f.fx + f.fw * 0.5;
+  const cy = f.fy + f.fh * 0.5;
+  return {
+    y: game.camY + (sx - cx) / s,
+    x: game.camX - (sy - cy) / s,
   };
 }
 function toCanon(sx, sy) {
@@ -985,21 +1041,25 @@ function startWave(isKickOff = false) {
   game.kickOffWaiting = false; game.waveWaiting = true; game.setPieceType = 'KICKOFF';
   const starts = [{ x: -14, y: -12, owner: 5 }, { x: 4, y: 18, owner: 10 }, { x: 8, y: -16, owner: 8 }];
   const s = starts[game.wave % starts.length];
-  const shape = BASE_SHAPES[game.homeFormation] || BASE_SHAPES['433'];
-  game.home.forEach((p, i) => {
-    p.hidden = false; p.x = clamp(shape[i][0] + 6, -49, 38); p.y = shape[i][1]; p.vx = 0; p.vy = 0; p.speed = 0;
+game.home.forEach((p, i) => {
+    const [bx, by] = getFormationPoint(game.homeFormation, i, false);
+    p.hidden = false; p.x = clamp(bx + 6, -49, 38); p.y = by; p.vx = 0; p.vy = 0; p.speed = 0;
     p.graceTimer = 1.1; p.contactTimer = 0; p.boxTimer = 0; p.tackleTimer = 0; p.fallTimer = 0; p.diveTimer = 0; p.callRunTimer = 0; p.stopped = false; p.autoRun = false; p.oneTwoTarget = false;
   });
-  const awayShape = BASE_SHAPES[game.awayFormation] || BASE_SHAPES['442'];
   game.away.forEach((p, i) => {
+    const [ax, ay] = getFormationPoint(game.awayFormation, i, true);
     p.hidden = false;
-    p.x = i === 0 ? HALF_L - 1.6 : clamp(-awayShape[i][0], -20, 46);
-    p.y = i === 0 ? 0 : awayShape[i][1]; p.vx = 0; p.vy = 0; p.speed = 0;
+    p.x = i === 0 ? HALF_L - 1.6 : clamp(-ax, -20, 46);
+    p.y = i === 0 ? 0 : ay; p.vx = 0; p.vy = 0; p.speed = 0;
     p.tackleTimer = 0; p.fallTimer = 0; p.diveTimer = 0; p.diveDelay = 0; p.rushing = false;
   });
- const carrier = game.home[s.owner]; carrier.x = s.x; carrier.y = s.y;
-  game.ball.x = s.x + 1.2; game.ball.y = s.y; game.ball.ownerId = carrier.id; game.ball.ownerTeam = 'home'; game.state = 'WAVE_ATTACK';
+  game.ball.ownerId = null;
   applyActiveTeamSize();
+  const carrier = !game.home[s.owner].hidden
+    ? game.home[s.owner]
+    : (game.home.find((p, i) => i >= 5 && !p.hidden) || game.home.find((p, i) => i > 0 && !p.hidden));
+  carrier.x = s.x; carrier.y = s.y;
+  game.ball.x = s.x + 1.2; game.ball.y = s.y; game.ball.ownerId = carrier.id; game.ball.ownerTeam = 'home'; game.state = 'WAVE_ATTACK';
   syncHudControls();
 
   if (game.tutoMatch.active && game.tutoMatch.seenDefenseTip && !game.tutoMatch.seenBackTip) {
@@ -1988,7 +2048,7 @@ function step(dt) {
         return;
       }
 
-      const shape = BASE_SHAPES[game.homeFormation] || BASE_SHAPES['433'], [bx, by] = shape[i];
+ const [bx, by] = getFormationPoint(game.homeFormation, i, false);
       if (p.callRunTimer > 0 && i > 0) p.runOffsetX = clamp(p.runOffsetX + 18 * dt, -4, 26);
       else if (i >= 7 && owner) {
         let closest = null, minD = Infinity;
@@ -2032,7 +2092,7 @@ function step(dt) {
         updatePlayerMotion(p, prevX, prevY, dt);
         continue;
       }
-      const shape = BASE_SHAPES[game.awayFormation] || BASE_SHAPES['442'], [bx, by] = shape[i], mirrorRow = -bx;
+      const [bx, by] = getFormationPoint(game.awayFormation, i, true), mirrorRow = -bx;
       const boxCollapse = carrierInBox && (i === presser1 || i === presser2);
       const normalPress = (isBallLoose || awayStrat.press >= 0.65) && i === presser1;
       if (boxCollapse || normalPress) {
@@ -2305,7 +2365,7 @@ function computeSlingshotAim(sl) {
 function drawGoalCage(isTop) {
   const xSign = isTop ? 1 : -1;
   const pL = toScreen(xSign * HALF_L, -GOAL_HALF_W), pR = toScreen(xSign * HALF_L, GOAL_HALF_W);
-  const depthPx = 24;
+  const depthPx = Math.max(14, Math.min(34, (game.camScale || 6) * 3.1));
   const netTop = isTop ? pL.sy - depthPx : pL.sy;
   const shakeVal = isTop ? game.netShake : game.botNetShake;
   const shake = (Math.random() - 0.5) * shakeVal * 8;
@@ -2335,7 +2395,7 @@ function drawGoalCage(isTop) {
 function drawPlayerFigure(p, kit, isHome, isOwner, isSel) {
   const { sx, sy } = toScreen(p.x, p.y);
   const fView = getFieldRect();
-  if (sy < fView.fy - 30 || sy > fView.fy + fView.fh + 30) return;
+  if (sx < fView.fx - 30 || sx > fView.fx + fView.fw + 30 || sy < fView.fy - 30 || sy > fView.fy + fView.fh + 30) return;
   const fallenNow = p.fallTimer > 0;
   const moveRatio = clamp(p.speed / 10, 0, 1.35);
   const isIdle = fallenNow || moveRatio < 0.08 || (isOwner && p.stopped && !p.sprintHeld);
@@ -2512,46 +2572,53 @@ function render() {
   ctx.fillStyle = '#1e5025';
   ctx.fillRect(-10, -10, f.w + 20, f.h + 20);
 
-ctx.fillStyle = '#16202a';
-  ctx.fillRect(2, f.fy + 20, 9, f.fh - 40);
-  ctx.fillRect(f.w - 11, f.fy + 20, 9, f.fh - 40);
-  const boardColors = ['#b91c1c', '#1d4ed8', '#ca8a04', '#f3f4f6'];
-  for (let i = 0; i < 8; i++) {
-    ctx.fillStyle = boardColors[i % boardColors.length];
-    const by = f.fy + 24 + i * ((f.fh - 48) / 8);
-    ctx.fillRect(3, by, 7, ((f.fh - 48) / 8) - 4);
-    ctx.fillRect(f.w - 10, by, 7, ((f.fh - 48) / 8) - 4);
-  }
-
-  ctx.save();
+ctx.save();
   ctx.beginPath();
-  ctx.rect(f.fx - 6, f.fy - 28, f.fw + 12, f.fh + 56);
+  ctx.rect(f.fx - 14, f.fy - 28, f.fw + 28, f.fh + 56);
   ctx.clip();
+
+  const s = game.camScale || Math.min(f.fw / (HALF_W * 2), f.fh / (HALF_L * 2));
+  const fieldTL = toScreen(HALF_L, -HALF_W), fieldBR = toScreen(-HALF_L, HALF_W);
+  const fLeft = fieldTL.sx, fTop = fieldTL.sy;
+  const fWidth = fieldBR.sx - fieldTL.sx, fHeight = fieldBR.sy - fieldTL.sy;
+
+  const boardTop = Math.max(fTop + 20, f.fy + 8);
+  const boardBot = Math.min(fTop + fHeight - 20, f.fy + f.fh - 8);
+  const boardH = Math.max(0, boardBot - boardTop);
+  if (boardH > 20) {
+    ctx.fillStyle = '#16202a';
+    ctx.fillRect(fLeft - 12, boardTop, 9, boardH);
+    ctx.fillRect(fLeft + fWidth + 3, boardTop, 9, boardH);
+    const boardColors = ['#b91c1c', '#1d4ed8', '#ca8a04', '#f3f4f6'];
+    for (let i = 0; i < 8; i++) {
+      ctx.fillStyle = boardColors[i % boardColors.length];
+      const by = boardTop + 4 + i * ((boardH - 8) / 8);
+      ctx.fillRect(fLeft - 11, by, 7, ((boardH - 8) / 8) - 4);
+      ctx.fillRect(fLeft + fWidth + 4, by, 7, ((boardH - 8) / 8) - 4);
+    }
+  }
 
   const stripeWorld = (HALF_L * 2) / 12;
   for (let i = 0; i < 12; i++) {
     const sTop = toScreen(HALF_L - i * stripeWorld, 0).sy;
     const sBot = toScreen(HALF_L - (i + 1) * stripeWorld, 0).sy;
     ctx.fillStyle = i % 2 === 0 ? '#2f8239' : '#287231';
-    ctx.fillRect(f.fx, sTop, f.fw, sBot - sTop + 1);
+    ctx.fillRect(fLeft, sTop, fWidth, sBot - sTop + 1);
   }
   if (turfPattern) {
     ctx.fillStyle = turfPattern;
-    ctx.fillRect(f.fx, f.fy, f.fw, f.fh);
+    ctx.fillRect(fLeft, fTop, fWidth, fHeight);
   }
 
-  const spanX = Math.max(20, game.camMaxX - game.camMinX);
-  const scaleY = f.fw / (HALF_W * 2);
-  const scaleX = f.fh / spanX;
-  const rx = 9.15 * scaleY, ry = 9.15 * scaleX;
-  const fieldTL = toScreen(HALF_L, -HALF_W), fieldBR = toScreen(-HALF_L, HALF_W);
+  const rCircle = 9.15 * s;
+  const rCorner = 2.0 * s;
 
   ctx.strokeStyle = 'rgba(252, 250, 240, 0.88)'; ctx.lineWidth = 2;
-  ctx.strokeRect(fieldTL.sx, fieldTL.sy, fieldBR.sx - fieldTL.sx, fieldBR.sy - fieldTL.sy);
+  ctx.strokeRect(fLeft, fTop, fWidth, fHeight);
 
   const mid = toScreen(0, 0);
-  ctx.beginPath(); ctx.moveTo(f.fx, mid.sy); ctx.lineTo(f.fx + f.fw, mid.sy); ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(mid.sx, mid.sy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(fLeft, mid.sy); ctx.lineTo(fLeft + fWidth, mid.sy); ctx.stroke();
+  ctx.beginPath(); ctx.arc(mid.sx, mid.sy, rCircle, 0, Math.PI * 2); ctx.stroke();
   ctx.fillStyle = '#fcfaf0'; ctx.beginPath(); ctx.arc(mid.sx, mid.sy, 2.5, 0, Math.PI * 2); ctx.fill();
 
   const pTopL = toScreen(HALF_L, -18), pTopR = toScreen(HALF_L - 16.5, 18);
@@ -2560,7 +2627,7 @@ ctx.fillStyle = '#16202a';
   ctx.strokeRect(sTopL.sx, sTopL.sy, sTopR.sx - sTopL.sx, sTopR.sy - sTopL.sy);
   const penTop = toScreen(HALF_L - 11, 0);
   ctx.beginPath(); ctx.arc(penTop.sx, penTop.sy, 2.2, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(penTop.sx, penTop.sy, rx, ry, 0, 0.21 * Math.PI, 0.79 * Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.arc(penTop.sx, penTop.sy, rCircle, 0.21 * Math.PI, 0.79 * Math.PI); ctx.stroke();
 
   const pBotL = toScreen(-HALF_L + 16.5, -18), pBotR = toScreen(-HALF_L, 18);
   ctx.strokeRect(pBotL.sx, pBotL.sy, pBotR.sx - pBotL.sx, pBotR.sy - pBotL.sy);
@@ -2568,15 +2635,12 @@ ctx.fillStyle = '#16202a';
   ctx.strokeRect(sBotL.sx, sBotL.sy, sBotR.sx - sBotL.sx, sBotR.sy - sBotL.sy);
   const penBot = toScreen(-HALF_L + 11, 0);
   ctx.beginPath(); ctx.arc(penBot.sx, penBot.sy, 2.2, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(penBot.sx, penBot.sy, rx, ry, 0, 1.21 * Math.PI, 1.79 * Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.arc(penBot.sx, penBot.sy, rCircle, 1.21 * Math.PI, 1.79 * Math.PI); ctx.stroke();
 
-  const crX = 2.0 * scaleY, crY = 2.0 * scaleX;
-  const cTL = toScreen(HALF_L, -HALF_W), cTR = toScreen(HALF_L, HALF_W);
-  const cBL = toScreen(-HALF_L, -HALF_W), cBR = toScreen(-HALF_L, HALF_W);
-  ctx.beginPath(); ctx.ellipse(cTL.sx, cTL.sy, crX, crY, 0, 0, Math.PI * 0.5); ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(cTR.sx, cTR.sy, crX, crY, 0, Math.PI * 0.5, Math.PI); ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(cBL.sx, cBL.sy, crX, crY, 0, -Math.PI * 0.5, 0); ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(cBR.sx, cBR.sy, crX, crY, 0, Math.PI, Math.PI * 1.5); ctx.stroke();
+  ctx.beginPath(); ctx.arc(fLeft, fTop, rCorner, 0, Math.PI * 0.5); ctx.stroke();
+  ctx.beginPath(); ctx.arc(fLeft + fWidth, fTop, rCorner, Math.PI * 0.5, Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.arc(fLeft, fTop + fHeight, rCorner, -Math.PI * 0.5, 0); ctx.stroke();
+  ctx.beginPath(); ctx.arc(fLeft + fWidth, fTop + fHeight, rCorner, Math.PI, Math.PI * 1.5); ctx.stroke();
   if (game.state === 'WAVE_ATTACK') {
     const offX = computeOffsideLineX(), oL = toScreen(offX, -HALF_W), oR = toScreen(offX, HALF_W);
     ctx.strokeStyle = 'rgba(250, 204, 21, 0.28)'; ctx.lineWidth = 1.4; ctx.setLineDash([4, 6]);
