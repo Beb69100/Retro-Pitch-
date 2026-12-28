@@ -11,6 +11,51 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="stylesheet" href="./css/style.css" />
+  <style>
+    .qm-picker { width: 100%; display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; }
+    .qm-side-row, .qm-mode-row { display: flex; gap: 5px; width: 100%; }
+    .qm-side-btn, .qm-mode-btn, .qm-icon-btn {
+      border: 1px solid rgba(255,255,255,0.16);
+      background: rgba(15, 25, 34, 0.78);
+      color: #e5e7eb;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 6px 8px;
+      cursor: pointer;
+    }
+    .qm-side-btn, .qm-mode-btn { flex: 1; }
+    .qm-icon-btn { flex: 0 0 38px; padding: 6px 0; text-align: center; }
+    .qm-side-btn.active.home { border-color: var(--gold); color: var(--gold); background: rgba(250,204,21,0.14); }
+    .qm-side-btn.active.away { border-color: #fca5a5; color: #fca5a5; background: rgba(248,113,113,0.14); }
+    .qm-mode-btn.active { border-color: #86efac; color: #86efac; background: rgba(34,197,94,0.14); }
+    .qm-filters { display: grid; grid-template-columns: 1fr 78px; gap: 5px; }
+    .qm-filters input[type="search"] { grid-column: 1 / -1; }
+    .qm-filters select, .qm-filters input {
+      width: 100%; box-sizing: border-box;
+      border: 1px solid rgba(255,255,255,0.16);
+      background: rgba(10, 18, 25, 0.9);
+      color: #f8fafc; border-radius: 7px;
+      padding: 6px 8px; font-size: 12px;
+    }
+    .qm-count { font-size: 10px; color: var(--muted, #94a3b8); font-weight: 700; padding: 0 2px; }
+    .qm-list {
+      display: flex; flex-direction: column; gap: 4px;
+      overflow-y: auto; min-height: 110px; max-height: 38vh;
+      padding-right: 2px; -webkit-overflow-scrolling: touch;
+    }
+    .qm-list .team-card { flex-shrink: 0; }
+    .qm-squads {
+      width: 100%; box-sizing: border-box;
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 8px; background: rgba(10,18,25,0.55);
+      padding: 4px 7px;
+    }
+    .qm-squads summary { font-size: 11px; font-weight: 800; color: var(--gold); cursor: pointer; padding: 3px 0; }
+    .qm-squads[open] .squads-dual { margin-top: 6px; display: grid !important; }
+    .qm-card-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .qm-ovr { font-size: 11px; font-weight: 900; opacity: 0.92; }
+  </style>
 </head>
 <body>
   <div class="app">
@@ -165,21 +210,40 @@
 
         <div class="matchup-hero" id="matchupHero"></div>
 
-        <div class="select-grid" id="selectGrid">
-          <div class="team-col">
-            <h3>Ton équipe</h3>
-            <div id="homeTeamCards" style="display:flex; flex-direction:column; gap:4px;"></div>
+        <div class="qm-picker" id="selectGrid">
+          <div class="qm-side-row">
+            <button type="button" class="qm-side-btn active home" id="pickHomeBtn">Domicile</button>
+            <button type="button" class="qm-icon-btn" id="swapTeamsBtn" title="Inverser domicile / extérieur">⇄</button>
+            <button type="button" class="qm-side-btn" id="pickAwayBtn">Extérieur</button>
+            <button type="button" class="qm-icon-btn" id="randomMatchBtn" title="Match aléatoire">🎲</button>
           </div>
-          <div class="team-col">
-            <h3>Adversaire</h3>
-            <div id="awayTeamCards" style="display:flex; flex-direction:column; gap:4px;"></div>
+
+          <div class="qm-mode-row">
+            <button type="button" class="qm-mode-btn active" id="modeNationsBtn">Sélections (12)</button>
+            <button type="button" class="qm-mode-btn" id="modeClubsBtn">Clubs (272)</button>
           </div>
+
+          <div class="qm-filters" id="clubFilters" style="display:none;">
+            <select id="clubCountrySel"></select>
+            <select id="clubDivSel">
+              <option value="ALL">D1 + D2</option>
+              <option value="1">D1</option>
+              <option value="2">D2</option>
+            </select>
+            <input type="search" id="clubSearchInput" placeholder="Rechercher un club ou trigramme..." autocomplete="off" />
+          </div>
+
+          <div class="qm-count" id="pickerCount"></div>
+          <div class="qm-list" id="pickerList"></div>
         </div>
 
-        <div class="squads-dual" id="squadsDual">
-          <div class="squad-box" id="homeRosterBox"></div>
-          <div class="squad-box" id="awayRosterBox"></div>
-        </div>
+        <details class="qm-squads" id="squadsDetails">
+          <summary>Compositions (11 vs 11)</summary>
+          <div class="squads-dual" id="squadsDual">
+            <div class="squad-box" id="homeRosterBox"></div>
+            <div class="squad-box" id="awayRosterBox"></div>
+          </div>
+        </details>
 
         <div class="ov-footer">
           <button class="sec-btn" id="ovSettingsBtn">⚙ Options</button>
@@ -197,9 +261,7 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js"></script>
   <div class="career-screen" id="careerScreen"></div>
   <script type="module" src="./js/main.js"></script>
-</body>
 </body>
 </html>
