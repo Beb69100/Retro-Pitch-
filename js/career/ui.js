@@ -11,8 +11,12 @@ import {
   removeCareerSlot,
   renameClub,
   swapSquadPlayers,
+  autoFixUnavailableStarters,
+  getUnavailableStarters,
   setClubTactics,
   setTrainingPlan,
+  setFocusPlayer,
+  resolveInternationalBreak,
   getUserClub,
   getUserLeague,
   getNextFixture,
@@ -63,25 +67,16 @@ export function closeCareerScreen() {
 export async function returnToCareerFromMatch(report) {
   if (!rootEl) return;
   rootEl.classList.add('open');
-  if (report) {
-    view = 'REPORT';
-  } else {
-    view = 'HUB';
-  }
+  view = report ? 'REPORT' : 'HUB';
   await render();
 }
 
 async function render() {
   if (!rootEl) return;
-  if (view === 'SLOTS') {
-    await renderSlots();
-  } else if (view === 'CREATE') {
-    renderCreate();
-  } else if (view === 'REPORT') {
-    renderReport();
-  } else {
-    renderHub();
-  }
+  if (view === 'SLOTS') await renderSlots();
+  else if (view === 'CREATE') renderCreate();
+  else if (view === 'REPORT') renderReport();
+  else renderHub();
 }
 
 async function renderSlots() {
@@ -214,7 +209,7 @@ function renderReport() {
   const wx = WEATHER_TYPES[r.weather] || WEATHER_TYPES.CLEAR;
   rootEl.innerHTML = `
     <div class="cr-head">
-      <h2>Résultat · J${r.round}</h2>
+      <h2>${r.comp === 'CUP' ? 'Coupe Nationale' : `Résultat · J${r.round}`}</h2>
       <span class="badge">${wx.icon} ${wx.label}</span>
     </div>
     <div class="cr-panel" style="text-align:center;">
@@ -222,14 +217,16 @@ function renderReport() {
       <div style="font-size:20px;font-weight:900;color:var(--gold);margin:6px 0;">
         ${r.homeName} ${r.hg} - ${r.ag} ${r.awayName}
       </div>
+      ${r.cupNote ? `<div style="font-size:12px;font-weight:800;color:#fde047;margin-bottom:4px;">${r.cupNote}</div>` : ''}
       ${r.scorers?.length ? `<div style="font-size:11px;color:var(--cream);">${r.scorers.map((s) => `${s.min}' ${s.name}`).join(' · ')}</div>` : '<div style="font-size:11px;color:var(--muted);">Aucun but inscrit</div>'}
     </div>
+    ${r.trainingNotes?.length ? `<div class="cr-panel" style="border-color:#38a169;"><strong style="font-size:11px;color:#86efac;">Entraînement :</strong><div style="font-size:11px;">${r.trainingNotes.join('<br/>')}</div></div>` : ''}
     ${r.injuries?.length ? `<div class="cr-panel" style="border-color:#ef4444;"><strong style="font-size:11px;color:#fca5a5;">Blessure :</strong> ${r.injuries.map((x) => `${x.name} (${x.weeks} sem.)`).join(', ')}</div>` : ''}
     ${r.cards?.length ? `<div class="cr-panel" style="border-color:#eab308;"><strong style="font-size:11px;color:#fde047;">Cartons :</strong> ${r.cards.map((x) => `${x.name} (${x.type === 'R' ? 'Rouge' : 'Jaune'})`).join(', ')}</div>` : ''}
     ${r.finishedIntro ? `
       <div class="cr-panel" style="border-color:#38a169;text-align:center;">
         <strong style="color:#86efac;">Intronisation terminée !</strong>
-        <p style="font-size:12px;margin:4px 0 0;">Tu es prêt pour la Saison 1 complète.</p>
+        <p style="font-size:12px;margin:4px 0 0;">Tu es prêt pour la Saison 1 complète (Championnat + Coupe + Trêves).</p>
       </div>
       <button class="primary" id="crGoS1Btn" style="width:100%;">Démarrer la Saison 1</button>
     ` : `<button class="primary" id="crContBtn" style="width:100%;">Continuer</button>`}
@@ -247,6 +244,7 @@ function renderHub() {
   if (!career || !club || !lg) { view = 'SLOTS'; render(); return; }
 
   const fix = getNextFixture();
+  const unavail = getUnavailableStarters();
   const phaseLabel = career.phase === 'INTRO' ? 'Intro · Sans enjeu (+7 pts)' : `Saison ${career.season}`;
   let body = '';
 
@@ -259,22 +257,38 @@ function renderHub() {
           <span class="badge">${phaseLabel}</span>
         </div>
         <div style="font-size:11px;color:var(--muted);">
-          ${COUNTRIES[career.countryId].flag} ${lg.name} · Budget ${(club.budget / 1000000).toFixed(2)} M€ · Rép. coach ${career.manager.rep}
+          ${COUNTRIES[career.countryId].flag} ${lg.name} · Budget ${(club.budget / 1000000).toFixed(2)} M€ · Rép. ${career.manager.rep}
         </div>
         ${club.adaptLeft > 0 ? `<div style="font-size:10px;color:#fde047;">Rodage tactique : ${club.adaptLeft} match(s) restant(s)</div>` : ''}
       </div>
-      ${fix ? `
+      ${unavail.length > 0 ? `
+        <div class="cr-panel" style="border-color:#ef4444;">
+          <strong style="font-size:11px;color:#fca5a5;">${unavail.length} titulaire(s) indisponible(s) :</strong>
+          <div style="font-size:10px;">${unavail.map((p) => `${p.n} (${p.inj > 0 ? `🚑 ${p.inj}s` : '🟥 susp.'})`).join(', ')}</div>
+          <button id="crAutoFixBtn" style="margin-top:4px;">Remplacer automatiquement</button>
+        </div>
+      ` : ''}
+      ${career.pendingBreak ? `
+        <div class="cr-panel" style="border-color:var(--gold);text-align:center;">
+          <strong style="color:var(--gold);">🌍 Trêve Internationale</strong>
+          <p style="font-size:11px;margin:4px 0;">Tes internationaux partent en sélection. Les autres récupèrent de la forme.</p>
+          <div class="row">
+            <button class="primary" id="crBreakCampBtn">Stage tactique (fin rodage)</button>
+            <button id="crBreakRestBtn">Repos simple</button>
+          </div>
+        </div>
+      ` : fix ? `
         <div class="cr-panel" style="text-align:center;">
           <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);">
-            <span>Journée ${fix.round}/${fix.totalRounds}</span>
+            <span>${fix.compLabel}</span>
             <span>${wx.icon} ${wx.label}</span>
           </div>
           <div style="font-size:15px;font-weight:900;margin:8px 0;">
             ${fix.homeClub.name} <span style="color:var(--gold);">VS</span> ${fix.awayClub.name}
           </div>
           <div class="row">
-            <button class="primary" id="crPlayBtn">Jouer le match</button>
-            <button id="crSimBtn">Simuler</button>
+            <button class="primary" id="crPlayBtn" ${unavail.length > 0 ? 'disabled' : ''}>Jouer le match</button>
+            <button id="crSimBtn" ${unavail.length > 0 ? 'disabled' : ''}>Simuler</button>
           </div>
         </div>
       ` : `
@@ -301,13 +315,19 @@ function renderHub() {
         </div>
       </div>
       <div class="cr-panel scroll">
-        <div style="font-size:10px;color:var(--muted);margin-bottom:4px;">Touche deux joueurs pour les permuter (Titulaires / Banc)</div>
-        ${club.roster.map((p, idx) => `
-          <div class="cr-player ${pickSwapIdx === idx ? 'picked' : ''} ${idx === 10 ? 'sep' : ''}" data-swap="${idx}">
-            <span>#${p.num} ${p.n} <small style="color:var(--muted);">(${p.pos}, ${p.age}a${p.inj > 0 ? ' 🚑' : ''}${p.sus > 0 ? ' 🟥' : ''})</small></span>
-            <strong>${p.known ? p.ovr : `${Math.max(45, p.ovr - 4)}-${Math.min(96, p.ovr + 4)}`}</strong>
-          </div>
-        `).join('')}
+        <div style="font-size:10px;color:var(--muted);margin-bottom:4px;">Touche 2 joueurs pour permuter · ⭐ = focus entraînement</div>
+        ${club.roster.map((p, idx) => {
+          const isFocus = career.focusPlayerId === p.id;
+          return `
+            <div class="cr-player ${pickSwapIdx === idx ? 'picked' : ''} ${idx === 10 ? 'sep' : ''}" data-swap="${idx}">
+              <span>#${p.num} ${p.n} <small style="color:var(--muted);">(${p.pos}, ${p.age}a, ${p.fit ?? 100}%${p.inj > 0 ? ` 🚑${p.inj}s` : ''}${p.sus > 0 ? ' 🟥' : ''})</small></span>
+              <span style="display:flex;align-items:center;gap:6px;">
+                <button data-focus="${p.id}" style="flex:0 0 auto;padding:2px 5px;font-size:10px;${isFocus ? 'border-color:var(--gold);color:var(--gold);' : ''}">${isFocus ? '★' : '☆'}</button>
+                <strong>${p.ovr}</strong>
+              </span>
+            </div>
+          `;
+        }).join('')}
       </div>
     `;
   } else if (currentTab === 'TABLE') {
@@ -341,7 +361,7 @@ function renderHub() {
         <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Âge de retraite</span><strong>${career.manager.retireAge} ans</strong></div>
         <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Réputation</span><strong>${career.manager.rep} / 99</strong></div>
         <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Stade</span><strong>${club.stadiumCap.toLocaleString('fr-FR')} places</strong></div>
-        <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Infrastructures</span><strong>Niv. ${club.infra.training} (Détails au Palier 3)</strong></div>
+        <div style="font-size:11px;display:flex;justify-content:space-between;"><span>Trophées</span><strong>${career.manager.trophies?.length || 0}</strong></div>
       </div>
     `;
   }
@@ -365,6 +385,14 @@ function renderHub() {
     b.onclick = () => { currentTab = b.dataset.tab; pickSwapIdx = null; render(); };
   });
 
+  const autoFix = rootEl.querySelector('#crAutoFixBtn');
+  if (autoFix) autoFix.onclick = () => { autoFixUnavailableStarters(); render(); };
+
+  const campBtn = rootEl.querySelector('#crBreakCampBtn');
+  if (campBtn) campBtn.onclick = async () => { await resolveInternationalBreak(true); render(); };
+  const restBtn = rootEl.querySelector('#crBreakRestBtn');
+  if (restBtn) restBtn.onclick = async () => { await resolveInternationalBreak(false); render(); };
+
   const playBtn = rootEl.querySelector('#crPlayBtn');
   if (playBtn && fix && onPlayMatchCb) {
     playBtn.onclick = () => {
@@ -385,9 +413,7 @@ function renderHub() {
     };
   }
   const nsBtn = rootEl.querySelector('#crNextSeasonBtn');
-  if (nsBtn) {
-    nsBtn.onclick = async () => { await startSeason1FromIntro(); render(); };
-  }
+  if (nsBtn) nsBtn.onclick = async () => { await startSeason1FromIntro(); render(); };
 
   rootEl.querySelectorAll('[data-form]').forEach((b) => {
     b.onclick = () => { setClubTactics({ form: b.dataset.form }); render(); };
@@ -397,6 +423,9 @@ function renderHub() {
   });
   rootEl.querySelectorAll('[data-train]').forEach((b) => {
     b.onclick = () => { setTrainingPlan(b.dataset.train); render(); };
+  });
+  rootEl.querySelectorAll('[data-focus]').forEach((b) => {
+    b.onclick = (e) => { e.stopPropagation(); setFocusPlayer(b.dataset.focus); render(); };
   });
   rootEl.querySelectorAll('[data-swap]').forEach((el) => {
     el.onclick = () => {
