@@ -312,7 +312,7 @@ function colorContrastDist(hexA, hexB) {
   const rMean = (r1 + r2) * 0.5, dr = r1 - r2, dg = g1 - g2, db = b1 - b2;
   return Math.sqrt(((512 + rMean) * dr * dr) / 256 + 4 * dg * dg + ((767 - rMean) * db * db) / 256);
 }
-  function getActiveWeather() {
+function getActiveWeather() {
   return WEATHER_TYPES[game.weather || 'CLEAR'] || WEATHER_TYPES.CLEAR;
 }
 function getTeamMeta(side) {
@@ -432,7 +432,7 @@ function syncHudControls() {
   const showMatchHud = ['SET_PIECE', 'WAVE_ATTACK', 'SIM_DEFENSE', 'HALF_TIME', 'FULL_TIME'].includes(game.state);
   document.getElementById('matchHud').classList.toggle('hidden', !showMatchHud);
   stageWrap.classList.toggle('def-watch', game.state === 'SIM_DEFENSE' && settings.defMode === 'PITCH');
-const hp = getTeamMeta('home'), ap = getTeamMeta('away');
+  const hp = getTeamMeta('home'), ap = getTeamMeta('away');
   const { homeKit, awayKit } = resolveMatchKits(game.homeTeamId, game.awayTeamId);
   document.getElementById('homeCode').textContent = hp.short;
   document.getElementById('awayCode').textContent = ap.short;
@@ -939,8 +939,8 @@ function launchSlingshotPass(tx, ty, isLob) {
   const clampedX = clamp(tx, -HALF_L + 2, HALF_L - 2);
   const clampedY = clamp(ty, -HALF_W + 1.5, HALF_W - 1.5);
   const dx = clampedX - game.ball.x, dy = clampedY - game.ball.y, d = Math.max(1, Math.hypot(dx, dy));
-const passMult = 0.85 + ((owner.stats?.passing || 75) - 60) * 0.008;
-const spd = (isLob ? 34 : 68) * passMult * getActiveWeather().passSpd;
+  const passMult = 0.85 + ((owner.stats?.passing || 75) - 60) * 0.008;
+  const spd = (isLob ? 34 : 68) * passMult * getActiveWeather().passSpd;
 
   if (isLob) sfx.lob(); else sfx.pass();
   spawnParticles(owner.x, owner.y, 5);
@@ -1160,11 +1160,11 @@ function triggerConcededGoal(scorer) {
   game.goalPause = 1.45;
   document.getElementById('simCard').classList.remove('show', 'offside', 'safe');
   document.getElementById('tickerCard').classList.remove('show', 'offside', 'safe');
- showBanner('BUT ENCAISSÉ !', `${getTeamMeta('away').name} · ${scorer.name} (${getMinute()}')`, 'conceded', 1350);
+  showBanner('BUT ENCAISSÉ !', `${getTeamMeta('away').name} · ${scorer.name} (${getMinute()}')`, 'conceded', 1350);
 }
 
 function openOverlay(mode) {
- if (mode === 'FULL_TIME' && careerMatchContext) {
+  if (mode === 'FULL_TIME' && careerMatchContext) {
     const fix = careerMatchContext;
     careerMatchContext = null;
     game.careerMeta = null;
@@ -1569,13 +1569,13 @@ function step(dt) {
 
       if (owner && p.id === owner.id) {
         p.boxTimer = carrierInBox ? (p.boxTimer + dt) : Math.max(0, p.boxTimer - dt * 2);
-      if (!p.stopped || p.sprintHeld) {
-        const sp = p.sprintHeld ? 1.85 : 1.0;
-        const paceMult = 0.82 + ((p.stats?.pace || 75) - 60) * 0.009;
-        const adaptMult = (game.careerMeta?.home?.adaptLeft > 0) ? 0.92 : 1.0;
-        p.x = clamp(p.x + (7.5 * sp * paceMult * adaptMult + p.dribbleBoost * 10) * dt, -44, 47.5);
-        if (p.sprintHeld) {
-          p.stamina = clamp(p.stamina - 3.5 * getActiveWeather().stamina * dt, 20, 100);
+        if (!p.stopped || p.sprintHeld) {
+          const sp = p.sprintHeld ? 1.85 : 1.0;
+          const paceMult = 0.82 + ((p.stats?.pace || 75) - 60) * 0.009;
+          const adaptMult = (game.careerMeta?.home?.adaptLeft > 0) ? 0.92 : 1.0;
+          p.x = clamp(p.x + (7.5 * sp * paceMult * adaptMult + p.dribbleBoost * 10) * dt, -44, 47.5);
+          if (p.sprintHeld) {
+            p.stamina = clamp(p.stamina - 3.5 * getActiveWeather().stamina * dt, 20, 100);
           }
         }
         updatePlayerMotion(p, prevX, prevY, dt);
@@ -1640,8 +1640,8 @@ function step(dt) {
       const normalPress = awayStrat.press >= 0.65 && i === presser1;
       if (boxCollapse || normalPress) {
         const dx = game.ball.x - p.x, dy = game.ball.y - p.y, d = Math.max(0.01, Math.hypot(dx, dy));
-       const defMult = 0.86 + ((p.stats?.defending || 75) - 60) * 0.007;
-      const spd = (boxCollapse ? 17.5 : (12.5 + awayStrat.press * 6.5)) * defMult;
+        const defMult = 0.86 + ((p.stats?.defending || 75) - 60) * 0.007;
+        const spd = (boxCollapse ? 17.5 : (12.5 + awayStrat.press * 6.5)) * defMult;
         p.x = clamp(p.x + (dx / d) * spd * dt, -32, HALF_L - 2.2);
         p.y = clamp(p.y + (dy / d) * spd * dt, -HALF_W + 2, HALF_W - 2);
         if (d < (boxCollapse ? 6.0 : 5.5) && owner && (boxCollapse || owner.graceTimer <= 0) && owner.dribbleBoost <= 0 && (boxCollapse || !owner.sprintHeld)) {
@@ -2432,6 +2432,7 @@ document.getElementById('ovBtn').onclick = () => {
     startHalf(2);
   }
 };
+
 let careerMatchContext = null;
 
 initCareerUI({
@@ -2472,11 +2473,12 @@ initCareerUI({
     game.lastSetPieceWave = -3;
     startHalf(1);
   },
-onClose: () => {
+  onClose: () => {
     careerMatchContext = null;
     game.careerMeta = null;
     game.weather = 'CLEAR';
     showHomeScreen();
+  },
 });
 
 document.getElementById('careerBtn')?.addEventListener('click', () => {
