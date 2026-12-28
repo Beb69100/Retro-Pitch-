@@ -322,7 +322,6 @@ const BASE_SHAPES = {
 const ROLES = ['GK', 'DG', 'DC', 'DC', 'DD', 'MC', 'MDC', 'MOC', 'AG', 'BU', 'AD'];
 
 const PRESET_TEAMS = {
- const PRESET_TEAMS = {
   ESP: {
     id: 'ESP', name: 'Espagne', short: 'ESP', formation: '433', stratIdx: 3, style: 'Offensif · 4-3-3',
     homeKit: { name: 'Rouge', shirt: '#c81e2b', trim: '#facc15', shorts: '#1d3557', socks: '#c81e2b', num: '#ffffff' },
