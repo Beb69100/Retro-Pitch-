@@ -1034,6 +1034,11 @@ function simDefense(reason = '') {
     stageLogged: 0, p1Done: false, p2Done: false, resolved: false,
   };
   game.away[0].rushing = false;
+  [midIdx, wingerIdx, oppWingIdx, strikerIdx].forEach((idx) => {
+    if (game.away[idx]) game.away[idx].hidden = false;
+  });
+  if (game.home[0]) game.home[0].hidden = false;
+  if (game.home[defIdx]) game.home[defIdx].hidden = false;
   syncHudControls();
 
   if (game.tutoMatch.active && !game.tutoMatch.seenDefenseTip) {
@@ -1435,6 +1440,49 @@ function openSettingsModal() {
 function closeSettingsModal() {
   document.getElementById('settingsModal').classList.remove('open');
 }
+function ensureTeamSizeSettingUI() {
+  if (document.getElementById('teamSizeSettingWrap')) return;
+  const refBtn = document.getElementById('defModePitchBtn');
+  const refRow = refBtn?.parentElement;
+  const refHint = document.getElementById('defModeHint');
+  if (!refBtn || !refRow || !refHint || !refHint.parentElement) return;
+
+  const baseCls = refBtn.className.replace(/\bactive\b/g, '').trim();
+  const wrap = document.createElement('div');
+  wrap.id = 'teamSizeSettingWrap';
+  wrap.style.marginTop = '12px';
+
+  const lbl = document.createElement('div');
+  lbl.textContent = 'Format sur le terrain';
+  lbl.style.cssText = 'font-size:12px;font-weight:800;margin-bottom:6px;opacity:0.9;';
+
+  const row = document.createElement('div');
+  row.className = refRow.className;
+
+  [8, 9, 11].forEach((sz) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.id = `teamSize${sz}Btn`;
+    if (baseCls) b.className = baseCls;
+    b.textContent = `${sz}v${sz}`;
+    b.onclick = () => {
+      settings.teamSize = sz;
+      saveSettings(settings);
+      applyActiveTeamSize();
+      syncSettingsUi();
+    };
+    row.appendChild(b);
+  });
+
+  const hint = document.createElement('div');
+  hint.id = 'teamSizeHint';
+  hint.className = refHint.className;
+
+  wrap.appendChild(lbl);
+  wrap.appendChild(row);
+  wrap.appendChild(hint);
+  refHint.insertAdjacentElement('afterend', wrap);
+}
 function syncSettingsUi() {
   document.getElementById('defModePitchBtn').classList.toggle('active', settings.defMode === 'PITCH');
   document.getElementById('defModeTickerBtn').classList.toggle('active', settings.defMode === 'TICKER');
@@ -1443,6 +1491,19 @@ function syncSettingsUi() {
     : 'Un bandeau commenté défile en direct pendant l\'attaque adverse : impossible de confondre avec tes phases de jeu.';
   document.getElementById('setSoundOnBtn').classList.toggle('active', settings.sound);
   document.getElementById('setSoundOffBtn').classList.toggle('active', !settings.sound);
+  ensureTeamSizeSettingUI();
+  const sz = getTeamSize();
+  [8, 9, 11].forEach((n) => {
+    document.getElementById(`teamSize${n}Btn`)?.classList.toggle('active', sz === n);
+  });
+  const szHint = document.getElementById('teamSizeHint');
+  if (szHint) {
+    szHint.textContent = sz === 8
+      ? 'Terrain très aéré (7 de champ + gardien) : idéal pour combiner.'
+      : sz === 9
+        ? 'Bon compromis entre espaces libres et densité.'
+        : 'Format complet 11v11 (tous les titulaires visibles).';
+  }
   syncHudControls();
 }
 
