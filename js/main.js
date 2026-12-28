@@ -633,14 +633,6 @@ function toCanon(sx, sy) {
     x: game.camX - (sy - cy) / s,
   };
 }
-function toCanon(sx, sy) {
-  const f = getFieldRect();
-  const spanX = Math.max(20, game.camMaxX - game.camMinX);
-  return {
-    y: ((sx - f.fx) / f.fw) * (HALF_W * 2) - HALF_W,
-    x: game.camMaxX - ((sy - f.fy) / f.fh) * spanX,
-  };
-}
 // Correctif horloge : 2e mi-temps démarre bien à 45' (et non 90')
 function getMinute() {
   return Math.min(90, Math.floor(((game.half - 1) * 45) + (game.elapsed / game.halfDuration) * 45));
