@@ -332,26 +332,29 @@ button.danger {
 .ov-footer .primary { flex: 0 1 190px; padding: 9px 16px; font-size: 12px; }
 .ov-footer .sec-btn { flex: 0 0 auto; padding: 9px 12px; font-size: 11px; }
 /* Mode Carrière */
+/* Mode Carrière */
 .career-screen {
   position: absolute; inset: 0; background: var(--bg);
   display: none; flex-direction: column; gap: 7px; padding: 10px;
-  z-index: 18; overflow: hidden;
+  z-index: 18; overflow-y: auto; overflow-x: hidden;
+  -webkit-overflow-scrolling: touch; touch-action: pan-y;
 }
 .career-screen.open { display: flex; }
 .cr-head { display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; gap: 8px; }
 .cr-head h2 { margin: 0; font-size: 16px; color: var(--gold); text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cr-back { flex: 0 0 auto; padding: 5px 9px; font-size: 10px; }
-.cr-sub { margin: 0; font-size: 11px; color: var(--muted); }
-.cr-panel { background: var(--slate); border: 1px solid var(--border); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 5px; }
+.cr-sub { margin: 0; font-size: 11px; color: var(--muted); flex-shrink: 0; }
+.cr-panel { background: var(--slate); border: 1px solid var(--border); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 5px; flex-shrink: 0; }
+.cr-panel.scroll { flex: 1 1 auto; min-height: 150px; max-height: 290px; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .cr-lbl { font-size: 10px; font-weight: 900; color: var(--muted); text-transform: uppercase; }
 .cr-input { flex: 1; padding: 7px 9px; border-radius: 5px; border: 1px solid var(--border); background: #0d131a; color: var(--cream); font-size: 12px; }
 .cr-list { display: flex; flex-direction: column; gap: 5px; }
-.cr-card { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #121a22; border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; cursor: pointer; }
+.cr-card { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #121a22; border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; cursor: pointer; flex-shrink: 0; }
 .cr-card.picked { border-color: var(--gold); background: #263526; }
 .cr-card strong { display: block; font-size: 12px; }
 .cr-card span { font-size: 10px; color: var(--muted); }
 .cr-kit { width: 28px; height: 28px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.5); display: flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 900; flex-shrink: 0; }
-.cr-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; flex-shrink: 0; }
+.cr-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; flex-shrink: 0; position: sticky; bottom: 0; background: var(--bg); padding-top: 4px; }
 .cr-player { display: flex; justify-content: space-between; align-items: center; padding: 5px 6px; border-radius: 4px; font-size: 11px; border: 1px solid transparent; cursor: pointer; }
 .cr-player.picked { border-color: var(--gold); background: rgba(234,179,8,0.18); }
 .cr-player.sep { border-bottom: 1px dashed var(--border); margin-bottom: 4px; padding-bottom: 7px; }
