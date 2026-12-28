@@ -172,7 +172,7 @@ function renderCreate() {
         `).join('')}
       </div>
     </div>
-    <div class="cr-panel" style="flex:1;min-height:0;overflow-y:auto;">
+    <div class="cr-panel scroll">
       <label class="cr-lbl">Clubs disponibles (bas de tableau D1 & D2)</label>
       <div class="cr-list" style="margin-top:4px;">
         ${elig.map((c) => `
@@ -300,7 +300,7 @@ function renderHub() {
           ${Object.entries(TRAIN_LABELS).map(([k, lbl]) => `<button data-train="${k}" class="${career.trainingPlan === k ? 'active' : ''}">${lbl}</button>`).join('')}
         </div>
       </div>
-      <div class="cr-panel" style="flex:1;min-height:0;overflow-y:auto;">
+      <div class="cr-panel scroll">
         <div style="font-size:10px;color:var(--muted);margin-bottom:4px;">Touche deux joueurs pour les permuter (Titulaires / Banc)</div>
         ${club.roster.map((p, idx) => `
           <div class="cr-player ${pickSwapIdx === idx ? 'picked' : ''} ${idx === 10 ? 'sep' : ''}" data-swap="${idx}">
@@ -312,7 +312,7 @@ function renderHub() {
     `;
   } else if (currentTab === 'TABLE') {
     body = `
-      <div class="cr-panel" style="flex:1;min-height:0;overflow-y:auto;">
+      <div class="cr-panel scroll">
         <div class="cr-table-row head"><span>#</span><span>Club</span><span>J</span><span>DB</span><span>Pts</span></div>
         ${lg.table.map((r, idx) => {
           const c = career.clubs[r.clubId];
