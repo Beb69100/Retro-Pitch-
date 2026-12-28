@@ -1570,7 +1570,7 @@ function step(dt) {
 
       if (owner && p.id === owner.id) {
         p.boxTimer = carrierInBox ? (p.boxTimer + dt) : Math.max(0, p.boxTimer - dt * 2);
-      p.sprintHeld) {
+      if (!p.stopped || p.sprintHeld) {
         const sp = p.sprintHeld ? 1.85 : 1.0;
         const paceMult = 0.82 + ((p.stats?.pace || 75) - 60) * 0.009;
         const adaptMult = (game.careerMeta?.home?.adaptLeft > 0) ? 0.92 : 1.0;
