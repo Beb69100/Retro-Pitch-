@@ -2443,37 +2443,17 @@ function step(dt) {
         p.x = clamp(p.x + (p.dribbleVx || 0) * dt, -44, 46);
         p.y = clamp(p.y + (p.dribbleVy || 0) * dt, -31, 31);
       }
-      p.dribbleCooldown = Math.max(0, (p.dribbleCooldown || 0) - dt);
-      if ((p.dribbleTimer || 0) > 0) {
-        p.dribbleTimer = Math.max(0, p.dribbleTimer - dt);
-        p.x = clamp(p.x + (p.dribbleVx || 0) * dt, -44, 46.5);
-        p.y = clamp(p.y + (p.dribbleVy || 0) * dt, -31, 31);
-      }
-      if (owner && p.id === owner.id) {
-        p.boxTimer = carrierInBox ? (p.boxTimer + dt) : Math.max(0, p.boxTimer - dt * 2);
-        if (!p.stopped || p.sprintHeld) {
-          const sp = p.sprintHeld ? 1.58 : 1.0;
-          const paceMult = clamp(0.90 + ((p.stats?.pace || 75) - 70) * 0.0045, 0.85, 1.06);
-          const stamMult = p.stamina < 55 ? 0.78 + (p.stamina / 55) * 0.22 : 1.0;
-          const adaptMult = (game.careerMeta?.home?.adaptLeft > 0) ? 0.93 : 1.0;
-          const moveSpd = (7.4 * sp * paceMult * stamMult * adaptMult + p.dribbleBoost * 6.5);
-          if (p.x > 44.5 && Math.abs(p.y) > 18) {
-            p.stopped = true;
-            p.facing = Math.atan2(-p.y * 0.65, HALF_L - 8 - p.x);
-          } else if (p.x > 30 && Math.abs(p.y) > 12) {
-            const dirY = -Math.sign(p.y) * 0.56;
-            p.x = clamp(p.x + moveSpd * 0.82 * dt, -44, 46.5);
-            p.y = clamp(p.y + moveSpd * dirY * dt, -31, 31);
-          } else {
-            p.x = clamp(p.x + moveSpd * dt, -44, 46.5);
-          }
-          if (p.sprintHeld) {
-            p.stamina = clamp(p.stamina - 4.2 * getActiveWeather().stamina * dt, 20, 100);
-          }
+      if (owner && p.id === owner.id && !p.stopped && (p.sprintHeld || p.autoRun)) {
+        const spd = p.sprintHeld ? 16.8 : 7.4;
+        p.x = clamp(p.x + (spd + p.dribbleBoost * 9) * dt, -44, 46);
+        if (p.sprintHeld && Math.random() < 0.35) spawnParticles(p.x - 1.2, p.y, 1, 'rgba(220,245,215,0.55)');
+      } else if (activeChaser && p.id === activeChaser.id) {
+        const dx = chaseTargetX - p.x, dy = chaseTargetY - p.y, d = Math.hypot(dx, dy);
+        if (d > 0.35) {
+          const mv = Math.min(d, (p.callRunTimer > 0 ? 16.2 : 14.8) * dt);
+          p.x = clamp(p.x + (dx / d) * mv, -45, 48);
+          p.y = clamp(p.y + (dy / d) * mv, -HALF_W + 1, HALF_W - 1);
         }
-        updatePlayerMotion(p, prevX, prevY, dt);
-        return;
-      }
       } else if (p.callRunTimer > 0) {
         p.callRunTimer = Math.max(0, p.callRunTimer - dt);
         const targetRunX = p.oneTwoTarget ? 22 : 34;
@@ -2512,15 +2492,32 @@ function step(dt) {
       p.tackleTimer = Math.max(0, p.tackleTimer - dt); p.diveTimer = Math.max(0, p.diveTimer - dt); p.callRunTimer = Math.max(0, p.callRunTimer - dt);
       if (p.callRunTimer <= 0) p.oneTwoTarget = false;
 
+      p.dribbleCooldown = Math.max(0, (p.dribbleCooldown || 0) - dt);
+      if ((p.dribbleTimer || 0) > 0) {
+        p.dribbleTimer = Math.max(0, p.dribbleTimer - dt);
+        p.x = clamp(p.x + (p.dribbleVx || 0) * dt, -44, 46.5);
+        p.y = clamp(p.y + (p.dribbleVy || 0) * dt, -31, 31);
+      }
       if (owner && p.id === owner.id) {
         p.boxTimer = carrierInBox ? (p.boxTimer + dt) : Math.max(0, p.boxTimer - dt * 2);
         if (!p.stopped || p.sprintHeld) {
-          const sp = p.sprintHeld ? 1.85 : 1.0;
-          const paceMult = 0.82 + ((p.stats?.pace || 75) - 60) * 0.009;
-          const adaptMult = (game.careerMeta?.home?.adaptLeft > 0) ? 0.92 : 1.0;
-          p.x = clamp(p.x + (7.5 * sp * paceMult * adaptMult + p.dribbleBoost * 10) * dt, -44, 47.5);
+          const sp = p.sprintHeld ? 1.58 : 1.0;
+          const paceMult = clamp(0.90 + ((p.stats?.pace || 75) - 70) * 0.0045, 0.85, 1.06);
+          const stamMult = p.stamina < 55 ? 0.78 + (p.stamina / 55) * 0.22 : 1.0;
+          const adaptMult = (game.careerMeta?.home?.adaptLeft > 0) ? 0.93 : 1.0;
+          const moveSpd = (7.4 * sp * paceMult * stamMult * adaptMult + p.dribbleBoost * 6.5);
+          if (p.x > 44.5 && Math.abs(p.y) > 18) {
+            p.stopped = true;
+            p.facing = Math.atan2(-p.y * 0.65, HALF_L - 8 - p.x);
+          } else if (p.x > 30 && Math.abs(p.y) > 12) {
+            const dirY = -Math.sign(p.y) * 0.56;
+            p.x = clamp(p.x + moveSpd * 0.82 * dt, -44, 46.5);
+            p.y = clamp(p.y + moveSpd * dirY * dt, -31, 31);
+          } else {
+            p.x = clamp(p.x + moveSpd * dt, -44, 46.5);
+          }
           if (p.sprintHeld) {
-            p.stamina = clamp(p.stamina - 3.5 * getActiveWeather().stamina * dt, 20, 100);
+            p.stamina = clamp(p.stamina - 4.2 * getActiveWeather().stamina * dt, 20, 100);
           }
         }
         updatePlayerMotion(p, prevX, prevY, dt);
