@@ -1393,7 +1393,7 @@ function doOneTwoPass(mate) {
     if (curStep === 'ONE_TWO' && game.tuto.phase === 0) {
       game.tuto.phase = 1;
       game.tuto.runnerId = owner.id;
-      document.getElementById('tutoHudGoal').textContent = `Bien ! Touche ${owner.name} pour lui remettre dans sa course !`;ame} !`;
+      document.getElementById('tutoHudGoal').textContent = `Bien ! Touche ${owner.name} pour lui remettre dans sa course !`;
     } else {
       reportTutoAction('ONE_TWO');
     }
