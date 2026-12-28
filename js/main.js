@@ -921,7 +921,6 @@ function startPenalty(fouledPlayer) {
   game.ball.ownerId = taker.id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE';
   applyActiveTeamSize();
   syncHudControls();
-  syncHudControls();
   showBanner('PÉNALTY !', `Faute sur ${fouledPlayer.name} · Glisse vers un coin du but`, 'setpiece', 1800);
 }
 
@@ -970,7 +969,6 @@ function startFreeKick(fx, fy, fouledPlayer) {
   game.ball.x = kickX; game.ball.y = kickY; game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.trail = [];
   game.ball.ownerId = taker.id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE';
   applyActiveTeamSize();
-  syncHudControls();
   syncHudControls();
   showBanner('COUP FRANC !', `Faute sur ${fouledPlayer.name} · Tire au-dessus du mur ou centre`, 'setpiece', 1800);
 }
@@ -2666,7 +2664,7 @@ ctx.fillStyle = '#16202a';
   drawFootball(game.ball.x, game.ball.y, game.ball.z);
   ctx.restore();
 
-  if (!game.tuto.active && !game.paused && (game.waveWaiting || (game.kickOffWaiting && game.setPieceType === 'KICKOFF'))) {{
+  if (!game.tuto.active && !game.paused && (game.waveWaiting || (game.kickOffWaiting && game.setPieceType === 'KICKOFF'))) {
     const label = game.waveWaiting ? 'TOUCHE POUR LANCER L\'ACTION' : 'ENGAGEMENT · TOUCHE POUR JOUER';
     ctx.save();
     ctx.globalAlpha = 0.72 + Math.sin(game.clockAnim * 4) * 0.22;
