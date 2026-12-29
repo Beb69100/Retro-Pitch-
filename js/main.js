@@ -525,6 +525,11 @@ function createPlayerObj(name, num, ovr, role, id, side, i, naturalRole = null) 
   const effRole = naturalRole || role;
   const isGk = effRole === 'GK';
   const hash = name.split('').reduce((acc, c) => acc + c.charCodeAt(0), num * 7);
+  const spd = isGk ? 48 : clamp(ovr + (['AG', 'AD', 'DG', 'DD'].includes(effRole) ? 5 : (effRole === 'DC' ? -4 : 0)), 40, 97);
+  const str = isGk ? clamp(Math.round(ovr * 0.85), 42, 86) : clamp(ovr + (['DC', 'MDC', 'BU'].includes(effRole) ? 4 : (['AG', 'AD', 'MOC'].includes(effRole) ? -6 : -1)), 38, 96);
+  const off = isGk ? clamp(ovr - 18, 42, 82) : clamp(ovr + (['BU', 'AG', 'AD', 'MOC'].includes(effRole) ? 5 : (effRole === 'DC' ? -22 : -1)), 34, 96);
+  const def = isGk ? 38 : clamp(ovr + (['DC', 'MDC', 'DG', 'DD'].includes(effRole) ? 5 : (['BU', 'AG', 'AD'].includes(effRole) ? -24 : -4)), 28, 95);
+  const gk = isGk ? ovr : 22;
   return {
     id, name, num, ovr, role, naturalRole: effRole, x: side === 'home' ? -25 : 25, y: ((i % 5) - 2) * 10,
     vx: 0, vy: 0, speed: 0, hidden: false,
@@ -532,14 +537,12 @@ function createPlayerObj(name, num, ovr, role, id, side, i, naturalRole = null) 
     hair: HAIR_COLORS[hash % HAIR_COLORS.length], skin: SKIN_COLORS[(hash >> 1) % SKIN_COLORS.length],
     kickTimer: 0, tackleTimer: 0, tackleDirX: 0, tackleDirY: 0, fallTimer: 0, fallDir: 1,
     diveTimer: 0, diveDir: 0, diveDelay: 0, rushing: false,
-    stamina: 100, dribbleBoost: 0, sprintHeld: false, stopped: false, autoRun: false, graceTimer: 0, contactTimer: 0, boxTimer: 0,
+    stamina: 100, dribbleBoost: 0, dribbleChain: 0, dribbleResetTimer: 0,
+    sprintHeld: false, stopped: false, autoRun: false, graceTimer: 0, contactTimer: 0, boxTimer: 0,
     runOffsetX: 0, runOffsetY: 0, callRunTimer: 0, oneTwoTarget: false,
     stats: {
-      pace: isGk ? 48 : clamp(ovr + (role === 'AG' || role === 'AD' || role === 'BU' ? 6 : -3), 50, 97),
-      shooting: isGk ? 35 : clamp(ovr + (role === 'BU' ? 6 : -10), 40, 96),
-      passing: isGk ? 68 : clamp(ovr + (role === 'MC' || role === 'MOC' ? 5 : -2), 55, 96),
-      defending: isGk ? 45 : clamp(ovr + (role === 'DC' || role === 'MDC' ? 7 : -18), 35, 95),
-      gk: isGk ? ovr : 25,
+      speed: spd, strength: str, offense: off, defense: def, gk,
+      pace: spd, shooting: off, passing: off, defending: def,
     },
   };
 }
@@ -1374,7 +1377,7 @@ function doDirectPass(mate, isLob = false) {
   const finalY = clamp(mate.y + leadY, -HALF_W + 2.0, HALF_W - 2.0);
 
   const dx = finalX - game.ball.x, dy = finalY - game.ball.y, d = Math.max(1, Math.hypot(dx, dy));
-  const passMult = clamp(0.90 + ((owner.stats?.passing || 75) - 70) * 0.0045, 0.85, 1.06);
+  const passMult = clamp(0.90 + (((owner.stats?.offense ?? owner.stats?.passing) || 75) - 70) * 0.0045, 0.85, 1.06);
   const spd = (isLob ? 32 : 56) * passMult * getActiveWeather().passSpd;
 
   if (!game.tuto.active) game.matchStats.home.passes += 1;
@@ -1484,11 +1487,14 @@ function doShotFromSwipe(dx, dy, len) {
   if (pwr > 0.72) game.camShake = 0.22;
   const aimY = computeShotAimY(owner, dx, dy);
 
-  const skillFactor = clamp(1.28 - ((owner.stats.shooting || 78) - 70) * 0.016, 0.65, 1.32);
+  const ownerOff = owner.stats?.offense ?? owner.stats?.shooting ?? 78;
+  const ownerStr = owner.stats?.strength ?? owner.ovr ?? 75;
+  const skillFactor = clamp(1.28 - (ownerOff - 70) * 0.016, 0.65, 1.32);
   let spreadMax = isPen ? 0.22 : 0.45;
   if (pwr > 0.78) spreadMax = (isPen ? 0.9 : 1.55) + ((pwr - 0.78) / 0.22) * 2.2;
   else if (pwr > 0.52) spreadMax = 0.45 + ((pwr - 0.52) / 0.26) * 0.95;
 
+  let isUnmarkedShot = false;
   if (!isPen && !isFK && !game.tuto.active) {
     const distGoal = Math.hypot(HALF_L - owner.x, owner.y);
     const distPen = Math.max(0, distGoal - 18) * 0.13;
@@ -1498,18 +1504,25 @@ function doShotFromSwipe(dx, dy, len) {
       if (o.hidden || o.role === 'GK' || o.fallTimer > 0) continue;
       closestDef = Math.min(closestDef, distPt(owner.x, owner.y, o.x, o.y));
     }
+    isUnmarkedShot = distGoal <= 24 && closestDef >= 7.5;
     const pressPen = closestDef < 5.2 ? ((5.2 - closestDef) / 5.2) * 1.35 : 0;
-    const snapPen = (game.clockAnim - (owner.receivedAt ?? -10)) < 0.45 ? 1.05 : 0;
+    const snapRaw = (game.clockAnim - (owner.receivedAt ?? -10)) < 0.45 ? 1.05 : 0;
+    const snapPen = isUnmarkedShot ? snapRaw * 0.4 : snapRaw;
     const stamPen = owner.stamina < 55 ? ((55 - owner.stamina) / 55) * 0.9 : 0;
     spreadMax += distPen + anglePen + pressPen + snapPen + stamPen;
+    if (isUnmarkedShot) {
+      const isStriker = owner.naturalRole === 'BU' || owner.role === 'BU';
+      spreadMax *= isStriker ? 0.58 : 0.72;
+    }
   }
   spreadMax *= skillFactor * getActiveWeather().shotErr;
 
   const jitterY = (Math.random() - 0.5) * 2 * spreadMax;
   const goalLineY = clamp(aimY + jitterY, -HALF_W + 1, HALF_W - 1);
 
-  const snapOver = (!isPen && !isFK && !game.tuto.active && (game.clockAnim - (owner.receivedAt ?? -10)) < 0.45) ? 0.08 : 0;
-  const overBarProb = pwr > 0.74 ? clamp((pwr - 0.74) * 1.65 * skillFactor + snapOver, 0, 0.42) : snapOver;
+  const snapOver = (!isPen && !isFK && !game.tuto.active && (game.clockAnim - (owner.receivedAt ?? -10)) < 0.45) ? (isUnmarkedShot ? 0.03 : 0.08) : 0;
+  const overBase = pwr > 0.74 ? clamp((pwr - 0.74) * 1.65 * skillFactor + snapOver, 0, 0.42) : snapOver;
+  const overBarProb = isUnmarkedShot ? overBase * 0.45 : overBase;
   const isOverBar = Math.random() < overBarProb;
 
   const endX = isOverBar ? HALF_L + 7.5 : HALF_L + 2.6;
@@ -1534,7 +1547,8 @@ function doShotFromSwipe(dx, dy, len) {
 
   const worldDx = endX - game.ball.x, worldDy = endY - game.ball.y;
   const d = Math.max(1, Math.hypot(worldDx, worldDy));
-  const spd = 46 + pwr * 38;
+  const strBonus = clamp((ownerStr - 70) * 0.004, -0.06, 0.09);
+  const spd = (46 + pwr * 38) * (1 + strBonus);
 
   owner.kickTimer = 0.34; owner.facing = Math.atan2(worldDy, worldDx); owner.stopped = false;
   game.pendingPass = null;
@@ -1564,16 +1578,22 @@ function doDribble(dirY) {
   if (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY') return;
   if ((owner.dribbleCooldown || 0) > 0) return;
 
+  const chain = owner.dribbleChain || 0;
+  const chainPenalty = chain === 0 ? 0 : (chain === 1 ? -0.18 : (chain === 2 ? -0.34 : -0.46));
+  const burstScale = chain === 0 ? 1.0 : (chain === 1 ? 0.86 : (chain === 2 ? 0.74 : 0.65));
+
   const startX = owner.x, startY = owner.y;
   game.pendingStopReport = null; game.pendingPass = null;
   game.kickOffWaiting = false; game.waveWaiting = false;
   if (!game.tuto.active) { game.state = 'WAVE_ATTACK'; game.setPieceType = 'KICKOFF'; }
 
   const cuttingInside = owner.x > 30 && Math.abs(owner.y) > 10 && Math.sign(dirY) === -Math.sign(owner.y);
-  owner.dribbleCooldown = 0.78;
+  owner.dribbleChain = chain + 1;
+  owner.dribbleResetTimer = 1.35;
+  owner.dribbleCooldown = 0.14;
   owner.dribbleTimer = 0.24;
-  owner.dribbleVx = cuttingInside ? 0.8 : 9.2;
-  owner.dribbleVy = dirY * (cuttingInside ? 16.0 : 14.0);
+  owner.dribbleVx = (cuttingInside ? 0.8 : 9.2) * burstScale;
+  owner.dribbleVy = dirY * (cuttingInside ? 16.0 : 14.0) * burstScale;
   owner.kickTimer = 0.2; owner.contactTimer = 0; owner.stopped = false;
 
   const nearOpps = game.away.filter((o) => {
@@ -1588,9 +1608,14 @@ function doDribble(dirY) {
     const dDef = distPt(startX, startY, duelDef.x, duelDef.y);
     const wrongSide = ((duelDef.y - startY) * dirY > 0.8 && Math.abs(duelDef.y - startY) < 3.4) ? -0.32 : 0;
     const tooClose = dDef < 2.2 ? -0.16 : 0;
-    const atkScore = (owner.stats?.pace || 75) * (owner.stamina < 55 ? 0.88 : 1.0);
-    const defScore = duelDef.stats?.defending || 75;
-    const pWin = clamp(0.56 + (atkScore - defScore) * 0.011 + wrongSide + tooClose, 0.14, 0.82);
+    const ownerOff = owner.stats?.offense ?? owner.stats?.passing ?? 75;
+    const ownerSpd = owner.stats?.speed ?? owner.stats?.pace ?? 75;
+    const ownerStr = owner.stats?.strength ?? owner.ovr ?? 75;
+    const defDef = duelDef.stats?.defense ?? duelDef.stats?.defending ?? 75;
+    const defStr = duelDef.stats?.strength ?? duelDef.ovr ?? 75;
+    const atkScore = (ownerOff * 0.55 + ownerSpd * 0.25 + ownerStr * 0.20) * (owner.stamina < 55 ? 0.88 : 1.0);
+    const defScore = defDef * 0.70 + defStr * 0.30;
+    const pWin = clamp(0.58 + (atkScore - defScore) * 0.011 + wrongSide + tooClose + chainPenalty, 0.10, 0.84);
     const roll = Math.random();
 
     if (roll < pWin) {
@@ -1598,17 +1623,20 @@ function doDribble(dirY) {
       duelDef.fallTimer = 0.95;
       duelDef.fallDir = dirY >= 0 ? -1 : 1;
       duelDef.tackleTimer = 0;
-      owner.dribbleBoost = 0.40;
+      owner.dribbleBoost = 0.40 * burstScale;
       game.matchStats.home.dribbles += 1;
       bumpPlayerStat(owner, 'home', 'dribbles');
-      spawnParticles(duelDef.x, duelDef.y, 12, 'rgba(140,210,120,0.9)');
+      spawnParticles(duelDef.x, duelDef.y, 12, chain >= 1 ? 'rgba(250,204,21,0.9)' : 'rgba(140,210,120,0.9)');
     } else if (roll < pWin + 0.18) {
       sfx.control();
-      owner.dribbleBoost = 0.14;
+      owner.dribbleBoost = 0.14 * burstScale;
       owner.dribbleVx *= 0.55;
       owner.dribbleVy *= 0.65;
       spawnParticles(startX, startY, 7, 'rgba(250,204,21,0.75)');
     } else {
+      const failLabel = chain >= 1
+        ? `${chain + 1}e crochet anticipé par la défense !`
+        : 'Crochet anticipé par la défense !';
       sfx.tackle();
       duelDef.tackleTimer = 0.48;
       const ddx = owner.x - duelDef.x, ddy = owner.y - duelDef.y;
@@ -1619,6 +1647,8 @@ function doDribble(dirY) {
       owner.fallDir = dirY >= 0 ? 1 : -1;
       owner.stopped = true;
       owner.sprintHeld = false;
+      owner.dribbleChain = 0;
+      owner.dribbleResetTimer = 0;
       owner.dribbleTimer = 0.12;
       owner.dribbleVx = -2.2;
       owner.dribbleVy = dirY * 3.0;
@@ -1633,11 +1663,11 @@ function doDribble(dirY) {
       game.inputLockTimer = 0.78;
       game.pendingLoss = {
         timer: 0.72,
-        reason: 'Crochet anticipé par la défense !',
+        reason: failLabel,
         defId: duelDef.id,
       };
       spawnParticles(duelDef.x, duelDef.y, 12, 'rgba(248,113,113,0.9)');
-      showBanner('BALLON PERDU', 'Crochet anticipé par la défense', 'conceded', 700);
+      showBanner('BALLON PERDU', failLabel, 'conceded', 700);
       return;
     }
   } else {
@@ -1679,7 +1709,7 @@ function finishCatch(receiver) {
   game.ball.ownerId = receiver.id; game.ball.ownerTeam = 'home';
   game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE'; game.ball.pendingOffside = false;
   receiver.graceTimer = 0.85; receiver.contactTimer = 0; receiver.stopped = false;
-  receiver.receivedAt = game.clockAnim;
+  receiver.dribbleChain = 0; receiver.dribbleResetTimer = 0;
   if (!game.tuto.active && game.ball.passerId && game.ball.passerId !== receiver.id) {
     const passer = game.home.find((p) => p.id === game.ball.passerId);
     if (passer) {
@@ -2184,6 +2214,12 @@ function resolvePlayerCollisions() {
       a.y = clamp(a.y - ny * ov * aShare, -HALF_W + 1, HALF_W - 1);
       b.x = clamp(b.x + nx * ov * bShare, -HALF_L + 1, HALF_L - 1);
       b.y = clamp(b.y + ny * ov * bShare, -HALF_W + 1, HALF_W - 1);
+
+      // Coupe la vitesse qui pousse encore vers l'autre joueur (évite de glisser/tourner autour)
+      const aVn = a.vx * nx + a.vy * ny;
+      if (aVn > 0 && aShare > 0) { a.vx -= aVn * nx; a.vy -= aVn * ny; }
+      const bVn = b.vx * nx + b.vy * ny;
+      if (bVn < 0 && bShare > 0) { b.vx -= bVn * nx; b.vy -= bVn * ny; }
     }
   }
 }
@@ -2658,6 +2694,8 @@ function step(dt) {
       const prevX = p.x, prevY = p.y;
       p.kickTimer = Math.max(0, p.kickTimer - dt); p.dribbleBoost = Math.max(0, p.dribbleBoost - dt);
       p.dribbleCooldown = Math.max(0, (p.dribbleCooldown || 0) - dt);
+      p.dribbleResetTimer = Math.max(0, (p.dribbleResetTimer || 0) - dt);
+      if (p.dribbleResetTimer <= 0) p.dribbleChain = 0;
       if ((p.dribbleTimer || 0) > 0) {
         p.dribbleTimer = Math.max(0, p.dribbleTimer - dt);
         p.x = clamp(p.x + (p.dribbleVx || 0) * dt, -44, 46);
@@ -2713,6 +2751,9 @@ function step(dt) {
         id: p.id, index: idx, isGK: idx === 0, hidden: p.hidden,
         x: p.x, y: p.y, vx: p.vx, vy: p.vy, baseX: bx, baseY: by,
         sprintHeld: p.sprintHeld,
+        offense: p.stats?.offense ?? p.stats?.passing ?? 75,
+        defense: p.stats?.defense ?? p.stats?.defending ?? 75,
+        trait: p.trait || null,
       };
     });
     const awayInputs = game.away.map((p, idx) => {
@@ -2721,6 +2762,9 @@ function step(dt) {
         id: p.id, index: idx, isGK: idx === 0, hidden: p.hidden,
         x: p.x, y: p.y, vx: p.vx, vy: p.vy, baseX: -bx, baseY: by,
         sprintHeld: false,
+        offense: p.stats?.offense ?? p.stats?.passing ?? 75,
+        defense: p.stats?.defense ?? p.stats?.defending ?? 75,
+        trait: p.trait || null,
       };
     });
 
@@ -2777,6 +2821,8 @@ function step(dt) {
       if (p.callRunTimer <= 0) p.oneTwoTarget = false;
 
       p.dribbleCooldown = Math.max(0, (p.dribbleCooldown || 0) - dt);
+      p.dribbleResetTimer = Math.max(0, (p.dribbleResetTimer || 0) - dt);
+      if (p.dribbleResetTimer <= 0) p.dribbleChain = 0;
       if ((p.dribbleTimer || 0) > 0) {
         p.dribbleTimer = Math.max(0, p.dribbleTimer - dt);
         p.x = clamp(p.x + (p.dribbleVx || 0) * dt, -44, 46.5);
@@ -2801,7 +2847,9 @@ function step(dt) {
             p.x = clamp(p.x + moveSpd * dt, -44, 46.5);
           }
           if (p.sprintHeld) {
-            p.stamina = clamp(p.stamina - 4.2 * getActiveWeather().stamina * dt, 20, 100);
+            const spdStat = p.stats?.speed ?? p.stats?.pace ?? 75;
+            const enduMult = clamp(1.08 - ((spdStat - 60) / 35) * 0.24, 0.80, 1.12);
+            p.stamina = clamp(p.stamina - 4.2 * enduMult * getActiveWeather().stamina * dt, 20, 100);
           }
         }
         updatePlayerMotion(p, prevX, prevY, dt);
@@ -2878,19 +2926,29 @@ function step(dt) {
       }
 
       const ai = aiAway[p.id];
-      const defMult = clamp(0.90 + ((p.stats?.defending || 75) - 70) * 0.0045, 0.85, 1.06);
+      const defStat = p.stats?.defense ?? p.stats?.defending ?? 75;
+      const defMult = clamp(0.90 + (defStat - 70) * 0.0045, 0.85, 1.06);
       const ballDx = game.ball.x - p.x, ballDy = game.ball.y - p.y;
       const dBall = Math.max(0.01, Math.hypot(ballDx, ballDy));
 
       if (ai && ai.shouldPress) {
-        const tgtX = dBall < 4.5 ? game.ball.x : ai.x;
-        const tgtY = dBall < 4.5 ? game.ball.y : ai.y;
-        const dx = tgtX - p.x, dy = tgtY - p.y, d = Math.max(0.01, Math.hypot(dx, dy));
-        const spd = (ai.boxCollapse ? 11.4 : (isBallLoose ? 11.2 : 8.6 + Math.min(1.1, awayStrat.press) * 2.6)) * defMult;
-        const steerX = p.vx + ((dx / d) * spd - p.vx) * Math.min(1, dt * 7.2);
-        const steerY = p.vy + ((dy / d) * spd - p.vy) * Math.min(1, dt * 7.2);
-        p.x = clamp(p.x + steerX * dt, -32, HALF_L - 2.2);
-        p.y = clamp(p.y + steerY * dt, -HALF_W + 2, HALF_W - 2);
+        const ownerShielded = Boolean(owner && (owner.dribbleBoost > 0 || (owner.graceTimer > 0 && !ai.boxCollapse)));
+        const dOwner = owner ? distPt(owner.x, owner.y, p.x, p.y) : dBall;
+        const holdJockey = owner && (ownerShielded || (owner.stopped && dOwner < PLAYER_RADIUS * 2.55));
+        const tgtX = holdJockey ? clamp(owner.x + (ownerShielded ? 4.0 : 2.9), -32, HALF_L - 2.2) : (dBall < 4.5 ? game.ball.x : ai.x);
+        const tgtY = holdJockey ? owner.y : (dBall < 4.5 ? game.ball.y : ai.y);
+        const dx = tgtX - p.x, dy = tgtY - p.y, d = Math.hypot(dx, dy);
+        if (d < 0.7) {
+          p.vx *= Math.exp(-9 * dt);
+          p.vy *= Math.exp(-9 * dt);
+        } else {
+          const baseSpd = (ai.boxCollapse ? 11.4 : (isBallLoose ? 11.2 : 8.6 + Math.min(1.1, awayStrat.press) * 2.6)) * defMult;
+          const spd = ownerShielded ? baseSpd * 0.48 : (d < 2.6 ? baseSpd * (d / 2.6) : baseSpd);
+          const steerX = p.vx + ((dx / d) * spd - p.vx) * Math.min(1, dt * 7.2);
+          const steerY = p.vy + ((dy / d) * spd - p.vy) * Math.min(1, dt * 7.2);
+          p.x = clamp(p.x + steerX * dt, -32, HALF_L - 2.2);
+          p.y = clamp(p.y + steerY * dt, -HALF_W + 2, HALF_W - 2);
+        }
         const canTackle = owner && (ai.boxCollapse || owner.graceTimer <= 0) && owner.dribbleBoost <= 0 && (dBall < 3.4 || !owner.sprintHeld);
         if (dBall < (ai.boxCollapse ? 5.2 : 4.6) && canTackle) {
           sfx.tackle(); spawnParticles(p.x, p.y, 5);
@@ -2934,7 +2992,10 @@ function step(dt) {
           if (distPt(opp.x, opp.y, owner.x, owner.y) < hitDist && vulnerable) {
             inContact = true;
             owner.contactTimer += dt;
-            if (owner.contactTimer > contactLimit) {
+            const ownerStr = owner.stats?.strength ?? owner.ovr ?? 75;
+            const oppStr = opp.stats?.strength ?? opp.ovr ?? 75;
+            const effContactLimit = clamp(contactLimit + (ownerStr - oppStr) * 0.006, inBox ? 0.16 : 0.36, inBox ? 0.34 : 0.78);
+            if (owner.contactTimer > effContactLimit) {
               opp.tackleTimer = 0.38;
               spawnParticles(owner.x, owner.y, 8);
 
