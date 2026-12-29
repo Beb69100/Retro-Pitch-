@@ -6,6 +6,11 @@ import {
   sortTable,
   computeTeamOvr,
   rollWeather,
+  calcPlayerOvr,
+  calcPlayerValue,
+  calcPlayerWage,
+  migratePlayerV2,
+  ensureClubInfraState,
 } from './generator.js';
 import { applyWeeklyFinance } from './market.js';
 import {
@@ -44,7 +49,7 @@ export async function openCareerFromSlot(slot) {
   if (!payload?.data?.clubs) return null;
   activeSlot = slot;
   activeCareer = payload.data;
-  ensureCareerFields(activeCareer);
+  ensureCareerFields(activeCareer, true);
   return activeCareer;
 }
 
@@ -75,9 +80,10 @@ function ensurePlayerFields(p) {
   if (typeof p.mor !== 'number') p.mor = 75;
   if (typeof p.con !== 'number') p.con = 2;
   if (typeof p.fit !== 'number') p.fit = 100;
+  migratePlayerV2(p);
 }
 
-function ensureCareerFields(career) {
+function ensureCareerFields(career, runWorldMigration = false) {
   if (!career) return;
   if (typeof career.focusPlayerId === 'undefined') career.focusPlayerId = null;
   if (typeof career.pendingBreak === 'undefined') career.pendingBreak = false;
@@ -94,8 +100,23 @@ function ensureCareerFields(career) {
   if (career.europe && !Array.isArray(career.europe.triggerRounds)) {
     career.europe.triggerRounds = [...EURO_TRIGGER_ROUNDS];
   }
-  const userClub = career.clubs?.[career.userClubId];
-  if (userClub?.roster) userClub.roster.forEach(ensurePlayerFields);
+  if (runWorldMigration || (career.dataVersion || 1) < 2) {
+    for (const c of Object.values(career.clubs || {})) {
+      ensureClubInfraState(c);
+      if (Array.isArray(c.roster)) {
+        c.roster.forEach(ensurePlayerFields);
+        c.weeklyWageTotal = c.roster.reduce((s, p) => s + (p.sal || 0), 0);
+      }
+    }
+    if (Array.isArray(career.freeAgents)) career.freeAgents.forEach(ensurePlayerFields);
+    career.dataVersion = 2;
+  } else {
+    const userClub = career.clubs?.[career.userClubId];
+    if (userClub) {
+      ensureClubInfraState(userClub);
+      if (userClub.roster) userClub.roster.forEach(ensurePlayerFields);
+    }
+  }
 }
 
 export async function saveActiveCareer() {
@@ -309,17 +330,19 @@ function applyWeeklyTraining(career) {
     if (p.ovr < p.pot && Math.random() < baseChance) {
       let statIdx = 2;
       if (p.pos === 'GK') statIdx = 4;
-      else if (plan === 'FITNESS') statIdx = 0;
-      else if (plan === 'ATTACK') statIdx = 1;
-      else if (plan === 'DEFENSE') statIdx = 3;
-      else if (plan === 'TACTICAL') statIdx = 2;
+      else if (plan === 'FITNESS') statIdx = Math.random() < 0.6 ? 0 : 1; // Vitesse ou Force
+      else if (plan === 'ATTACK') statIdx = 2; // Offensif
+      else if (plan === 'DEFENSE') statIdx = 3; // Défensif
+      else if (plan === 'TACTICAL') statIdx = ['DC', 'DG', 'DD', 'MDC'].includes(p.pos) ? 3 : 2;
       else statIdx = Math.floor(Math.random() * 4);
 
-      if (p.st[statIdx] < 97) {
+      if (p.st[statIdx] < 98) {
         p.st[statIdx] += 1;
-        const avg = p.pos === 'GK' ? p.st[4] : Math.round((p.st[0] + p.st[1] + p.st[2] + p.st[3]) / 4);
+        const avg = calcPlayerOvr(p.pos, p.st);
         if (avg > p.ovr && p.ovr < p.pot) {
           p.ovr += 1;
+          p.val = calcPlayerValue(p.ovr, p.age, p.pot);
+          p.sal = calcPlayerWage(p.ovr);
           if (idx < 16 || isFocus) notes.push(`${p.n} progresse (OVR ${p.ovr})`);
         }
       }
@@ -566,8 +589,8 @@ export async function recordCareerMatchResult({
     if (myG === opG) {
       const myGkOvr = userClub.roster[0]?.st?.[4] || userClub.roster[0]?.ovr || 68;
       const oppGkOvr = oppClub?.roster?.[0]?.st?.[4] || oppClub?.roster?.[0]?.ovr || 68;
-      const myAttOvr = userClub.roster[9]?.st?.[1] || userClub.roster[9]?.ovr || 68;
-      const oppAttOvr = oppClub?.roster?.[9]?.st?.[1] || oppClub?.roster?.[9]?.ovr || 68;
+      const myAttOvr = userClub.roster[9]?.st?.[2] || userClub.roster[9]?.ovr || 68;
+  const oppAttOvr = oppClub?.roster?.[9]?.st?.[2] || oppClub?.roster?.[9]?.ovr || 68;
       const so = {
         comp,
         homeId,
@@ -774,7 +797,17 @@ export function toEngineTeamPayload(club) {
     role: isBench ? 'SUB' : p.pos,
     naturalRole: p.pos,
     fit: p.fit ?? 100,
-    stats: { pace: p.st[0], shooting: p.st[1], passing: p.st[2], defending: p.st[3], gk: p.st[4] },
+    stats: {
+  speed: p.st[0],
+  strength: p.st[1],
+  offense: p.st[2],
+  defense: p.st[3],
+  gk: p.st[4],
+  pace: p.st[0],
+  shooting: p.st[2],
+  passing: p.st[2],
+  defending: p.st[3],
+},
     _idx: i,
   });
   return {
