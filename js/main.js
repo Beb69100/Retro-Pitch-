@@ -9,6 +9,7 @@ import { initPWA } from './pwa.js';
 import { initCareerUI, openCareerScreen, returnToCareerFromMatch } from './career/ui.js';
 import { recordCareerMatchResult } from './career/state.js';
 import { WEATHER_TYPES, COUNTRIES, COUNTRY_ORDER, NAME_POOLS, getAllClubsFlat } from './data/countries.js';
+import { computeTactics, resetTacticsAI } from './tacticsAI.js';
 
 /* =========================================================================
    PARAMÈTRES UTILISATEUR & PWA
@@ -1174,6 +1175,7 @@ function startFreeKick(fx, fy, fouledPlayer) {
 
 function startWave(isKickOff = false) {
   game.wave += 1; game.waveTime = 0; game.gkDiveY = 0; game.homeGkDiveY = 0;
+  resetTacticsAI();
   game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.looseTimer = 0;
   game.ball.trail = []; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE';
   game.ball.passerId = null; game.ball.targetPlayerId = null; game.ball.isOneTwoPass = false;
@@ -2397,8 +2399,6 @@ function step(dt) {
   // En attente d'engagement ou du premier toucher d'une vague : tout reste figé
   if (game.kickOffWaiting || game.waveWaiting) return;
 
-  // En attente d'engagement ou du premier toucher d'une vague : tout reste figé
-  if (game.kickOffWaiting || game.waveWaiting) return;
 
   if (!game.tuto.active) {
     game.elapsed += dt;
@@ -2861,28 +2861,6 @@ function step(dt) {
   if (!game.tuto.active && game.waveTime >= game.waveMax && game.ball.ownerTeam === 'home') simDefense('Fin de possession');
 }
 
-function computeSlingshotAim(sl) {
-  const owner = game.home.find((m) => m.id === game.ball.ownerId);
-  if (!owner || !sl || sl.cancelled) return null;
-  const pullDist = Math.hypot(sl.dx, sl.dy);
-  if (pullDist < 16) return null;
-
-  const p0 = toScreen(owner.x, owner.y);
-  const gain = 1.65;
-  const raw = toCanon(p0.sx - sl.dx * gain, p0.sy - sl.dy * gain);
-  const vx = raw.x - owner.x, vy = raw.y - owner.y;
-
-  const minX = -HALF_L + 2, maxX = HALF_L - 2.2;
-  const minY = -HALF_W + 1.5, maxY = HALF_W - 1.5;
-  let t = 1;
-  if (vx > 0 && owner.x + vx * t > maxX) t = Math.min(t, (maxX - owner.x) / vx);
-  if (vx < 0 && owner.x + vx * t < minX) t = Math.min(t, (minX - owner.x) / vx);
-  if (vy > 0 && owner.y + vy * t > maxY) t = Math.min(t, (maxY - owner.y) / vy);
-  if (vy < 0 && owner.y + vy * t < minY) t = Math.min(t, (minY - owner.y) / vy);
-  t = clamp(t, 0, 1);
-
-  return { x: owner.x + vx * t, y: owner.y + vy * t };
-}
 
 function drawGoalCage(isTop) {
   const xSign = isTop ? 1 : -1;
@@ -3623,7 +3601,6 @@ function renderTeamPicker() {
 initTeamPickerControls();
 renderTeamPicker();
 
-renderTeamPicker();
 syncHudControls();
 syncSettingsUi();
 
