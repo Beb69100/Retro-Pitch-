@@ -2482,8 +2482,72 @@ function step(dt) {
     if (!game.away[0].hidden) stepGoalkeeper(game.away[0], dt, owner);
   } else {
     game.waveTime += dt;
-    const homeStrat = STRATEGIES[game.homeStratIdx], awayStrat = STRATEGIES[game.awayStratIdx], offsideLineX = computeOffsideLineX();
+    const homeStrat = STRATEGIES[game.homeStratIdx];
+    const awayStrat = STRATEGIES[game.awayStratIdx];
+    const offsideLineX = computeOffsideLineX();
     const carrierInBox = Boolean(owner && owner.x > HALF_L - 17 && Math.abs(owner.y) < 18.5);
+
+    const homeInputs = game.home.map((p, idx) => {
+      const [bx, by] = getFormationPoint(game.homeFormation, idx, false);
+      return {
+        id: p.id, index: idx, isGK: idx === 0, hidden: p.hidden,
+        x: p.x, y: p.y, vx: p.vx, vy: p.vy, baseX: bx, baseY: by,
+        sprintHeld: p.sprintHeld,
+      };
+    });
+    const awayInputs = game.away.map((p, idx) => {
+      const [bx, by] = getFormationPoint(game.awayFormation, idx, true);
+      return {
+        id: p.id, index: idx, isGK: idx === 0, hidden: p.hidden,
+        x: p.x, y: p.y, vx: p.vx, vy: p.vy, baseX: -bx, baseY: by,
+        sprintHeld: false,
+      };
+    });
+
+    const homeRefCarrierId = owner ? owner.id : (activeChaser ? activeChaser.id : null);
+    const aiHome = computeTactics({
+      team: 'home',
+      formationId: game.homeFormation,
+      oppFormationId: game.awayFormation,
+      players: homeInputs,
+      opponents: awayInputs,
+      ball: {
+        x: game.ball.x, y: game.ball.y,
+        ownerId: homeRefCarrierId,
+        ownerTeam: homeRefCarrierId ? 'home' : null,
+        mode: game.ball.mode,
+        isFlying: isBallFlying,
+        isLoose: isBallLoose,
+        targetX: game.ball.targetX, targetY: game.ball.targetY,
+      },
+      strat: homeStrat,
+      offsideLineX,
+      fieldHalfL: HALF_L,
+      fieldHalfW: HALF_W,
+      dt,
+    });
+
+    const aiAway = computeTactics({
+      team: 'away',
+      formationId: game.awayFormation,
+      oppFormationId: game.homeFormation,
+      players: awayInputs,
+      opponents: homeInputs,
+      ball: {
+        x: game.ball.x, y: game.ball.y,
+        ownerId: owner ? owner.id : null,
+        ownerTeam: owner ? 'home' : null,
+        mode: game.ball.mode,
+        isFlying: isBallFlying,
+        isLoose: isBallLoose,
+        targetX: game.ball.targetX, targetY: game.ball.targetY,
+      },
+      strat: awayStrat,
+      offsideLineX,
+      fieldHalfL: HALF_L,
+      fieldHalfW: HALF_W,
+      dt,
+    });
 
     game.home.forEach((p, i) => {
       if (p.hidden) return;
@@ -2501,7 +2565,7 @@ function step(dt) {
       if (owner && p.id === owner.id) {
         p.boxTimer = carrierInBox ? (p.boxTimer + dt) : Math.max(0, p.boxTimer - dt * 2);
         if (!p.stopped || p.sprintHeld) {
-          const sp = p.sprintHeld ? 1.58 : 1.0;
+          const sp = p.sprintHeld ? 1.54 : 1.0;
           const paceMult = clamp(0.90 + ((p.stats?.pace || 75) - 70) * 0.0045, 0.85, 1.06);
           const stamMult = p.stamina < 55 ? 0.78 + (p.stamina / 55) * 0.22 : 1.0;
           const adaptMult = (game.careerMeta?.home?.adaptLeft > 0) ? 0.93 : 1.0;
@@ -2537,32 +2601,39 @@ function step(dt) {
         return;
       }
 
- const [bx, by] = getFormationPoint(game.homeFormation, i, false);
-      if (p.callRunTimer > 0 && i > 0) p.runOffsetX = clamp(p.runOffsetX + 18 * dt, -4, 26);
-      else if (i >= 7 && owner) {
-        let closest = null, minD = Infinity;
-        for (const o of game.away) { if (o.hidden || o.role === 'GK') continue; const d = distPt(p.x, p.y, o.x, o.y); if (d < minD) { minD = d; closest = o; } }
-        if (closest && minD < 11) { p.runOffsetY = clamp(p.runOffsetY + (p.y >= closest.y ? 1 : -1) * 14 * dt, -14, 14); p.runOffsetX = clamp(p.runOffsetX + Math.sin(game.waveTime * 2.2 + i) * 6 * dt, -6, 12); }
-        else { p.runOffsetX += (6 - p.runOffsetX) * dt * 1.4; p.runOffsetY *= (1 - dt * 1.2); }
+      if (i === 0) {
+        const [bx] = getFormationPoint(game.homeFormation, 0, false);
+        const ty = clamp(game.ball.y * 0.25, -4, 4);
+        p.x += (bx - p.x) * Math.min(1, dt * 3.1);
+        p.y += (ty - p.y) * Math.min(1, dt * 3.1);
+        updatePlayerMotion(p, prevX, prevY, dt);
+        return;
       }
-      let tx = i === 0 ? bx : clamp(bx + game.ball.x * 0.34 + homeStrat.lineShift * 0.4 + p.runOffsetX, -44, 47);
-      if (i >= 7 || p.callRunTimer > 0) tx = Math.min(tx, offsideLineX - 1.2);
-      let ty = i === 0 ? clamp(game.ball.y * 0.25, -4, 4) : clamp(by + game.ball.y * 0.28 + p.runOffsetY, -31, 31);
-      if (owner && owner.x > 30 && Math.abs(owner.y) > 14 && i >= 5 && i <= 7) {
-        tx = clamp(owner.x - 11, 22, 34);
-        ty = clamp(Math.sign(owner.y) * 5, -10, 10);
-      }
-      p.x += (tx - p.x) * Math.min(1, dt * (p.callRunTimer > 0 ? 4.6 : 3.1));
-      p.y += (ty - p.y) * Math.min(1, dt * (p.callRunTimer > 0 ? 4.6 : 3.1));
-      updatePlayerMotion(p, prevX, prevY, dt);
-      if (i > 0) p.stamina = clamp(p.stamina - 0.35 * dt, 20, 100);
-    });
 
-    const rankedDef = game.away
-      .map((p, i) => ({ i, d: (i === 0 || p.hidden || p.fallTimer > 0) ? Infinity : distPt(p.x, p.y, game.ball.x, game.ball.y) }))
-      .sort((a, b) => a.d - b.d);
-    const presser1 = rankedDef[0]?.i ?? 9;
-    const presser2 = rankedDef[1]?.i ?? 2;
+      const ai = aiHome[p.id];
+      const paceMult = clamp(0.90 + ((p.stats?.pace || 75) - 70) * 0.0045, 0.85, 1.06);
+      const stamMult = p.stamina < 55 ? 0.78 + (p.stamina / 55) * 0.22 : 1.0;
+      const adaptMult = (game.careerMeta?.home?.adaptLeft > 0) ? 0.93 : 1.0;
+
+      if (p.callRunTimer > 0) {
+        const tx = clamp(Math.min(p.x + 16, offsideLineX - 1.2), -44, 47.5);
+        const dx = tx - p.x;
+        if (dx > 0.25) p.x = clamp(p.x + 13.8 * paceMult * stamMult * adaptMult * dt, -44, offsideLineX - 1.2);
+      } else if (ai) {
+        const dx = ai.x - p.x, dy = ai.y - p.y, d = Math.hypot(dx, dy);
+        if (d > 0.45) {
+          const maxSpd = 11.4 * paceMult * stamMult * adaptMult * ai.speedMult;
+          const targetSpd = d < 3.0 ? maxSpd * (d / 3.0) : maxSpd;
+          const accel = ai.state === 'RUN' ? 9.0 : 6.5;
+          const steerX = p.vx + ((dx / d) * targetSpd - p.vx) * Math.min(1, dt * accel);
+          const steerY = p.vy + ((dy / d) * targetSpd - p.vy) * Math.min(1, dt * accel);
+          p.x = clamp(p.x + steerX * dt, -44, Math.min(47.5, offsideLineX - 1.2));
+          p.y = clamp(p.y + steerY * dt, -HALF_W + 2, HALF_W - 2);
+        }
+      }
+      updatePlayerMotion(p, prevX, prevY, dt);
+      p.stamina = clamp(p.stamina - (ai?.state === 'RUN' ? 0.50 : 0.32) * dt, 20, 100);
+    });
 
     for (let i = 0; i < game.away.length; i++) {
       const p = game.away[i];
@@ -2585,32 +2656,41 @@ function step(dt) {
         updatePlayerMotion(p, prevX, prevY, dt);
         continue;
       }
-      const [bx, by] = getFormationPoint(game.awayFormation, i, true), mirrorRow = -bx;
-      const distToBall = distPt(p.x, p.y, game.ball.x, game.ball.y);
-      const boxCollapse = carrierInBox && (i === presser1 || i === presser2);
-      const dangerZone = game.ball.x > 16 || distToBall < 13.5;
-      const normalPress = (isBallLoose || awayStrat.press >= 0.65 || dangerZone) && i === presser1;
-      if (boxCollapse || normalPress) {
-        const dx = game.ball.x - p.x, dy = game.ball.y - p.y, d = Math.max(0.01, Math.hypot(dx, dy));
-        const defMult = clamp(0.90 + ((p.stats?.defending || 75) - 70) * 0.0045, 0.85, 1.06);
-        const spd = (boxCollapse ? 11.2 : (isBallLoose ? 11.0 : 8.2 + Math.min(1.0, awayStrat.press) * 2.8)) * defMult;
-        const steerX = p.vx + ((dx / d) * spd - p.vx) * Math.min(1, dt * 6.5);
-        const steerY = p.vy + ((dy / d) * spd - p.vy) * Math.min(1, dt * 6.5);
+
+      const ai = aiAway[p.id];
+      const defMult = clamp(0.90 + ((p.stats?.defending || 75) - 70) * 0.0045, 0.85, 1.06);
+      const ballDx = game.ball.x - p.x, ballDy = game.ball.y - p.y;
+      const dBall = Math.max(0.01, Math.hypot(ballDx, ballDy));
+
+      if (ai && ai.shouldPress) {
+        const tgtX = dBall < 4.5 ? game.ball.x : ai.x;
+        const tgtY = dBall < 4.5 ? game.ball.y : ai.y;
+        const dx = tgtX - p.x, dy = tgtY - p.y, d = Math.max(0.01, Math.hypot(dx, dy));
+        const spd = (ai.boxCollapse ? 11.4 : (isBallLoose ? 11.2 : 8.6 + Math.min(1.1, awayStrat.press) * 2.6)) * defMult;
+        const steerX = p.vx + ((dx / d) * spd - p.vx) * Math.min(1, dt * 7.2);
+        const steerY = p.vy + ((dy / d) * spd - p.vy) * Math.min(1, dt * 7.2);
         p.x = clamp(p.x + steerX * dt, -32, HALF_L - 2.2);
         p.y = clamp(p.y + steerY * dt, -HALF_W + 2, HALF_W - 2);
-        const canTackle = owner && (boxCollapse || owner.graceTimer <= 0) && owner.dribbleBoost <= 0 && (d < 3.4 || !owner.sprintHeld);
-        if (d < (boxCollapse ? 5.2 : 4.6) && canTackle) {
+        const canTackle = owner && (ai.boxCollapse || owner.graceTimer <= 0) && owner.dribbleBoost <= 0 && (dBall < 3.4 || !owner.sprintHeld);
+        if (dBall < (ai.boxCollapse ? 5.2 : 4.6) && canTackle) {
           sfx.tackle(); spawnParticles(p.x, p.y, 5);
-          p.tackleTimer = 0.36; p.tackleDirX = dx / d; p.tackleDirY = dy / d;
-      }
-      } else {
-        p.x += (clamp(mirrorRow - awayStrat.lineShift + (game.ball.x - 10) * 0.35, -24, 46) - p.x) * Math.min(1, dt * 2.6);
-        p.y += (clamp(by + game.ball.y * 0.42, -30, 30) - p.y) * Math.min(1, dt * 2.6);
+          p.tackleTimer = 0.36; p.tackleDirX = ballDx / dBall; p.tackleDirY = ballDy / dBall;
+        }
+      } else if (ai) {
+        const dx = ai.x - p.x, dy = ai.y - p.y, d = Math.hypot(dx, dy);
+        if (d > 0.45) {
+          const maxSpd = 10.8 * defMult * ai.speedMult;
+          const targetSpd = d < 2.8 ? maxSpd * (d / 2.8) : maxSpd;
+          const accel = ai.state === 'RUN' ? 9.0 : 6.0;
+          const steerX = p.vx + ((dx / d) * targetSpd - p.vx) * Math.min(1, dt * accel);
+          const steerY = p.vy + ((dy / d) * targetSpd - p.vy) * Math.min(1, dt * accel);
+          p.x = clamp(p.x + steerX * dt, -32, HALF_L - 2.2);
+          p.y = clamp(p.y + steerY * dt, -HALF_W + 2, HALF_W - 2);
+        }
       }
       updatePlayerMotion(p, prevX, prevY, dt);
     }
     resolvePlayerCollisions();
-  }
 
   if (owner) {
     const runFactor = clamp(owner.speed / 10, 0, 1);
