@@ -772,6 +772,7 @@ export function toEngineTeamPayload(club) {
     num: p.num,
     ovr: p.ovr,
     role: isBench ? 'SUB' : p.pos,
+    naturalRole: p.pos,
     fit: p.fit ?? 100,
     stats: { pace: p.st[0], shooting: p.st[1], passing: p.st[2], defending: p.st[3], gk: p.st[4] },
     _idx: i,
