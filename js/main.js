@@ -701,40 +701,38 @@ function getCameraTarget() {
     return { x: 0, y: 0, scale: fullScale };
   }
 
-  let targetSpanY = 50;
-  let pinTop = true;
+  let targetSpanY = 73;
+  let pinTop = false;
   let pinBottom = false;
-  let desiredX = 0;
-  let desiredY = game.ball.y * 0.55;
+  let desiredX = game.ball.x + 18;
+  let desiredY = 0;
 
   if (game.tuto.active) {
     const curStep = TUTO_STEPS[game.tuto.stepIdx]?.id;
     if (curStep === 'SHOT') {
-      targetSpanY = 40;
+      targetSpanY = 42;
+      pinTop = true;
       desiredY = 0;
     } else {
-      targetSpanY = 46;
-      pinTop = false;
+      targetSpanY = 58;
       desiredX = game.ball.x + 8;
-      desiredY = game.ball.y * 0.45;
+      desiredY = game.ball.y * 0.35;
     }
   } else if (game.state === 'SIM_DEFENSE') {
-    targetSpanY = 48;
-    pinTop = false;
+    targetSpanY = 73;
     pinBottom = true;
-    desiredY = game.ball.y * 0.5;
+    desiredY = 0;
   } else if (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY') {
-    targetSpanY = 38;
+    targetSpanY = 44;
+    pinTop = true;
     desiredY = 0;
   } else if (game.state === 'SET_PIECE' && game.setPieceType === 'FREE_KICK') {
-    targetSpanY = 44;
-    desiredY = game.ball.y * 0.45;
-  } else {
-    const zone = clamp((game.ball.x - 4) / 28, 0, 1);
-    targetSpanY = 50 - zone * 8;
+    targetSpanY = 68;
+    pinTop = true;
+    desiredY = game.ball.y * 0.15;
   }
 
-  // Échelle strictement 1:1 (zéro étirement horizontal/vertical)
+  // Échelle strictement 1:1 : 73 m affiche toute la largeur (68 m) + les deux lignes de touche
   const minSpanX = targetSpanY * 1.15;
   const scale = Math.min(f.fw / targetSpanY, f.fh / minSpanX);
   const spanX = f.fh / scale;
