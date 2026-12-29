@@ -898,7 +898,7 @@ function setupTutoDrill(stepIdx) {
   game.ball.passerId = null; game.ball.targetPlayerId = null; game.ball.isOneTwoPass = false;
   game.pendingStopReport = null; game.slingshot = null; game.shotPreview = null; game.goalPause = 0;
   game.activePointers.clear();
-  pendingSetPiece: null, pendingLoss: null, inputLockTimer: 0,
+  game.pendingSetPiece = null; game.pendingLoss = null; game.inputLockTimer = 0;
   document.getElementById('goalFlash').classList.remove('show');
 
   // Masquer tous les joueurs et ne réafficher que les acteurs de l'étape
