@@ -85,6 +85,42 @@ function inferRole(p, formationId, halfW) {
 }
 
 /**
+ * Écarte un point cible pour éviter qu'un joueur hors pressing ne vienne former
+ * un mur autour du ballon ou du presseur.
+ */
+function enforcePointClearance(tx, ty, refX, refY, minDist, preferredSideY, halfL, halfW) {
+  const dx = tx - refX;
+  const dy = ty - refY;
+  const d = Math.hypot(dx, dy);
+  if (d >= minDist) return { x: tx, y: ty };
+
+  let nx = dx;
+  let ny = dy;
+  if (d < 0.25) {
+    nx = -0.35;
+    ny = preferredSideY >= 0 ? 0.94 : -0.94;
+  } else {
+    nx /= d;
+    ny /= d;
+  }
+
+  let rx = refX + nx * minDist;
+  let ry = refY + ny * minDist;
+
+  if (ry > halfW - 2.2 || ry < -halfW + 2.2) {
+    ry = clamp(ry, -halfW + 2.2, halfW - 2.2);
+    const remY = ry - refY;
+    const remX = Math.sqrt(Math.max(0, minDist * minDist - remY * remY));
+    rx = refX + (nx >= 0 ? remX : -remX);
+  }
+
+  return {
+    x: clamp(rx, -halfL + 2.5, halfL - 2.5),
+    y: clamp(ry, -halfW + 2.0, halfW - 2.0),
+  };
+}
+
+/**
  * Évalue l'ouverture de la ligne de passe [carrier -> (tx, ty)]
  * avec le cône d'ombre de chaque adversaire (0 = bouchée, 1 = ouverte).
  */
@@ -149,7 +185,7 @@ function scoreAttackCandidate(pt, ctx) {
     if (d < 8.0) score -= (8.0 - d) * 6.5;
   }
 
-  // 4. Distance jouable depuis le porteur (zone de confort sous pression : 7.5 à 18 m)
+  // 4. Distance jouable depuis le porteur (zone de confort sous pression : 7 à 18 m)
   const dCarrier = dist(carrier.x, carrier.y, x, y);
   if (dCarrier < 6.0) score -= (6.0 - dCarrier) * 5.0;
   if (dCarrier > 30.0) score -= (dCarrier - 30.0) * 1.35;
@@ -157,7 +193,7 @@ function scoreAttackCandidate(pt, ctx) {
     score += 9.0;
   }
 
-  // 5. Valeur de progression (fortement réduite sous pression pour privilégier la sortie propre)
+  // 5. Valeur de progression (fortement réduite sous pression)
   if (preferForward) {
     const fwdWeight = carrierUnderPressure ? 0.22 : 0.62;
     score += clamp((x - carrier.x) * fwdWeight, -6.0, 12.0);
@@ -224,7 +260,6 @@ function pickBestCandidate(candidates, ctx, mem) {
 function applyOffensiveDynamics(results, players, opponents, ball, carrier, offsideCap, strat, mem, halfL, halfW) {
   const allocated = [{ id: carrier.id, x: carrier.x, y: carrier.y }];
 
-  // Détection anticipée de la pression : réagir AVANT que le défenseur n'arrive au contact
   const carrierUnderPressure = opponents.some(
     (o) => o.role !== 'GK' && dist(o.x, o.y, carrier.x, carrier.y) < 10.5 && o.x >= carrier.x - 4.0
   );
@@ -241,7 +276,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
   const carrierIsMid = carrier.role === 'CM' || carrier.role === 'CAM';
   const carrierAdvancing = carrier.vx > 0.25 || carrier.x > -18.0 || Boolean(carrier.sprintHeld);
 
-  // Priorité offensive : ST -> W -> CAM -> CM -> CDM -> FB -> CB
   const ordered = players
     .slice()
     .sort((a, b) => (ATTACK_PRIORITY[a.role] || 5) - (ATTACK_PRIORITY[b.role] || 5));
@@ -250,7 +284,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
     const p = ordered[i];
     if (p.role === 'GK' || p.id === carrier.id) continue;
 
-    // Côté déterminé par l'ancre de formation (jamais par la position instantanée)
     const anchorSide = Math.abs(p.baseY) < 2.0 ? -ballSideSign : (p.baseY >= 0 ? 1 : -1);
     const sameSideAsBall = anchorSide === ballSideSign;
     let candidates = [{ x: p.baseX, y: p.baseY }];
@@ -259,7 +292,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
 
     if (p.role === 'CM' || p.role === 'CAM') {
       if (carrierUnderPressure && sameSideAsBall && p.role === 'CM') {
-        // Relais court et latéral garanti pour casser le pressing (évite de fuir droit devant)
         candidates = [
           { x: carrier.x + 3.5, y: clamp(carrier.y + anchorSide * 10.5, -halfW + 6, halfW - 6) },
           { x: carrier.x + 0.5, y: clamp(carrier.y + anchorSide * 12.5, -halfW + 5, halfW - 5) },
@@ -310,7 +342,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
 
       if (isBallSide) {
         if (carrierUnderPressure || dCarrier > 21.0) {
-          // Décrochage franc le long de l'aile / demi-espace pour offrir une soupape immédiate
           candidates = [
             { x: carrier.x + 6.5, y: wingSide * (halfW * 0.68) },
             { x: carrier.x + 3.5, y: wingSide * (halfW * 0.78) },
@@ -320,7 +351,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
           preferForward = false;
           state = 'SUPPORT';
         } else {
-          // Appel diagonal sans se coller aveuglément à la ligne de hors-jeu dès le milieu
           const runX = Math.min(offsideCap - 1.5, carrier.x + 14.5);
           candidates = [
             { x: runX, y: wingSide * (halfW * 0.66) },
@@ -330,7 +360,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
           state = 'RUN';
         }
       } else {
-        // Côté faible : garde la largeur puis plonge au second poteau dans les 30 derniers mètres
         const finalThird = ball.x > halfL * 0.30;
         const targetX = finalThird
           ? Math.min(offsideCap, ball.x + 9.0)
@@ -369,7 +398,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       const side = p.baseY < 0 ? -1 : 1;
       const isBallSide = side === ballSideSign;
 
-      // Filet de sécurité 8v8/9v9 : si aucun CB n'est aligné, les latéraux resserrent en charnière
       if (myCBCount === 0) {
         preferForward = false;
         const backX = clamp(ball.x - (isBallSide ? 9.0 : 12.5) + lineShift * 0.5, -halfL + 11.0, 6.0);
@@ -427,9 +455,16 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
   const myCBCount = fieldPlayers.filter((p) => p.role === 'CB').length;
   const pressLevel = clamp(strat.press == null ? 0.65 : strat.press, 0.25, 1.35);
   const lineShift = clamp(strat.lineShift || 0, -14.0, 22.0);
-  const inBox = ball.x < -halfL + 17.5 && Math.abs(ball.y) < 18.5;
 
-  // Changement de porteur : temps d'ajustement défensif + déclencheur éventuel sur passe latérale
+  // Zones défensives (repère canonique : -52.5 = notre but, +52.5 = but adverse)
+  const inBox = ball.x < -halfL + 17.5 && Math.abs(ball.y) < 18.5;
+  const isHighZone = ball.x > 10.0;
+  const isLowZone = ball.x < -18.0;
+  const isMidZone = !isHighZone && !isLowZone;
+  const isWide = Math.abs(ball.y) > (isLowZone ? 16.0 : 18.0);
+  const ballSide = ball.y >= 0 ? 1 : -1;
+
+  // Changement de porteur : temps d'ajustement + déclencheur de passe latérale
   if (oppCarrier) {
     if (
       mem.lastOppCarrierId &&
@@ -439,8 +474,8 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
       mem.pressCooldown = Math.max(mem.pressCooldown, inBox ? 0.15 : 0.55);
       const dx = Math.abs(oppCarrier.x - mem.lastOppCarrierX);
       const dy = Math.abs(oppCarrier.y - mem.lastOppCarrierY);
-      if (ball.x < 14.0 && dx < 9.0 && dy > 7.5) {
-        mem.lateralTriggerTimer = 1.5;
+      if (ball.x < 8.0 && pressLevel >= 0.45 && dx < 9.0 && dy > 7.5) {
+        mem.lateralTriggerTimer = 1.4;
       }
     }
     mem.lastOppCarrierId = oppCarrier.id;
@@ -477,10 +512,10 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
     }
   }
 
-  // Zones de déclenchement fidèles à la stratégie (LOW_BLOCK ne presse plus au rond central)
-  const nearTouchline = Math.abs(ball.y) > halfW * 0.68 && ball.x < 14.0;
-  const carrierAdvancing = Boolean(oppCarrier && oppCarrier.vx < -0.8 && ball.x < 10.0 && pressLevel >= 0.55);
-  const pressZoneX = -18.0 + pressLevel * 32.0;
+  // Activation du pressing selon la stratégie (LOW_BLOCK ne presse que dans sa moitié)
+  const nearTouchline = Math.abs(ball.y) > halfW * 0.68 && ball.x < (pressLevel >= 0.65 ? 16.0 : 4.0);
+  const carrierAdvancing = Boolean(oppCarrier && oppCarrier.vx < -0.8 && ball.x < 8.0 && pressLevel >= 0.55);
+  const pressZoneX = -16.0 + pressLevel * 32.0;
   const pressActive =
     inBox ||
     ball.isLoose ||
@@ -489,7 +524,7 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
     mem.lateralTriggerTimer > 0 ||
     carrierAdvancing;
 
-  // 1. Sélection du PRESSEUR (priorité aux CM/CDM au milieu pour garder la défense en place)
+  // 1. Sélection du PRESSEUR UNIQUE par zone et par couloir (relais propre)
   let presser = null;
   let bestPressScore = Infinity;
   const pressCandidates = fieldPlayers.filter((p) => p.id !== aerialChaserId);
@@ -498,19 +533,45 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
   for (let i = 0; i < pressCandidates.length; i++) {
     const p = pressCandidates[i];
     const d = dist(p.x, p.y, ball.x, ball.y);
+    const pSide = Math.abs(p.baseY) < 2.0 ? 0 : (p.baseY >= 0 ? 1 : -1);
+    const wrongSide = isWide && pSide !== 0 && pSide !== ballSide;
     let roleBonus = 0;
 
-    if (!inBox && ball.x > -24.0 && ball.x < 22.0) {
-      if (p.role === 'CM' || p.role === 'CDM' || p.role === 'CAM') roleBonus = -8.5;
-      else if (p.role === 'CB') roleBonus = 11.0;
-      else if (p.role === 'ST') roleBonus = 2.0;
-    }
-    if (!inBox && Math.abs(ball.y) > halfW * 0.54) {
-      if (p.role === 'FB' || p.role === 'W') roleBonus -= 5.0;
-      else if (p.role === 'CB') roleBonus += 5.0;
-    }
-    if (ball.x <= -24.0 && !inBox && (p.role === 'CB' || p.role === 'FB' || p.role === 'CDM')) {
-      roleBonus -= 3.0;
+    if (!inBox) {
+      if (isHighZone) {
+        if (isWide && p.role === 'W' && !wrongSide) roleBonus = -7.0;
+        else if (p.role === 'ST' || p.role === 'CAM') roleBonus = -9.0;
+        else if (p.role === 'CM' || p.role === 'CDM') roleBonus = 16.0;
+        else if (p.role === 'CB' || p.role === 'FB') roleBonus = 24.0;
+        if (wrongSide) roleBonus += 9.0;
+      } else if (isMidZone) {
+        if (isWide) {
+          if ((p.role === 'W' || p.role === 'FB') && !wrongSide) roleBonus = -8.5;
+          else if (p.role === 'CM' || p.role === 'CDM') roleBonus = wrongSide ? 9.0 : 1.0;
+          else if (p.role === 'ST') roleBonus = 12.0;
+          else if (p.role === 'CB') roleBonus = 15.0;
+          if (wrongSide) roleBonus += 8.0;
+        } else {
+          if (p.role === 'CM' || p.role === 'CDM' || p.role === 'CAM') roleBonus = -9.5;
+          else if (p.role === 'ST') roleBonus = 11.5;
+          else if (p.role === 'W') roleBonus = 6.0;
+          else if (p.role === 'CB' || p.role === 'FB') roleBonus = 14.0;
+          if (pSide !== 0 && pSide !== ballSide && Math.abs(ball.y) > 8.0) roleBonus += 5.0;
+        }
+      } else {
+        if (isWide) {
+          if (p.role === 'FB' && !wrongSide) roleBonus = -9.5;
+          else if (p.role === 'W' && !wrongSide) roleBonus = -4.5;
+          else if (p.role === 'CB') roleBonus = 10.0;
+          else if (p.role === 'ST') roleBonus = 20.0;
+          if (wrongSide) roleBonus += 10.0;
+        } else {
+          if (p.role === 'CDM' || p.role === 'CM') roleBonus = -7.5;
+          else if (p.role === 'CB') roleBonus = ball.x < -27.0 ? -3.0 : 7.0;
+          else if (p.role === 'FB') roleBonus = 5.0;
+          else if (p.role === 'ST' || p.role === 'W') roleBonus = 18.0;
+        }
+      }
     }
 
     const score = d + roleBonus;
@@ -531,15 +592,22 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
     mem.pressUntil = mem.time + PRESS_LOCK_SECONDS;
   }
 
-  // 2. Sélection de la COUVERTURE (marque le receveur/espace plutôt que coller le porteur)
-  const dangerousReceivers = opponents
-    .filter((o) => o.role !== 'GK' && (!oppCarrier || o.id !== oppCarrier.id))
-    .map((o) => {
-      const dBall = dist(o.x, o.y, ball.x, ball.y);
-      const threat = (35.0 - Math.min(dBall, 35.0)) + (-o.x * 0.42);
-      return { o, threat };
-    })
-    .sort((a, b) => b.threat - a.threat);
+  // 2. Sélection de la COUVERTURE (coupe une vraie ligne de passe >= 6.5 m du porteur)
+  const useCover = pressActive && (inBox || pressLevel >= 0.45);
+  const dangerousReceivers = useCover
+    ? opponents
+      .filter((o) => {
+        if (o.role === 'GK' || (oppCarrier && o.id === oppCarrier.id)) return false;
+        const dBall = dist(o.x, o.y, ball.x, ball.y);
+        return inBox ? dBall <= 24.0 : (dBall >= 6.5 && dBall <= 28.0);
+      })
+      .map((o) => {
+        const dBall = dist(o.x, o.y, ball.x, ball.y);
+        const threat = (35.0 - Math.min(dBall, 35.0)) + (-o.x * 0.42);
+        return { o, threat };
+      })
+      .sort((a, b) => b.threat - a.threat)
+    : [];
 
   const primaryThreat = dangerousReceivers[0] ? dangerousReceivers[0].o : null;
   let coverPlayer = null;
@@ -548,24 +616,27 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
     coverPlayer = coverCandidates
       .slice()
       .sort((a, b) => dist(a.x, a.y, ball.x, ball.y) - dist(b.x, b.y, ball.x, ball.y))[0];
-  } else if (primaryThreat && coverCandidates.length) {
-    const screenX = ball.x * 0.35 + primaryThreat.x * 0.65 - 2.2;
-    const screenY = ball.y * 0.35 + primaryThreat.y * 0.65;
-    const coverDistById = new Map();
-    let bestCoverDist = Infinity;
+  } else if (useCover && primaryThreat && coverCandidates.length) {
+    const screenX = ball.x * 0.30 + primaryThreat.x * 0.70 - 2.0;
+    const screenY = ball.y * 0.30 + primaryThreat.y * 0.70;
+    const coverScoreById = new Map();
+    let bestCoverScore = Infinity;
 
     for (let i = 0; i < coverCandidates.length; i++) {
       const p = coverCandidates[i];
       const d = dist(p.x, p.y, screenX, screenY);
-      coverDistById.set(p.id, d);
-      if (d < bestCoverDist) {
-        bestCoverDist = d;
+      const cbPenalty = (!inBox && !isLowZone && p.role === 'CB') ? 14.0 : 0;
+      const stPenalty = (isLowZone && p.role === 'ST') ? 14.0 : 0;
+      const score = d + cbPenalty + stPenalty;
+      coverScoreById.set(p.id, score);
+      if (score < bestCoverScore) {
+        bestCoverScore = score;
         coverPlayer = p;
       }
     }
 
-    if (mem.coverId && mem.coverUntil > mem.time && coverDistById.has(mem.coverId)) {
-      if (coverDistById.get(mem.coverId) < bestCoverDist + 4.5) {
+    if (mem.coverId && mem.coverUntil > mem.time && coverScoreById.has(mem.coverId)) {
+      if (coverScoreById.get(mem.coverId) < bestCoverScore + 4.5) {
         coverPlayer = coverCandidates.find((p) => p.id === mem.coverId) || coverPlayer;
       }
     }
@@ -575,63 +646,80 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
     }
   }
 
-  // 3. Hauteur de bloc et espacement réaliste (14-15 m entre les lignes)
-  const rawDefLineX = ball.x * 0.42 - 28.5 + pressLevel * 6.0 + lineShift * 0.30;
+  // 3. Hauteur de bloc et conservation de la largeur (évite l'entonnoir axial)
+  const rawDefLineX = ball.x * 0.40 - 30.0 + pressLevel * 5.0 + lineShift * 0.28;
   const defLineX = clamp(Math.min(rawDefLineX, Math.max(-halfL + 8.5, ball.x - 6.0)), -halfL + 8.5, -10.0);
-  const midLineX = clamp(defLineX + clamp(15.5 - pressLevel * 1.6, 13.0, 16.0), -halfL + 20.0, 12.0);
-  const blockShiftY = clamp(ball.y * 0.50, -halfW * 0.45, halfW * 0.45);
+  const midLineX = clamp(defLineX + clamp(15.5 - pressLevel * 1.6, 13.0, 16.0), -halfL + 20.0, 10.0);
+  const attLineX = clamp(midLineX + 14.5, -10.0, 26.0);
+  const blockShiftY = clamp(ball.y * 0.36, -halfW * 0.34, halfW * 0.34);
   const oppStrikers = opponents.filter((o) => o.role === 'ST');
+  const holdMinBallDist = inBox
+    ? 4.8
+    : (pressLevel >= 0.85 ? 8.8 : (pressLevel >= 0.45 ? 10.2 : 11.2));
+
+  // Calcul préalable de la cible du presseur pour tenir les coéquipiers à distance
+  let presserTarget = null;
+  if (pressActive && presser) {
+    const dPresser = dist(presser.x, presser.y, ball.x, ball.y);
+    const softContain = isHighZone && pressLevel < 0.75 && !ball.isLoose;
+    const canCloseDown = !softContain && (inBox || ball.isLoose || (mem.pressCooldown <= 0 && dPresser < 17.5));
+    const pushOutY = Math.abs(ball.y) > 3.0 ? -Math.sign(ball.y) * 1.15 : 0;
+    const backOffset = inBox ? 0.75 : (softContain ? 4.2 : (isHighZone ? 2.6 : 2.2));
+    presserTarget = {
+      x: clamp(ball.x - backOffset, -halfL + 3.0, halfL - 4.0),
+      y: clamp(ball.y + pushOutY, -halfW + 1.5, halfW - 1.5),
+      shouldPress: canCloseDown,
+      speedMult: canCloseDown ? clamp(0.82 + Math.min(1.0, pressLevel) * 0.14, 0.82, 0.96) : 0.74,
+    };
+  }
 
   for (let i = 0; i < fieldPlayers.length; i++) {
     const p = fieldPlayers[i];
     if (p.id === aerialChaserId) continue;
 
-    // A. PRESSEUR : cadrage progressif (évite les rushs de 25 m juste après une passe)
-    if (pressActive && presser && p.id === presser.id) {
-      const dPresser = dist(p.x, p.y, ball.x, ball.y);
-      const canCloseDown = inBox || ball.isLoose || (mem.pressCooldown <= 0 && dPresser < 17.5);
-      const pushOutY = Math.abs(ball.y) > 3.0 ? -Math.sign(ball.y) * 1.15 : 0;
-      const backOffset = inBox ? 0.75 : (canCloseDown ? 2.2 : 3.4);
+    // A. PRESSEUR UNIQUE
+    if (presserTarget && presser && p.id === presser.id) {
       results.set(p.id, {
-        x: clamp(ball.x - backOffset, -halfL + 3.0, halfL - 4.0),
-        y: clamp(ball.y + pushOutY, -halfW + 1.5, halfW - 1.5),
+        x: presserTarget.x,
+        y: presserTarget.y,
         role: p.role,
-        state: canCloseDown ? 'PRESS' : 'HOLD',
-        shouldPress: canCloseDown,
+        state: presserTarget.shouldPress ? 'PRESS' : 'HOLD',
+        shouldPress: presserTarget.shouldPress,
         boxCollapse: inBox,
-        speedMult: canCloseDown ? clamp(0.84 + Math.min(1.0, pressLevel) * 0.14, 0.84, 0.98) : 0.72,
+        speedMult: presserTarget.speedMult,
         laneOpen: 0,
       });
       continue;
     }
 
-    // B. COUVERTURE : ferme la profondeur vers le receveur dangereux (sans étouffer le porteur)
-    if (pressActive && coverPlayer && p.id === coverPlayer.id && (inBox || primaryThreat)) {
-      const covX = inBox
-        ? ball.x - 1.0
-        : ball.x * 0.35 + primaryThreat.x * 0.65 - 2.2;
-      const covY = inBox
-        ? ball.y
-        : ball.y * 0.35 + primaryThreat.y * 0.65;
+    // B. COUVERTURE (à distance du ballon et décalée du presseur)
+    if (useCover && coverPlayer && p.id === coverPlayer.id && (inBox || primaryThreat)) {
+      let cx = inBox ? ball.x - 1.8 : ball.x * 0.30 + primaryThreat.x * 0.70 - 2.0;
+      let cy = inBox ? ball.y + (p.baseY >= 0 ? 3.5 : -3.5) : ball.y * 0.30 + primaryThreat.y * 0.70;
+      if (!inBox && presserTarget) {
+        const sep = enforcePointClearance(cx, cy, presserTarget.x, presserTarget.y, 6.0, p.baseY, halfL, halfW);
+        cx = sep.x; cy = sep.y;
+      }
+      const clr = enforcePointClearance(cx, cy, ball.x, ball.y, inBox ? 4.8 : 8.5, p.baseY, halfL, halfW);
       results.set(p.id, {
-        x: clamp(covX, -halfL + 3.5, halfL - 12.0),
-        y: clamp(covY, -halfW + 2.5, halfW - 2.5),
+        x: clr.x,
+        y: clr.y,
         role: p.role,
         state: inBox ? 'PRESS' : 'HOLD',
         shouldPress: inBox,
         boxCollapse: inBox,
-        speedMult: inBox ? 0.96 : 0.76,
+        speedMult: inBox ? 0.94 : 0.76,
         laneOpen: 0,
       });
       continue;
     }
 
-    // C. RESTE DU BLOC : compacité mesurée + passation de marquage des CB
+    // C. ÉQUILIBRE DU BLOC (lignes espacées + répulsion anti-meute autour du porteur)
     let tx = p.baseX;
     let ty = p.baseY;
 
     if (p.role === 'CB') {
-      const slotY = clamp(p.baseY * 0.62, -12.0, 12.0);
+      const slotY = clamp(p.baseY * 0.68, -13.0, 13.0);
       const assignedSt = oppStrikers.find(
         (s) => s.x < defLineX + 10.0 && Math.abs(s.y - slotY) < 14.0
       );
@@ -640,25 +728,34 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
         ty = clamp(assignedSt.y * 0.85, -16.0, 16.0);
       } else {
         tx = defLineX;
-        ty = clamp(slotY + blockShiftY * 0.5, -18.0, 18.0);
+        ty = clamp(slotY + blockShiftY * 0.45, -18.0, 18.0);
       }
     } else if (p.role === 'FB') {
       const side = p.baseY < 0 ? -1 : 1;
       const isBallSide = (side < 0 && ball.y < 0) || (side > 0 && ball.y >= 0);
-      const wideY = myCBCount === 0 ? (isBallSide ? 13.0 : 8.0) : (isBallSide ? 19.0 : 12.0);
+      const wideY = myCBCount === 0 ? (isBallSide ? 13.5 : 8.5) : (isBallSide ? 20.5 : 13.0);
       tx = defLineX + (isBallSide ? 2.5 : -1.0);
-      ty = clamp(side * wideY + blockShiftY * 0.45, -halfW + 3.0, halfW - 3.0);
+      ty = clamp(side * wideY + blockShiftY * 0.35, -halfW + 3.0, halfW - 3.0);
     } else if (p.role === 'CDM' || p.role === 'CM' || p.role === 'CAM') {
       tx = midLineX + (p.role === 'CDM' ? -3.5 : (p.role === 'CAM' ? 4.5 : 0));
-      ty = clamp(p.baseY * 0.48 + blockShiftY * 0.70, -halfW + 6.0, halfW - 6.0);
+      ty = clamp(p.baseY * 0.72 + blockShiftY * 0.50, -halfW + 5.0, halfW - 5.0);
+    } else if (p.role === 'ST') {
+      tx = isHighZone ? attLineX : clamp(Math.max(attLineX, ball.x + 8.5), -8.0, 28.0);
+      ty = clamp(p.baseY * 0.82 + blockShiftY * 0.35, -halfW + 5.0, halfW - 5.0);
     } else {
-      tx = clamp(midLineX + 15.5, -12.0, 26.0);
-      ty = clamp(p.baseY * 0.52 + blockShiftY * 0.45, -halfW + 6.0, halfW - 6.0);
+      tx = attLineX;
+      ty = clamp(p.baseY * 0.82 + blockShiftY * 0.35, -halfW + 4.0, halfW - 4.0);
     }
 
+    if (!inBox && presserTarget) {
+      const sepP = enforcePointClearance(tx, ty, presserTarget.x, presserTarget.y, 7.0, p.baseY, halfL, halfW);
+      tx = sepP.x; ty = sepP.y;
+    }
+    const clrBall = enforcePointClearance(tx, ty, ball.x, ball.y, holdMinBallDist, p.baseY, halfL, halfW);
+
     results.set(p.id, {
-      x: clamp(tx, -halfL + 2.5, halfL - 2.5),
-      y: clamp(ty, -halfW + 2.0, halfW - 2.0),
+      x: clrBall.x,
+      y: clrBall.y,
       role: p.role,
       state: 'HOLD',
       shouldPress: false,
