@@ -1596,7 +1596,7 @@ function finishCatch(receiver) {
   game.ball.trail = [];
   game.ball.ownerId = receiver.id; game.ball.ownerTeam = 'home';
   game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE'; game.ball.pendingOffside = false;
-  rreceiver.graceTimer = 0.85; receiver.contactTimer = 0; receiver.stopped = false;
+  receiver.graceTimer = 0.85; receiver.contactTimer = 0; receiver.stopped = false;
   receiver.receivedAt = game.clockAnim;
   if (!game.tuto.active && game.ball.passerId && game.ball.passerId !== receiver.id) {
     const passer = game.home.find((p) => p.id === game.ball.passerId);
