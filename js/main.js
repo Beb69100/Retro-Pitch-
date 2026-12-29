@@ -1067,7 +1067,7 @@ function showHomeScreen() {
   game.weather = 'CLEAR';
   game.matchScorers = [];
   game.waveWaiting = false;
-  pendingSetPiece: null, pendingLoss: null, inputLockTimer: 0,
+  game.pendingSetPiece = null; game.pendingLoss = null; game.inputLockTimer = 0;
   document.getElementById('tacticsDrawer').classList.remove('open');
   document.getElementById('overlay').classList.remove('open');
   document.getElementById('simCard').classList.remove('show', 'offside', 'safe');
@@ -1214,7 +1214,7 @@ function startFreeKick(fx, fy, fouledPlayer) {
 function startWave(isKickOff = false) {
   game.wave += 1; game.waveTime = 0; game.gkDiveY = 0; game.homeGkDiveY = 0;
   resetTacticsAI();
-  pendingSetPiece: null, pendingLoss: null, inputLockTimer: 0,
+  game.pendingSetPiece = null; game.pendingLoss = null; game.inputLockTimer = 0;
   game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.looseTimer = 0;
   game.ball.trail = []; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE';
   game.ball.passerId = null; game.ball.targetPlayerId = null; game.ball.isOneTwoPass = false;
