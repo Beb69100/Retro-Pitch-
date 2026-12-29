@@ -2602,7 +2602,6 @@ function step(dt) {
         if (d < (boxCollapse ? 5.2 : 4.6) && canTackle) {
           sfx.tackle(); spawnParticles(p.x, p.y, 5);
           p.tackleTimer = 0.36; p.tackleDirX = dx / d; p.tackleDirY = dy / d;
-        }
       }
       } else {
         p.x += (clamp(mirrorRow - awayStrat.lineShift + (game.ball.x - 10) * 0.35, -24, 46) - p.x) * Math.min(1, dt * 2.6);
