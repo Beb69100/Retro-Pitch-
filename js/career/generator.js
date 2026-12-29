@@ -19,8 +19,8 @@ export const STRATEGIES_LIST = [
 
 // 20 joueurs équilibrés par effectif (11 titulaires + 9 remplaçants/jeunes)
 const SQUAD_TEMPLATE = [
-  'GK', 'DG', 'DC', 'DC', 'DD', 'MC', 'MDC', 'MOC', 'AG', 'BU', 'AD', // 11 titulaires
-  'GK', 'DC', 'DG', 'DD', 'MDC', 'MC', 'AG', 'AD', 'BU',             // 9 banc/réserve
+  'GK', 'DG', 'DC', 'DC', 'DD', 'MC', 'MDC', 'MOC', 'AG', 'BU', 'AD',
+  'GK', 'DC', 'DG', 'DD', 'MDC', 'MC', 'AG', 'AD', 'BU',
 ];
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -28,6 +28,151 @@ const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 let pidCounter = 1;
+
+// Ordre des attributs v2 : st = [vitesse, force, offensif, défensif, gardien]
+export function calcPlayerOvr(pos, st) {
+  if (!Array.isArray(st) || st.length < 5) return 60;
+  const [spd, str, off, def, gk] = st;
+  if (pos === 'GK') return clamp(Math.round(gk), 42, 98);
+  let w;
+  if (pos === 'DC') w = [0.15, 0.28, 0.08, 0.49];
+  else if (pos === 'DG' || pos === 'DD') w = [0.28, 0.16, 0.18, 0.38];
+  else if (pos === 'MDC') w = [0.16, 0.24, 0.22, 0.38];
+  else if (pos === 'MC') w = [0.20, 0.18, 0.37, 0.25];
+  else if (pos === 'MOC') w = [0.22, 0.12, 0.54, 0.12];
+  else if (pos === 'AG' || pos === 'AD') w = [0.34, 0.10, 0.48, 0.08];
+  else w = [0.26, 0.22, 0.46, 0.06]; // BU
+  return clamp(Math.round(spd * w[0] + str * w[1] + off * w[2] + def * w[3]), 42, 98);
+}
+
+export function generatePlayerStats(pos, ovr) {
+  const safeOvr = clamp(Math.round(ovr || 65), 44, 96);
+  if (pos === 'GK') {
+    return [
+      randInt(42, 56),
+      randInt(56, 76),
+      clamp(safeOvr - randInt(14, 24), 40, 82),
+      randInt(30, 46),
+      clamp(safeOvr + randInt(-1, 2), 45, 97),
+    ];
+  }
+  let spd = safeOvr, str = safeOvr, off = safeOvr, def = safeOvr;
+  if (pos === 'DC') {
+    spd = safeOvr + randInt(-9, -1);
+    str = safeOvr + randInt(1, 7);
+    off = safeOvr + randInt(-28, -18);
+    def = safeOvr + randInt(2, 7);
+  } else if (pos === 'DG' || pos === 'DD') {
+    spd = safeOvr + randInt(1, 7);
+    str = safeOvr + randInt(-6, 2);
+    off = safeOvr + randInt(-10, -1);
+    def = safeOvr + randInt(0, 6);
+  } else if (pos === 'MDC') {
+    spd = safeOvr + randInt(-7, 1);
+    str = safeOvr + randInt(0, 7);
+    off = safeOvr + randInt(-8, 0);
+    def = safeOvr + randInt(2, 7);
+  } else if (pos === 'MC') {
+    spd = safeOvr + randInt(-5, 3);
+    str = safeOvr + randInt(-6, 2);
+    off = safeOvr + randInt(0, 6);
+    def = safeOvr + randInt(-5, 3);
+  } else if (pos === 'MOC') {
+    spd = safeOvr + randInt(-3, 5);
+    str = safeOvr + randInt(-12, -3);
+    off = safeOvr + randInt(2, 8);
+    def = safeOvr + randInt(-24, -12);
+  } else if (pos === 'AG' || pos === 'AD') {
+    spd = safeOvr + randInt(3, 9);
+    str = safeOvr + randInt(-14, -5);
+    off = safeOvr + randInt(1, 7);
+    def = safeOvr + randInt(-28, -16);
+  } else {
+    spd = safeOvr + randInt(-2, 6);
+    str = safeOvr + randInt(-3, 6);
+    off = safeOvr + randInt(2, 8);
+    def = safeOvr + randInt(-32, -20);
+  }
+  return [
+    clamp(spd, 30, 98),
+    clamp(str, 30, 98),
+    clamp(off, 30, 98),
+    clamp(def, 24, 98),
+    randInt(12, 26),
+  ];
+}
+
+// Formule unique de valeur marchande réaliste (en €)
+export function calcPlayerValue(ovr, age = 25, pot = ovr) {
+  const safeOvr = clamp(ovr || 60, 45, 96);
+  const baseVal = 440000 * Math.pow(1.198, safeOvr - 60);
+  let ageFactor = 1.0;
+  if (age <= 21) ageFactor = 1.30;
+  else if (age <= 24) ageFactor = 1.15;
+  else if (age <= 27) ageFactor = 1.00;
+  else if (age <= 29) ageFactor = 0.88;
+  else if (age <= 31) ageFactor = 0.68;
+  else ageFactor = 0.45;
+  const potBonus = (age <= 24 && (pot || safeOvr) > safeOvr + 3)
+    ? clamp(1 + (pot - safeOvr - 3) * 0.018, 1, 1.18)
+    : 1.0;
+  return Math.max(80000, Math.round((baseVal * ageFactor * potBonus) / 10000) * 10000);
+}
+
+// Formule unique de salaire hebdomadaire (liée à la note, pas au déclin de revente)
+export function calcPlayerWage(ovr) {
+  const safeOvr = clamp(ovr || 60, 45, 96);
+  const raw = 2700 * Math.pow(1.164, safeOvr - 60);
+  return Math.max(1200, Math.round(raw / 100) * 100);
+}
+
+// Migration automatique des sauvegardes existantes vers les attributs v2 & nouveaux prix
+export function migratePlayerV2(p) {
+  if (!p) return p;
+  if (!Array.isArray(p.st) || p.st.length < 5) {
+    p.st = generatePlayerStats(p.pos || 'MC', p.ovr || 65);
+    p.attrV = 2;
+  } else if ((p.attrV || 1) < 2) {
+    const [oldPace, oldSho, oldPas, oldDef, oldGk] = p.st;
+    const isGk = p.pos === 'GK';
+    const spd = clamp(Math.round(oldPace ?? (isGk ? 48 : p.ovr)), 30, 98);
+    const off = isGk
+      ? clamp(Math.round(oldPas ?? 52), 30, 88)
+      : clamp(Math.round(((oldSho ?? p.ovr) + (oldPas ?? p.ovr)) * 0.5), 30, 98);
+    const def = clamp(Math.round(oldDef ?? (isGk ? 34 : 50)), 24, 98);
+    const gk = clamp(Math.round(oldGk ?? (isGk ? p.ovr : 20)), 12, 98);
+    let str = p.ovr || 65;
+    if (isGk) str = clamp(Math.round((p.ovr || 65) * 0.85), 42, 88);
+    else if (p.pos === 'DC') str = clamp(Math.round(def * 0.6 + (p.ovr || 65) * 0.4 + 4), 40, 96);
+    else if (p.pos === 'BU') str = clamp(Math.round(off * 0.5 + (p.ovr || 65) * 0.5 + 2), 40, 96);
+    else if (p.pos === 'MDC') str = clamp(Math.round(def * 0.5 + off * 0.5 + 2), 40, 96);
+    else if (['AG', 'AD', 'MOC'].includes(p.pos)) str = clamp(Math.round((p.ovr || 65) - 7), 35, 90);
+    else str = clamp(Math.round(spd * 0.25 + def * 0.35 + (p.ovr || 65) * 0.4), 38, 94);
+    p.st = [spd, str, off, def, gk];
+    p.attrV = 2;
+  }
+  if ((p.econV || 1) < 2) {
+    p.val = calcPlayerValue(p.ovr, p.age ?? 25, p.pot ?? p.ovr);
+    p.sal = calcPlayerWage(p.ovr);
+    p.econV = 2;
+  }
+  return p;
+}
+
+export function ensureClubInfraState(club) {
+  if (!club) return;
+  if (!club.infra) {
+    const infraLvl = club.rep >= 84 ? 4 : club.rep >= 75 ? 3 : club.rep >= 66 ? 2 : 1;
+    club.infra = { stadium: infraLvl, training: infraLvl, youth: infraLvl, scouting: infraLvl };
+  }
+  if (!club.infraCond) {
+    club.infraCond = { stadium: 100, training: 100, youth: 100, scouting: 100 };
+  } else {
+    for (const k of ['stadium', 'training', 'youth', 'scouting']) {
+      if (typeof club.infraCond[k] !== 'number') club.infraCond[k] = 100;
+    }
+  }
+}
 
 function createPlayer(countryId, clubRep, div, pos, idx, isStarter) {
   const foreign = Math.random() < (div === 1 ? 0.34 : 0.18);
@@ -42,20 +187,9 @@ function createPlayer(countryId, clubRep, div, pos, idx, isStarter) {
   const potBonus = age <= 21 ? randInt(5, 16) : age <= 24 ? randInt(2, 9) : age <= 28 ? randInt(0, 3) : 0;
   const pot = clamp(ovr + potBonus, ovr, 95);
 
-  const isGk = pos === 'GK';
-  const pace = isGk ? randInt(38, 55) : clamp(ovr + (pos === 'AG' || pos === 'AD' || pos === 'BU' ? randInt(2, 8) : randInt(-5, 3)), 40, 97);
-  const sho  = isGk ? randInt(22, 38) : clamp(ovr + (pos === 'BU' || pos === 'AG' || pos === 'AD' ? randInt(1, 7) : randInt(-14, -2)), 32, 96);
-  const pas  = isGk ? clamp(ovr - randInt(12, 22), 45, 82) : clamp(ovr + (pos === 'MC' || pos === 'MOC' || pos === 'MDC' ? randInt(1, 7) : randInt(-6, 3)), 42, 96);
-  const def  = isGk ? randInt(25, 42) : clamp(ovr + (pos === 'DC' || pos === 'MDC' || pos === 'DG' || pos === 'DD' ? randInt(2, 8) : randInt(-24, -8)), 28, 95);
-  const gk   = isGk ? clamp(ovr + randInt(-1, 3), 46, 95) : randInt(12, 28);
-
-  // Valeur marchande exponentielle proche du marché réel (en €)
-  const baseVal = Math.round(Math.pow(1.135, ovr - 45) * 45000);
-  const ageFactor = age <= 22 ? 1.35 : age <= 26 ? 1.15 : age <= 30 ? 0.85 : 0.45;
-  const val = Math.max(80000, Math.round((baseVal * ageFactor) / 10000) * 10000);
-  const sal = Math.max(1200, Math.round((val * 0.0042) / 100) * 100);
-
-  // Stars visibles sans brouillard de scouting (ex. gros joueurs de D1)
+  const st = generatePlayerStats(pos, ovr);
+  const val = calcPlayerValue(ovr, age, pot);
+  const sal = calcPlayerWage(ovr);
   const known = ovr >= 82 || (div === 1 && clubRep >= 82 && isStarter && ovr >= 78);
 
   return {
@@ -67,7 +201,9 @@ function createPlayer(countryId, clubRep, div, pos, idx, isStarter) {
     ret: retireAge,
     ovr,
     pot,
-    st: [pace, sho, pas, def, gk],
+    st,
+    attrV: 2,
+    econV: 2,
     val,
     sal,
     con: randInt(1, 4),
@@ -98,9 +234,9 @@ function buildClubObject(template, countryId, div) {
   normalizeShirtNumbers(roster);
 
   const wageSum = roster.reduce((s, p) => s + p.sal, 0);
-  const budgetBase = Math.round(Math.pow(1.16, template.rep - 50) * 650000);
+  const budgetBase = Math.pow(1.17, Math.max(0, template.rep - 50)) * 420000;
   const stadiumBase = div === 1
-    ? Math.round(14000 + Math.pow(Math.max(0, template.rep - 65), 1.5) * 480)
+    ? Math.round(14000 + Math.pow(Math.max(0, template.rep - 65), 1.55) * 480)
     : Math.round(6500 + Math.pow(Math.max(0, template.rep - 55), 1.45) * 280);
   const infraLvl = template.rep >= 84 ? 4 : template.rep >= 75 ? 3 : template.rep >= 66 ? 2 : 1;
 
@@ -116,6 +252,7 @@ function buildClubObject(template, countryId, div) {
     weeklyWageTotal: wageSum,
     stadiumCap: Math.round(stadiumBase / 500) * 500,
     infra: { stadium: infraLvl, training: infraLvl, youth: infraLvl, scouting: infraLvl },
+    infraCond: { stadium: 100, training: 100, youth: 100, scouting: 100 },
     form: div === 2 ? '442' : pick(['433', '442', '4231', '532']),
     stratIdx: template.rep >= 80 ? 2 : (div === 2 ? 1 : pick([0, 1])),
     adaptLeft: 0,
@@ -135,7 +272,6 @@ export function getEligibleStarterClubs(countryId) {
   const c = COUNTRIES[countryId];
   if (!c) return [];
   const d1Sorted = [...c.divisions[1].clubs].sort((a, b) => a.rep - b.rep);
-  // Bas de tableau et ventre mou de D1 + intégralité de la D2
   const d1Eligible = d1Sorted.slice(0, Math.floor(d1Sorted.length * 0.52)).map((x) => ({ ...x, country: countryId, div: 1 }));
   const d2Eligible = c.divisions[2].clubs.map((x) => ({ ...x, country: countryId, div: 2 }));
   return [...d1Eligible, ...d2Eligible];
@@ -144,7 +280,6 @@ export function getEligibleStarterClubs(countryId) {
 export function rollWeather(countryId, roundIdx, totalRounds) {
   const c = COUNTRIES[countryId] || COUNTRIES.FRA;
   const frac = totalRounds > 1 ? roundIdx / (totalRounds - 1) : 0.5;
-  // Saison d'août (0.0) à mai (1.0) : hiver autour de 0.38–0.65
   const isWinter = frac >= 0.32 && frac <= 0.68;
   const isWarmEdge = frac <= 0.14 || frac >= 0.86;
   const r = Math.random();
@@ -189,7 +324,6 @@ function generateIntroTable(clubIds, clubsMap, leagueMeta, userClubId) {
   const relegateCount = leagueMeta.relegate || 0;
   const hasUser = Boolean(userClubId && clubIds.includes(userClubId));
 
-  // Générer un bilan cohérent pour chaque club basé sur sa réputation
   const rows = clubIds.map((cid) => {
     const rep = clubsMap[cid].rep;
     const targetPpg = clamp(0.68 + ((rep - 58) / 34) * 1.55 + (Math.random() - 0.5) * 0.24, 0.58, 2.38);
@@ -204,21 +338,17 @@ function generateIntroTable(clubIds, clubsMap, leagueMeta, userClubId) {
 
   sortTable(rows);
 
-  // Garantir mathématiquement l'enjeu nul pour les 2 matchs de tuto (Saison 0) :
-  // au moins +7 pts au-dessus du 1er relégable (et en D2, au moins 7 pts sous les barrages/montée)
   if (hasUser) {
     const userRow = rows.find((r) => r.clubId === userClubId);
     const relTopIdx = relegateCount > 0 ? Math.max(1, n - relegateCount) : n - 1;
     const relBasePts = Math.min(rows[relTopIdx]?.pts ?? 30, Math.round(played * 0.90));
-    const safeUserPts = relBasePts + 8; // +8 pts minimum (marge confortable > 6 pts restants)
+    const safeUserPts = relBasePts + 8;
 
-    // Caler le club du joueur exactement à safeUserPts
     const uw = Math.min(played - 4, Math.floor(safeUserPts / 3.4));
     const ud = safeUserPts - uw * 3;
     userRow.w = uw; userRow.d = ud; userRow.l = played - uw - ud; userRow.pts = safeUserPts;
     userRow.gf = Math.round(played * 1.15); userRow.ga = Math.round(played * 1.25);
 
-    // Garantir que les clubs relégables sont au moins à 7 pts en dessous
     if (relegateCount > 0) {
       const others = rows.filter((r) => r.clubId !== userClubId).sort((a, b) => a.pts - b.pts);
       for (let i = 0; i < relegateCount; i++) {
@@ -233,7 +363,6 @@ function generateIntroTable(clubIds, clubsMap, leagueMeta, userClubId) {
       }
     }
 
-    // En D2, garantir aussi que la montée/barrages est hors de portée (au moins +7 pts au-dessus)
     const promoSpots = (leagueMeta.promote || 0) + (leagueMeta.playoff || 0);
     if (promoSpots > 0) {
       const topOthers = rows.filter((r) => r.clubId !== userClubId).sort((a, b) => b.pts - a.pts);
@@ -255,12 +384,11 @@ function generateIntroTable(clubIds, clubsMap, leagueMeta, userClubId) {
 
 export function simulateMatch(homeClub, awayClub, opts = {}) {
   const weather = WEATHER_TYPES[opts.weather || 'CLEAR'] || WEATHER_TYPES.CLEAR;
-  const hOvr = computeTeamOvr(homeClub) + 2.8; // avantage domicile
+  const hOvr = computeTeamOvr(homeClub) + 2.8;
   const aOvr = computeTeamOvr(awayClub);
   const hStrat = STRATEGIES_LIST[homeClub.stratIdx] || STRATEGIES_LIST[1];
   const aStrat = STRATEGIES_LIST[awayClub.stratIdx] || STRATEGIES_LIST[1];
 
-  // Léger malus pendant l'adaptation à une nouvelle formation/stratégie (2 matchs)
   const hAdapt = homeClub.adaptLeft > 0 ? -3.0 : 0;
   const aAdapt = awayClub.adaptLeft > 0 ? -3.0 : 0;
 
@@ -338,7 +466,6 @@ export function generateCareerWorld({ managerName, clubId }) {
   if (!userClub) throw new Error('Club introuvable');
   const uCountry = userClub.country, uDiv = userClub.div;
 
-  // Remplir les 14 classements à J-2 de la fin (Saison 0)
   for (const cid of COUNTRY_ORDER) {
     for (const div of [1, 2]) {
       const lg = countriesState[cid].leagues[div];
@@ -353,14 +480,12 @@ export function generateCareerWorld({ managerName, clubId }) {
   const opp1 = pick(others);
   const opp2 = pick(others.filter((id) => id !== opp1));
 
-  // Calendrier Saison 0 : exactement 2 matchs restants (1 à domicile, 1 à l'extérieur)
   const schedule = buildFullRoundRobin(userLeague.clubIds);
   const introRounds = [
     [[clubId, opp1]],
     [[opp2, clubId]],
   ];
 
-  // Compléter chaque journée d'intro avec les autres clubs pour faire bouger le tableau en vrai
   const restFor = (usedIds) => {
     const rem = userLeague.clubIds.filter((id) => !usedIds.includes(id));
     const pairs = [];
@@ -374,15 +499,16 @@ export function generateCareerWorld({ managerName, clubId }) {
 
   return {
     schemaVersion: 2,
+    dataVersion: 2,
     createdAt: new Date().toISOString(),
-    phase: 'INTRO',       // 'INTRO' (2 matchs tuto) -> 'SEASON' (Saison 1+)
+    phase: 'INTRO',
     season: 0,
     roundIdx: 0,
     totalRounds,
     countryId: uCountry,
     div: uDiv,
     userClubId: clubId,
-    trainingPlan: 'BALANCED', // BALANCED | FITNESS | ATTACK | DEFENSE | TACTICAL | REST
+    trainingPlan: 'BALANCED',
     focusPlayerId: null,
     manager: {
       name: (managerName || 'Coach').trim().slice(0, 22),
@@ -412,23 +538,33 @@ export function advanceToSeason1(career) {
   career.manager.seasons += 1;
   career.manager.retired = career.manager.age >= career.manager.retireAge;
 
-  // Vieillissement des joueurs, départs en retraite & relève jeune
   for (const club of Object.values(career.clubs)) {
+    ensureClubInfraState(club);
     club.roster.forEach((p, idx) => {
+      migratePlayerV2(p);
       p.age += 1;
       p.fit = 100; p.inj = 0; p.yc = 0; p.sus = 0;
       p.gs = [0, 0, 0, 0, 0, 0, 0];
-      if (p.age <= 22 && p.ovr < p.pot) p.ovr += randInt(1, 2);
+      const oldOvr = p.ovr;
+      if (p.age <= 22 && p.ovr < p.pot) p.ovr = Math.min(p.pot, p.ovr + randInt(1, 2));
       else if (p.age >= 31 && p.ovr > 50) p.ovr -= randInt(1, 2);
+      if (p.ovr !== oldOvr && Array.isArray(p.st)) {
+        const d = p.ovr - oldOvr;
+        if (p.pos === 'GK') p.st[4] = clamp(p.st[4] + d, 42, 98);
+        else for (let k = 0; k < 4; k++) p.st[k] = clamp(p.st[k] + d, 24, 98);
+      }
       if (p.age >= p.ret) {
         club.roster[idx] = createPlayer(club.country, club.rep, club.div, p.pos, idx, idx < 11);
         club.roster[idx].age = randInt(17, 20);
+      } else {
+        p.val = calcPlayerValue(p.ovr, p.age, p.pot);
+        p.sal = calcPlayerWage(p.ovr);
       }
     });
+    club.weeklyWageTotal = club.roster.reduce((s, p) => s + (p.sal || 0), 0);
     normalizeShirtNumbers(club.roster);
   }
 
-  // Réinitialiser les 14 classements à 0 pour la nouvelle saison
   for (const cid of COUNTRY_ORDER) {
     for (const div of [1, 2]) {
       const lg = career.countries[cid].leagues[div];
