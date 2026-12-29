@@ -3333,7 +3333,8 @@ ctx.save();
     ctx.fillText(String(p.num), ix, iy + 13);
   }
   ctx.restore();
-
+}
+    
   if (!game.tuto.active && !game.paused && (game.waveWaiting || (game.kickOffWaiting && game.setPieceType === 'KICKOFF'))) {
     const label = game.waveWaiting ? 'TOUCHE POUR LANCER L\'ACTION' : 'ENGAGEMENT · TOUCHE POUR JOUER';
     ctx.save();
