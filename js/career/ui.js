@@ -46,7 +46,9 @@ import {
   sellPlayer,
   INFRA_DEFS,
   getInfraUpgradeCost,
+  getInfraRenovateCost,
   upgradeInfra,
+  renovateInfra,
   computeWeeklyFinance,
 } from './market.js';
 import { EURO_COMPS, getEuroCompMeta, getTableZone } from './europe.js';
@@ -421,7 +423,8 @@ function renderReport() {
           <label class="cr-lbl">Bilan financier hebdo</label>
           <div class="cr-kv"><span>Droits TV</span><span class="pos">+${fmtMoney(r.finance.tv)}</span></div>
           <div class="cr-kv"><span>Billetterie</span><span class="pos">+${fmtMoney(r.finance.tickets)}</span></div>
-          <div class="cr-kv"><span>Salaires & entretien</span><span class="neg">-${fmtMoney(r.finance.wages + r.finance.upkeep)}</span></div>
+          <div class="cr-kv"><span>Masse salariale (${r.finance.playerCount || '—'} joueurs)</span><span class="neg">-${fmtMoney(r.finance.wages)}</span></div>
+          <div class="cr-kv"><span>Entretien infras</span><span class="neg">-${fmtMoney(r.finance.upkeep)}</span></div>
           <div class="cr-kv total"><span>Solde net</span><span class="${r.finance.net >= 0 ? 'pos' : 'neg'}">${r.finance.net >= 0 ? '+' : ''}${fmtMoney(r.finance.net)}</span></div>
         </div>
       ` : ''}
@@ -517,6 +520,13 @@ function renderOffseason() {
         ${s.retiredNames?.length ? `<div class="cr-note-list" style="margin-top:6px;">${s.retiredNames.map((y) => `<div>🏁 Retraite : ${esc(y)}</div>`).join('')}</div>` : ''}
       </div>
 
+      ${s.infraAlerts?.length ? `
+        <div class="cr-panel accent-red">
+          <label class="cr-lbl">État des infrastructures</label>
+          <div class="cr-note-list">${s.infraAlerts.map((a) => `<div>🏚️ ${esc(a)}</div>`).join('')}</div>
+        </div>
+      ` : ''}
+
       ${s.expiringContracts?.length ? `
         <div class="cr-panel accent-gold">
           <label class="cr-lbl">Contrats à prolonger</label>
@@ -577,8 +587,8 @@ function renderPlayerModal(career, club) {
   const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0, 0, 0, 0, 0];
   const isGk = p.pos === 'GK';
   const statRows = isGk
-    ? [['Gardien', st[4]], ['Passe', st[2]], ['Vitesse', st[0]], ['Défense', st[3]], ['Tir', st[1]]]
-    : [['Vitesse', st[0]], ['Tir', st[1]], ['Passe', st[2]], ['Défense', st[3]], ['Gardien', st[4]]];
+    ? [['Gardien', st[4]], ['Offensif', st[2]], ['Force', st[1]], ['Vitesse', st[0]], ['Défense', st[3]]]
+    : [['Vitesse', st[0]], ['Force', st[1]], ['Offensif', st[2]], ['Défense', st[3]]];
   const isFocus = career.focusPlayerId === p.id;
   const con = p.con ?? 2;
   const mor = p.mor ?? 75;
@@ -594,7 +604,7 @@ function renderPlayerModal(career, club) {
             <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
             <div>
               <h2 style="font-size:16px;">#${p.num} ${esc(p.n)}</h2>
-              <div class="cr-head-sub">${p.age} ans (retraite ~${p.ret || 36}a) · Potentiel ${p.pot || p.ovr}</div>
+              <div class="cr-head-sub">${p.age} ans · Potentiel ${p.pot || p.ovr}</div>
             </div>
           </div>
           <span class="cr-ovr-pill ${ovrClass(p.ovr)}" style="font-size:14px;padding:4px 9px;">${p.ovr}</span>
@@ -671,7 +681,7 @@ function renderMarketTab(career, club) {
               <div class="cr-actions-inline">
                 ${!p.known ? `<button class="cr-btn-ghost xs" data-scout="${p.id}" title="Observer">👁️</button>` : ''}
                 ${open ? `<button class="cr-btn-primary xs" data-buy="${p.id}" data-from="${c.id}">Acheter</button>` : ''}
-                ${open && p.age <= 24 ? `<button class="cr-btn-ghost xs" data-loan="${p.id}" data-from="${c.id}">Prêt</button>` : ''}
+                ${open && p.age <= 23 && p.ovr < 82 ? `<button class="cr-btn-ghost xs" data-loan="${p.id}" data-from="${c.id}">Prêt</button>` : ''}
               </div>
             </div>
           `;
@@ -994,14 +1004,19 @@ function renderHub() {
   } else if (currentTab === 'TABLE') {
     body = renderTableTab(career, club, lg);
   } else {
-    const fin = computeWeeklyFinance(career, true);
+    const fin = computeWeeklyFinance(career, Boolean(fix?.isHome));
     body = `
       ${noticeMsg ? `<div class="cr-toast">${esc(noticeMsg)}</div>` : ''}
       <div class="cr-panel">
-        <label class="cr-lbl">Finances (match à domicile)</label>
+        <label class="cr-lbl">Finances hebdomadaires (${fix?.isHome ? 'prochain match à domicile' : 'prochain match à l\'extérieur'})</label>
         <div class="cr-kv"><span>Trésorerie</span><strong class="${club.budget >= 0 ? 'pos' : 'neg'}">${fmtMoney(club.budget)}</strong></div>
-        <div class="cr-kv"><span>Droits TV + Billetterie</span><span class="pos">+${fmtMoney(fin.tv + fin.tickets)}</span></div>
-        <div class="cr-kv"><span>Salaires + Entretien</span><span class="neg">-${fmtMoney(fin.wages + fin.upkeep)}</span></div>
+        <div class="cr-kv"><span>Droits TV</span><span class="pos">+${fmtMoney(fin.tv)}</span></div>
+        <div class="cr-kv"><span>Billetterie ${fix?.isHome ? '(dom.)' : '(ext.)'}</span><span class="${fin.tickets > 0 ? 'pos' : 'cr-meta'}">${fin.tickets > 0 ? `+${fmtMoney(fin.tickets)}` : '0 €'}</span></div>
+        <div class="cr-kv"><span>Masse salariale (${fin.playerCount} joueurs)</span><span class="neg">-${fmtMoney(fin.wages)}</span></div>
+        <div class="cr-kv"><span>Entretien infras</span><span class="neg">-${fmtMoney(fin.upkeep)}</span></div>
+        <div class="cr-note-list" style="margin:2px 0 6px 6px;opacity:0.85;">
+          ${(fin.upkeepItems || []).map((it) => `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>${esc(it.label)} (N${it.lvl})</span><span>-${fmtMoney(it.amount)}</span></div>`).join('')}
+        </div>
         <div class="cr-kv total"><span>Net estimé / sem.</span><strong class="${fin.net >= 0 ? 'pos' : 'neg'}">${fin.net >= 0 ? '+' : ''}${fmtMoney(fin.net)}</strong></div>
       </div>
 
@@ -1009,15 +1024,21 @@ function renderHub() {
       <div class="cr-stack">
         ${INFRA_DEFS.map((d) => {
           const lvl = club.infra?.[d.key] || 1;
+          const cond = club.infraCond?.[d.key] ?? 100;
           const cost = getInfraUpgradeCost(d.key, lvl);
+          const renoCost = getInfraRenovateCost(d.key, lvl, cond);
+          const condCls = cond <= 35 ? 'neg' : cond <= 65 ? '' : 'pos';
           return `
             <div class="cr-card">
               <div class="cr-grow">
                 <strong>${esc(d.label)}</strong>
-                <span class="cr-meta">${esc(d.desc)}</span>
+                <span class="cr-meta">${esc(d.desc)} · État <b class="${condCls}">${cond}%</b></span>
                 <div class="cr-pips">${[1, 2, 3, 4, 5].map((n) => `<i class="${n <= lvl ? 'on' : ''}"></i>`).join('')}</div>
               </div>
-              ${cost ? `<button class="cr-btn-primary xs" data-upinfra="${d.key}">${fmtMoney(cost)}</button>` : `<span class="cr-badge gold">MAX</span>`}
+              <div class="cr-actions-inline">
+                ${renoCost ? `<button class="cr-btn-ghost xs" data-reninfra="${d.key}">Rénov. ${fmtMoney(renoCost)}</button>` : ''}
+                ${cost ? `<button class="cr-btn-primary xs" data-upinfra="${d.key}">${fmtMoney(cost)}</button>` : `<span class="cr-badge gold">MAX</span>`}
+              </div>
             </div>
           `;
         }).join('')}
@@ -1025,7 +1046,7 @@ function renderHub() {
 
       <div class="cr-panel">
         <label class="cr-lbl">Coach, Contrats & Palmarès</label>
-        <div class="cr-kv"><span>Coach</span><strong>${esc(career.manager.name)} (${career.manager.age} / ${career.manager.retireAge} ans)</strong></div>
+        <div class="cr-kv"><span>Coach</span><strong>${esc(career.manager.name)} (${career.manager.age} ans)</strong></div>
         <div class="cr-kv"><span>Stade</span><strong>${(club.stadiumCap || 10000).toLocaleString('fr-FR')} places</strong></div>
         <div class="cr-kv"><span>Contrats ≤ 1 an</span><strong class="${expiringCount > 0 ? 'neg' : ''}">${expiringCount} joueur(s)</strong></div>
         <div class="cr-kv"><span>Trophées</span><strong>${career.manager.trophies?.length || 0}</strong></div>
@@ -1168,8 +1189,8 @@ function renderHub() {
   });
 
   // Listeners club
-  rootEl.querySelectorAll('[data-upinfra]').forEach((b) => {
-    b.onclick = async () => { noticeMsg = upgradeInfra(career, b.dataset.upinfra).msg; await saveActiveCareer(); render(); };
+  rootEl.querySelectorAll('[data-reninfra]').forEach((b) => {
+    b.onclick = async () => { noticeMsg = renovateInfra(career, b.dataset.reninfra).msg; await saveActiveCareer(); render(); };
   });
   rootEl.querySelector('#crRenameBtn')?.addEventListener('click', () => {
     const val = rootEl.querySelector('#crRenameInput')?.value;
