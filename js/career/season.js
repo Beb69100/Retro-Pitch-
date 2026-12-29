@@ -1,6 +1,15 @@
-// Gestion de l'intersaison (vacances), promotions/relégations, jeunes, offres & stats globales
+// Gestion de l'intersaison (vacances), promotions/relégations, vétusté infras, jeunes, offres & stats globales
 import { COUNTRIES, COUNTRY_ORDER, NAME_POOLS } from '../data/countries.js';
-import { rollWeather, sortTable, computeTeamOvr } from './generator.js';
+import {
+  rollWeather,
+  sortTable,
+  computeTeamOvr,
+  calcPlayerValue,
+  calcPlayerWage,
+  generatePlayerStats,
+  ensureClubInfraState,
+} from './generator.js';
+import { INFRA_DEFS } from './market.js';
 import { buildEuropeanCups, finalizeOtherEuroChampions, getEuroCompMeta } from './europe.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -59,14 +68,6 @@ export function buildSeasonFixtures(clubIds, countryId) {
   }));
 }
 
-function calcPlayerValue(ovr) {
-  return Math.max(80000, Math.round((Math.pow(1.13, ovr - 45) * 40000) / 10000) * 10000);
-}
-
-function calcPlayerWage(val) {
-  return Math.max(1200, Math.round((val * 0.0038) / 100) * 100);
-}
-
 function makeYouthPlayer(countryId, baseOvr, forcedPos = null) {
   const positions = ['GK', 'DC', 'DG', 'DD', 'MDC', 'MC', 'MOC', 'AG', 'AD', 'BU'];
   const pos = forcedPos || pick(positions);
@@ -74,15 +75,8 @@ function makeYouthPlayer(countryId, baseOvr, forcedPos = null) {
   const age = randInt(17, 19);
   const ovr = clamp(baseOvr + randInt(-3, 3), 50, 76);
   const pot = clamp(ovr + randInt(7, 18), ovr + 4, 92);
-  const isGk = pos === 'GK';
-  const st = [
-    isGk ? 46 : clamp(ovr + randInt(-3, 6), 44, 88),
-    isGk ? 26 : clamp(ovr + randInt(-8, 6), 36, 86),
-    isGk ? 56 : clamp(ovr + randInt(-4, 5), 44, 86),
-    isGk ? 30 : clamp(ovr + randInt(-12, 6), 32, 86),
-    isGk ? ovr : 20,
-  ];
-  const val = calcPlayerValue(ovr);
+  const st = generatePlayerStats(pos, ovr);
+  const val = calcPlayerValue(ovr, age, pot);
   return {
     id: `y_${Date.now()}_${Math.floor(Math.random() * 999999)}`,
     n: `${pick(pool.first)} ${pick(pool.last)}`,
@@ -93,8 +87,10 @@ function makeYouthPlayer(countryId, baseOvr, forcedPos = null) {
     ovr,
     pot,
     st,
+    attrV: 2,
+    econV: 2,
     val,
-    sal: calcPlayerWage(val),
+    sal: calcPlayerWage(ovr),
     con: 3,
     fit: 100,
     mor: 82,
@@ -153,17 +149,17 @@ function initNationalCupForSeason(career) {
 
 function getLeaguePrizeMoney(div, rank) {
   if (div === 1) {
-    if (rank === 1) return 6500000;
-    if (rank === 2) return 4500000;
-    if (rank <= 4) return 3200000;
-    if (rank <= 6) return 2200000;
-    if (rank <= 10) return 1400000;
-    return 900000;
+    if (rank === 1) return 12000000;
+    if (rank === 2) return 8500000;
+    if (rank <= 4) return 6000000;
+    if (rank <= 6) return 4000000;
+    if (rank <= 10) return 2500000;
+    return 1500000;
   }
-  if (rank === 1) return 2600000;
-  if (rank === 2) return 1900000;
-  if (rank <= 6) return 1000000;
-  return 550000;
+  if (rank === 1) return 3500000;
+  if (rank === 2) return 2500000;
+  if (rank <= 6) return 1400000;
+  return 700000;
 }
 
 export function generateJobOffers(career) {
@@ -175,7 +171,6 @@ export function generateJobOffers(career) {
   const offers = [];
   const picked = new Set();
 
-  // 1) Un club étranger si disponible
   const foreign = pool.filter((c) => findClubLocation(career, c.id).countryId !== career.countryId);
   if (foreign.length > 0) {
     const fClub = foreign.sort((a, b) => Math.abs((b.rep || 50) - rep) - Math.abs((a.rep || 50) - rep))[Math.floor(Math.random() * Math.min(4, foreign.length))];
@@ -197,7 +192,6 @@ export function generateJobOffers(career) {
     }
   }
 
-  // 2) Compléter jusqu'à 3 offres variées
   const shuffled = [...pool].sort(() => Math.random() - 0.5);
   for (const c of shuffled) {
     if (offers.length >= 3) break;
@@ -233,7 +227,6 @@ export function prepareOffseason(career) {
   const finalRank = rankIdx >= 0 ? rankIdx + 1 : userLg.table.length;
   const userRow = rankIdx >= 0 ? userLg.table[rankIdx] : { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 };
 
-  // Finaliser les Coupes d'Europe de la saison achevée
   finalizeOtherEuroChampions(career);
   const endedEuroChamps = {};
   if (career.europe?.champions) {
@@ -243,7 +236,6 @@ export function prepareOffseason(career) {
     }
   }
 
-  // Titre de champion pour le joueur si 1er
   const prevDiv = career.div;
   if (finalRank === 1) {
     if (!Array.isArray(career.manager.trophies)) career.manager.trophies = [];
@@ -251,15 +243,12 @@ export function prepareOffseason(career) {
     career.manager.rep = Math.min(99, Math.round(((career.manager.rep || 50) + (prevDiv === 1 ? 6 : 3)) * 10) / 10);
   }
 
-  // Prime de classement
   const prizeMoney = getLeaguePrizeMoney(prevDiv, finalRank);
   userClub.budget = Math.round((userClub.budget || 0) + prizeMoney);
 
-  // Qualifier les clubs pour les Coupes d'Europe de la saison SUIVANTE (sur les classements D1 finaux)
   const europeNext = buildEuropeanCups(career);
   europeNext.season = (career.season || 1) + 1;
 
-  // Archiver les champions nationaux + effectuer montées / descentes partout
   const leagueChampions = {};
   let userMoved = '';
   for (const cid of Object.keys(career.countries)) {
@@ -294,10 +283,32 @@ export function prepareOffseason(career) {
     d2.table = initFreshTable(d2.clubIds);
   }
 
-  // Retour des joueurs prêtés
   returnAllLoans(career);
 
-  // Vieillissement, évolution, retraites & jeunes
+  // Vétusté annuelle des infrastructures du club du joueur
+  ensureClubInfraState(userClub);
+  const infraAlerts = [];
+  for (const d of INFRA_DEFS) {
+    const lvl = userClub.infra[d.key] || 1;
+    const [minW, maxW] = d.wearRange || [12, 20];
+    const lvlExtra = Math.max(0, lvl - 2) * 3;
+    const loss = randInt(minW, maxW) + lvlExtra;
+    const nextCond = Math.max(lvl <= 1 ? 50 : 0, (userClub.infraCond[d.key] ?? 100) - loss);
+    if (lvl >= 2 && nextCond <= 0) {
+      userClub.infra[d.key] = lvl - 1;
+      userClub.infraCond[d.key] = 75;
+      if (d.key === 'stadium') {
+        userClub.stadiumCap = Math.max(6000, (userClub.stadiumCap || 12000) - 6000);
+      }
+      infraAlerts.push(`${d.label} vétuste : rétrogradé Niv. ${lvl} → ${lvl - 1}`);
+    } else {
+      userClub.infraCond[d.key] = nextCond;
+      if (nextCond <= 35 && lvl >= 2) {
+        infraAlerts.push(`${d.label} dégradé (${nextCond}%) : rénovation conseillée`);
+      }
+    }
+  }
+
   const retiredNames = [];
   const youthPromoted = [];
   const progressedNames = [];
@@ -318,7 +329,6 @@ export function prepareOffseason(career) {
         p.con -= 1;
       }
 
-      // Évolution
       const oldOvr = p.ovr;
       if (p.age <= 22 && p.ovr < (p.pot || p.ovr)) {
         const gain = Math.random() < 0.35 ? 2 : 1;
@@ -332,15 +342,16 @@ export function prepareOffseason(career) {
         const d = p.ovr - oldOvr;
         if (p.pos === 'GK') p.st[4] = clamp(p.st[4] + d, 42, 98);
         else {
-          for (let k = 0; k < 4; k++) p.st[k] = clamp(p.st[k] + d, 32, 97);
+          for (let k = 0; k < 4; k++) p.st[k] = clamp(p.st[k] + d, 24, 98);
         }
         if (isUser && d > 0 && progressedNames.length < 5) {
           progressedNames.push(`${p.n} (+${d} → ${p.ovr})`);
         }
       }
 
-      p.val = calcPlayerValue(p.ovr);
-      p.sal = calcPlayerWage(p.val);
+      p.val = calcPlayerValue(p.ovr, p.age, p.pot || p.ovr);
+      p.sal = calcPlayerWage(p.ovr);
+      p.econV = 2;
 
       if (p.age >= (p.ret || 36) && nextRoster.length + 1 >= 14) {
         if (isUser) retiredNames.push(p.n);
@@ -353,7 +364,6 @@ export function prepareOffseason(career) {
     }
     club.roster = nextRoster;
 
-    // Jeunes du centre de formation pour le club utilisateur
     if (isUser) {
       const yLvl = club.infra?.youth || 1;
       const intakeCount = yLvl >= 4 ? 3 : 2;
@@ -365,7 +375,6 @@ export function prepareOffseason(career) {
       }
     }
 
-    // Garantir minimum 16 joueurs et 1 gardien
     const loc = findClubLocation(career, club.id);
     if (!club.roster.some((p) => p.pos === 'GK')) {
       club.roster.push(makeYouthPlayer(loc.countryId, club.div === 1 ? 62 : 57, 'GK'));
@@ -376,7 +385,6 @@ export function prepareOffseason(career) {
   }
   recalcAllWages(career);
 
-  // Archiver la saison dans le palmarès global
   if (!Array.isArray(career.seasonArchive)) career.seasonArchive = [];
   career.seasonArchive.unshift({
     season: career.season,
@@ -397,11 +405,9 @@ export function prepareOffseason(career) {
   });
   if (career.seasonArchive.length > 20) career.seasonArchive.pop();
 
-  // Vieillir le coach
   career.manager.age = (career.manager.age || 38) + 1;
   const managerRetired = career.manager.age >= (career.manager.retireAge || 70);
 
-  // Offres de clubs + qualification européenne à venir
   const jobOffers = generateJobOffers(career);
   career.europe = europeNext;
 
@@ -425,6 +431,7 @@ export function prepareOffseason(career) {
     youthPromoted,
     progressedNames,
     expiringContracts,
+    infraAlerts,
     jobOffers,
     managerRetired,
   };
@@ -437,7 +444,6 @@ export function prepareOffseason(career) {
 export function startNextSeason(career, chosenClubId = null) {
   if (!career) return null;
 
-  // Changement de club si le coach accepte une offre
   if (chosenClubId && chosenClubId !== career.userClubId && career.clubs[chosenClubId]) {
     const loc = findClubLocation(career, chosenClubId);
     career.userClubId = chosenClubId;
@@ -458,7 +464,6 @@ export function startNextSeason(career, chosenClubId = null) {
   career.offseasonSummary = null;
   career.lastMatchReport = null;
 
-  // Re-synchroniser la Coupe d'Europe avec le club actif du coach
   if (career.europe?.comps) {
     let matchedComp = null;
     for (const k of ['UCL', 'UEL', 'UECL']) {
@@ -497,7 +502,6 @@ export function getGlobalStats(career) {
   const totalL = archive.reduce((s, a) => s + (a.l || 0), 0);
   const totalGF = archive.reduce((s, a) => s + (a.gf || 0), 0);
 
-  // Top joueurs mondiaux (par OVR)
   const topPlayers = [];
   for (const club of Object.values(career.clubs || {})) {
     for (const p of club.roster || []) {
@@ -505,6 +509,7 @@ export function getGlobalStats(career) {
     }
   }
   topPlayers.sort((a, b) => b.ovr - a.ovr);
+
   const topScorers = [];
   for (const club of Object.values(career.clubs || {})) {
     for (const p of club.roster || []) {
