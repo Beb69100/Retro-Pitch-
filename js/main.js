@@ -2691,6 +2691,7 @@ function step(dt) {
       updatePlayerMotion(p, prevX, prevY, dt);
     }
     resolvePlayerCollisions();
+  }
 
   if (owner) {
     const runFactor = clamp(owner.speed / 10, 0, 1);
