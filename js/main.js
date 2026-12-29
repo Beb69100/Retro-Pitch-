@@ -701,45 +701,53 @@ function getCameraTarget() {
     return { x: 0, y: 0, scale: fullScale };
   }
 
-  let targetSpanY = 73;
+  let targetSpanY = 58;
+  let maxSpanY = 70;
   let pinTop = false;
   let pinBottom = false;
-  let desiredX = game.ball.x + 18;
-  let desiredY = 0;
+  let desiredX = game.ball.x + 16;
+  let desiredY = game.ball.y * 0.48;
 
   if (game.tuto.active) {
     const curStep = TUTO_STEPS[game.tuto.stepIdx]?.id;
     if (curStep === 'SHOT') {
-      targetSpanY = 42;
+      targetSpanY = 40;
+      maxSpanY = 44;
       pinTop = true;
       desiredY = 0;
     } else {
-      targetSpanY = 58;
+      targetSpanY = 52;
+      maxSpanY = 58;
       desiredX = game.ball.x + 8;
       desiredY = game.ball.y * 0.35;
     }
   } else if (game.state === 'SIM_DEFENSE') {
-    targetSpanY = 73;
+    targetSpanY = 58;
+    maxSpanY = 70;
     pinBottom = true;
-    desiredY = 0;
+    desiredY = game.ball.y * 0.35;
   } else if (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY') {
-    targetSpanY = 44;
+    targetSpanY = 42;
+    maxSpanY = 46;
     pinTop = true;
     desiredY = 0;
   } else if (game.state === 'SET_PIECE' && game.setPieceType === 'FREE_KICK') {
-    targetSpanY = 68;
+    targetSpanY = 56;
+    maxSpanY = 66;
     pinTop = true;
-    desiredY = game.ball.y * 0.15;
+    desiredY = game.ball.y * 0.25;
   }
 
-  // Échelle strictement 1:1 : 73 m affiche toute la largeur (68 m) + les deux lignes de touche
-  const minSpanX = targetSpanY * 1.15;
-  const scale = Math.min(f.fw / targetSpanY, f.fh / minSpanX);
+  // Échelle stricte 1:1 : remplit la hauteur du terrain sans vide haut/bas tout en gardant ~52 à 70 m de large
+  const minFillScale = f.fh / (limX * 2);
+  const scale = game.tuto.active || (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY')
+    ? Math.min(f.fw / targetSpanY, f.fh / (targetSpanY * 1.15))
+    : Math.min(f.fw / 52, Math.max(f.fw / maxSpanY, minFillScale), f.fh / 60);
   const spanX = f.fh / scale;
   const spanY = f.fw / scale;
 
   const maxX = Math.max(0, limX - spanX * 0.5);
-  const maxY = Math.max(0, HALF_W - spanY * 0.5);
+  const maxY = Math.max(0, HALF_W + 1.5 - spanY * 0.5);
   const targetX = pinTop ? maxX : (pinBottom ? -maxX : desiredX);
 
   return {
@@ -2989,6 +2997,8 @@ function drawPlayerFigure(p, kit, isHome, isOwner, isSel) {
 
   ctx.save();
   ctx.translate(sx, sy);
+  const figScale = clamp((game.camScale || 6.5) / 7.0, 0.80, 1.04);
+ctx.scale(figScale, figScale);
 
   ctx.fillStyle = 'rgba(8, 22, 10, 0.42)';
   ctx.beginPath(); ctx.ellipse(0, 7.6, (divingNow || fallenNow) ? 16 : (tacklingNow ? 13.5 : 9.5), fallenNow ? 4.8 : 4.0, 0, 0, Math.PI * 2); ctx.fill();
@@ -3298,6 +3308,30 @@ ctx.save();
   }
 
   drawFootball(game.ball.x, game.ball.y, game.ball.z);
+  if (game.state === 'WAVE_ATTACK' && !game.tuto.active) {
+  ctx.save();
+  for (const p of game.home) {
+    if (p.hidden || p.role === 'GK' || p.id === game.ball.ownerId) continue;
+    const sp = toScreen(p.x, p.y);
+    if (sp.sx >= f.fx + 10 && sp.sx <= f.fx + f.fw - 10) continue;
+    const onLeft = sp.sx < f.fx + 10;
+    const ix = onLeft ? f.fx + 12 : f.fx + f.fw - 12;
+    const iy = clamp(sp.sy, f.fy + 22, f.fy + f.fh - 22);
+    ctx.fillStyle = homeKit.shirt;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(onLeft ? ix - 7 : ix + 7, iy);
+    ctx.lineTo(onLeft ? ix + 5 : ix - 5, iy - 6.5);
+    ctx.lineTo(onLeft ? ix + 5 : ix - 5, iy + 6.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 8px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(p.num), ix, iy + 13);
+  }
   ctx.restore();
 
   if (!game.tuto.active && !game.paused && (game.waveWaiting || (game.kickOffWaiting && game.setPieceType === 'KICKOFF'))) {
