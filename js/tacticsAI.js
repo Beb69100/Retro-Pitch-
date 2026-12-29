@@ -33,6 +33,8 @@ function createMemory() {
     pressUntil: 0,
     coverId: null,
     coverUntil: 0,
+    supportStId: null,
+    supportStUntil: 0,
     lastAtkCarrierId: null,
     underPressure: false,
     lastOppCarrierId: null,
@@ -105,7 +107,6 @@ function findDefensiveGaps(opponents, offsideCap, halfL, halfW) {
   const gaps = [];
   const defaultRunX = clamp(Math.min(offsideCap - 0.9, backlineX - 0.8), 2.0, Math.min(halfL - 3.0, offsideCap - 0.8));
 
-  // 1. Poches créées par un DC / latéral qui est sorti de la ligne
   for (let i = 0; i < steppedOut.length; i++) {
     const o = steppedOut[i];
     gaps.push({
@@ -117,7 +118,6 @@ function findDefensiveGaps(opponents, offsideCap, halfL, halfW) {
     });
   }
 
-  // 2. Intervalles ouverts entre défenseurs voisins (DC<->DC, DC<->FB)
   for (let i = 0; i < holding.length - 1; i++) {
     const a = holding[i];
     const b = holding[i + 1];
@@ -131,14 +131,12 @@ function findDefensiveGaps(opponents, offsideCap, halfL, halfW) {
       kind: 'gap',
       isPocket: true,
     });
-    // Si un trou est très large (ex. DC sorti), proposer deux couloirs pour éviter d'empiler BU et ailier
     if (width >= 20.0) {
       gaps.push({ x: gx, y: a.y + width * 0.33, width: width * 0.65, kind: 'gap', isPocket: true });
       gaps.push({ x: gx, y: a.y + width * 0.67, width: width * 0.65, kind: 'gap', isPocket: true });
     }
   }
 
-  // 3. Couloirs extérieurs libres si le latéral adverse resserre trop dans l'axe
   if (holding.length > 0) {
     const leftOuter = holding[0];
     const leftSpace = leftOuter.y - (-halfW + 4.0);
@@ -167,9 +165,6 @@ function findDefensiveGaps(opponents, offsideCap, halfL, halfW) {
   return gaps;
 }
 
-/**
- * Vérifie qu'aucun adversaire ne barre le couloir de course [player -> (tx, ty)].
- */
 function isRunCorridorClear(player, tx, ty, opponents) {
   const dx = tx - player.x;
   const dy = ty - player.y;
@@ -190,8 +185,8 @@ function isRunCorridorClear(player, tx, ty, opponents) {
 }
 
 /**
- * Écarte un défenseur en profondeur (-X pour milieux/défenseurs, +X pour attaquants)
- * pour éviter que le bloc ne s'aplatisse sur la ligne horizontale du ballon.
+ * Écarte un défenseur en profondeur avec un côté stable (preferredSideY)
+ * pour éviter qu'il ne bascule autour du porteur quand le ballon oscille.
  */
 function enforceDefensiveClearance(tx, ty, refX, refY, minDist, role, preferredSideY, halfL, halfW) {
   const dx = tx - refX;
@@ -200,7 +195,9 @@ function enforceDefensiveClearance(tx, ty, refX, refY, minDist, role, preferredS
   if (d >= minDist) return { x: tx, y: ty };
 
   const dirX = role === 'ST' ? 0.78 : (role === 'W' ? (dx >= 0 ? 0.55 : -0.68) : -0.78);
-  const sideSign = Math.abs(dy) > 1.5 ? Math.sign(dy) : (preferredSideY >= 0 ? 1 : -1);
+  const sideSign = Math.abs(preferredSideY) >= 1.5
+    ? Math.sign(preferredSideY)
+    : (Math.abs(dy) > 1.5 ? Math.sign(dy) : 1);
   const dirY = sideSign * 0.62;
   const nLen = Math.hypot(dirX, dirY);
 
@@ -210,10 +207,6 @@ function enforceDefensiveClearance(tx, ty, refX, refY, minDist, role, preferredS
   };
 }
 
-/**
- * Évalue l'ouverture de la ligne de passe [carrier -> (tx, ty)]
- * avec le cône d'ombre de chaque adversaire (0 = bouchée, 1 = ouverte).
- */
 export function evaluatePassLaneOpenness(carrier, tx, ty, opponents) {
   const segX = tx - carrier.x;
   const segY = ty - carrier.y;
@@ -249,16 +242,17 @@ export function evaluatePassLaneOpenness(carrier, tx, ty, opponents) {
 function scoreAttackCandidate(pt, ctx) {
   const {
     player, carrier, allocatedTargets, opponents,
-    offsideCap, preferForward, isOutlet, carrierUnderPressure, lockedPt, halfL, halfW,
+    offsideCap, preferForward, isOutlet, carrierUnderPressure, lockedPt, offQ = 0, halfL, halfW,
   } = ctx;
 
   const x = clamp(pt.x, -halfL + 6.5, Math.min(halfL - 2.5, offsideCap));
   const y = clamp(pt.y, -halfW + 3.0, halfW - 3.0);
   const isPocket = Boolean(pt.isPocket);
 
-  // 1. Ouverture réelle de la ligne de passe
+  // 1. Ouverture de la ligne de passe (les bons profils Offensif la lisent mieux)
   const laneOpen = evaluatePassLaneOpenness(carrier, x, y, opponents);
-  let score = laneOpen * 44.0;
+  const laneWeight = 44.0 * clamp(1.0 + offQ * 0.42, 0.48, 1.32);
+  let score = laneOpen * laneWeight;
 
   // 2. Espace libre autour du point cible
   let minOppDist = Infinity;
@@ -266,13 +260,15 @@ function scoreAttackCandidate(pt, ctx) {
     const d = dist(x, y, opponents[i].x, opponents[i].y);
     if (d < minOppDist) minOppDist = d;
   }
-  score += Math.min(minOppDist, 11.0) * 3.1;
+  const spaceWeight = 3.1 * clamp(1.0 + offQ * 0.35, 0.55, 1.28);
+  score += Math.min(minOppDist, 11.0) * spaceWeight;
 
-  // 3. Bonus fort pour s'engouffrer dans une poche libérée / un couloir libre
+  // 3. Bonus de poche / couloir libre (modulé par l'intelligence offensive)
   if (isPocket) {
-    score += 16.0 + clamp(((pt.width || 11.0) - 9.0) * 1.1, 0, 10.0);
-    if (pt.kind === 'vacated') score += 11.0;
-    if (isRunCorridorClear(player, x, y, opponents)) score += 10.0;
+    const pocketScale = clamp(1.0 + offQ * 0.55, 0.30, 1.40);
+    score += (16.0 + clamp(((pt.width || 11.0) - 9.0) * 1.1, 0, 10.0)) * pocketScale;
+    if (pt.kind === 'vacated') score += 11.0 * pocketScale;
+    if (isRunCorridorClear(player, x, y, opponents)) score += 10.0 * clamp(1.0 + offQ * 0.25, 0.55, 1.25);
   }
 
   // 4. Anti-empilement strict entre coéquipiers
@@ -284,7 +280,7 @@ function scoreAttackCandidate(pt, ctx) {
     if (d < minMateDist) score -= (minMateDist - d) * 6.0;
   }
 
-  // 5. Distance jouable depuis le porteur (élargie pour les appels en poche de BU / ailier)
+  // 5. Distance jouable depuis le porteur
   const dCarrier = dist(carrier.x, carrier.y, x, y);
   const minCarrierDist = isOutlet ? 8.5 : 11.5;
   if (dCarrier < minCarrierDist) score -= (minCarrierDist - dCarrier) * 6.5;
@@ -292,7 +288,7 @@ function scoreAttackCandidate(pt, ctx) {
   const distPenaltySlope = isPocket ? 0.45 : 1.15;
   if (dCarrier > maxCarrierDist) score -= (dCarrier - maxCarrierDist) * distPenaltySlope;
 
-  // 6. Malus frontal : interdit aux MC/CAM de se coller pile dans l'axe devant le porteur
+  // 6. Malus frontal : évite aux MC/CAM de se coller pile dans l'axe devant le porteur
   if (player.role === 'CM' || player.role === 'CAM') {
     const dxF = x - carrier.x;
     const dyF = Math.abs(y - carrier.y);
@@ -318,6 +314,7 @@ function scoreAttackCandidate(pt, ctx) {
 
 function pickBestCandidate(candidates, ctx, mem) {
   const prev = mem.locks.get(ctx.player.id);
+  const offQ = ctx.offQ || 0;
   let validLock = null;
 
   if (prev && prev.until > mem.time) {
@@ -347,19 +344,23 @@ function pickBestCandidate(candidates, ctx, mem) {
     if (!best || res.score > best.score) best = res;
   }
 
-  // Casser immédiatement le verrou si une nouvelle poche vient de s'ouvrir
-  const newPocketOpened = Boolean(best && best.isPocket && (!validLock || !validLock.isPocket) && validLock && best.score > validLock.score + 3.0);
-  if (validLock && !newPocketOpened && (!best || best.score < validLock.score + 7.5)) {
+  const pocketLead = offQ < -0.2 ? 6.5 : 3.0;
+  const lockMargin = offQ < -0.2 ? 9.5 : 7.0;
+  const newPocketOpened = Boolean(
+    best && best.isPocket && (!validLock || !validLock.isPocket) && validLock && best.score > validLock.score + pocketLead
+  );
+  if (validLock && !newPocketOpened && (!best || best.score < validLock.score + lockMargin)) {
     return { x: validLock.x, y: validLock.y, laneOpen: validLock.laneOpen, isPocket: validLock.isPocket };
   }
 
   if (best) {
+    const lockDur = offQ < -0.2 ? LOCK_SECONDS + 0.30 : LOCK_SECONDS;
     mem.locks.set(ctx.player.id, {
       x: best.x,
       y: best.y,
       score: best.score,
       laneOpen: best.laneOpen,
-      until: mem.time + LOCK_SECONDS,
+      until: mem.time + lockDur,
       carrierId: ctx.carrier.id,
       carrierX: ctx.carrier.x,
       carrierY: ctx.carrier.y,
@@ -376,7 +377,6 @@ function pickBestCandidate(candidates, ctx, mem) {
 function applyOffensiveDynamics(results, players, opponents, ball, carrier, offsideCap, strat, mem, halfL, halfW) {
   const allocated = [{ id: carrier.id, x: carrier.x, y: carrier.y }];
 
-  // Pression réelle avec hystérésis
   let minOppThreatDist = Infinity;
   for (let i = 0; i < opponents.length; i++) {
     const o = opponents[i];
@@ -402,7 +402,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
   const ballSideSign = ball.y >= 0 ? 1 : -1;
   const lineShift = clamp((strat.lineShift || 0) * 0.25, -4.0, 5.5);
 
-  // Transition douce entre relance basse et jeu au milieu (supprime le yo-yo du MDC)
   const buildBlend = clamp((-6.0 - carrier.x) / 18.0, 0, 1);
   const carrierIsBackline = carrier.role === 'CB' || carrier.role === 'FB';
   const isDeepBuildUp = carrierIsBackline && carrier.x < -10.0;
@@ -414,13 +413,52 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       .sort((a, b) => Math.abs(a.baseY - ball.y) - Math.abs(b.baseY - ball.y))[0].id;
   }
 
+  // Duo d'attaquants complémentaires (Pivot / Collectif vs Renard / Finisseur)
+  let supportStId = null;
+  if (allSTs.length >= 2) {
+    const forcedCollectif = allSTs.find((s) => s.trait === 'COLLECTIF');
+    const forcedFox = allSTs.find((s) => s.trait === 'RENARD');
+    if (forcedCollectif) {
+      supportStId = forcedCollectif.id;
+    } else if (forcedFox) {
+      supportStId = allSTs.find((s) => s.id !== forcedFox.id)?.id || null;
+    } else {
+      const sortedByBall = allSTs
+        .slice()
+        .sort((a, b) => Math.abs(a.baseY - ball.y) - Math.abs(b.baseY - ball.y));
+      const candidateSupport = sortedByBall[0];
+      const keepPrev = mem.supportStId && mem.supportStUntil > mem.time && allSTs.some((s) => s.id === mem.supportStId);
+      if (keepPrev && Math.abs(ball.y) < 10.0) {
+        supportStId = mem.supportStId;
+      } else if (candidateSupport) {
+        supportStId = candidateSupport.id;
+        mem.supportStId = supportStId;
+        mem.supportStUntil = mem.time + 2.2;
+      }
+    }
+  }
+
   const ordered = players
     .slice()
-    .sort((a, b) => (ATTACK_PRIORITY[a.role] || 5) - (ATTACK_PRIORITY[b.role] || 5));
+    .sort((a, b) => {
+      const pa = ATTACK_PRIORITY[a.role] || 5;
+      const pb = ATTACK_PRIORITY[b.role] || 5;
+      if (pa !== pb) return pa - pb;
+      if (a.role === 'ST' && supportStId) {
+        if (a.id === supportStId) return 1;
+        if (b.id === supportStId) return -1;
+      }
+      return 0;
+    });
 
   for (let i = 0; i < ordered.length; i++) {
     const p = ordered[i];
     if (p.role === 'GK' || p.id === carrier.id) continue;
+
+    const pOff = p.offense != null ? p.offense : 75;
+    const offQ = clamp((pOff - 75) / 20, -1.2, 1.1);
+    const minGapWidth = pOff < 66 ? 14.5 : (pOff < 74 ? 11.5 : 9.0);
+    const visibleGaps = gaps.filter((g) => g.width >= minGapWidth);
 
     const anchorSide = Math.abs(p.baseY) < 2.0 ? -ballSideSign : (p.baseY >= 0 ? 1 : -1);
     const sameSideAsBall = anchorSide === ballSideSign;
@@ -434,7 +472,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       isOutlet = isOutletCM && !isDeepBuildUp;
 
       if (isDeepBuildUp) {
-        // Relance basse : les MC gardent des paliers échelonnés devant le MDC sans décrocher dans les pieds
         const minAhead = isOutletCM ? 13.5 : 18.0;
         const baseX = clamp(
           Math.max(p.baseX - 3.0 + lineShift, carrier.x + minAhead),
@@ -478,9 +515,8 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
           { x: floorX + 4.5, y: clamp(anchorSide * 18.5, -halfW + 5, halfW - 5) },
           { x: floorX + 2.0, y: clamp(-ballSideSign * 12.0, -halfW + 7, halfW - 7) },
         ];
-        // Plongée tardive d'un MC/CAM dans une grosse poche centrale libre
-        if (carrier.x > -8.0) {
-          gaps
+        if (carrier.x > -8.0 && pOff >= 66) {
+          visibleGaps
             .filter((g) => Math.abs(g.y) < 16.0 && g.width >= 11.5)
             .slice(0, 2)
             .forEach((g) => candidates.push({
@@ -495,7 +531,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       }
     } else if (p.role === 'CDM') {
       preferForward = false;
-      // Transition continue : devant les défenseurs en zone basse, soutien derrière le milieu plus haut
       const relX = buildBlend * 11.0 + (1.0 - buildBlend) * (-9.5);
       const pivotX = clamp(carrier.x + relX, -24.0, halfL - 22.0);
       isOutlet = buildBlend < 0.55;
@@ -512,8 +547,7 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       const dCarrier = dist(p.x, p.y, carrier.x, carrier.y);
       const wideLineY = wingSide * clamp(halfW * 0.68, 21.0, 23.5);
 
-      // Couloirs exploitables DC<->FB du côté de cet ailier
-      const sideGaps = gaps
+      const sideGaps = visibleGaps
         .filter((g) => Math.sign(g.y) === wingSide && Math.abs(g.y) >= 8.5 && Math.abs(g.y) <= 23.5)
         .sort((a, b) => (b.kind === 'vacated' ? 1 : 0) - (a.kind === 'vacated' ? 1 : 0) || b.width - a.width);
 
@@ -534,7 +568,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
             { x: runX, y: wingSide * 19.0 },
             { x: clamp(carrier.x + 14.0, -halfL + 18, offsideCap - 1.2), y: wingSide * 24.0 },
           ];
-          // Plongée diagonale dans l'espace libre entre latéral et DC
           sideGaps.slice(0, 2).forEach((g) => {
             candidates.push({
               x: clamp(g.x, carrier.x + 10.0, offsideCap - 0.9),
@@ -567,39 +600,60 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
         state = finalThird || sideGaps.length > 0 ? 'RUN' : 'HOLD';
       }
     } else if (p.role === 'ST') {
+      const isTwoST = allSTs.length >= 2;
+      const isSupportST = isTwoST && p.id === supportStId;
       const followY = clamp(ball.y * 0.35, -11.0, 11.0);
-      const splitOffset = allSTs.length >= 2 ? anchorSide * 6.0 : 0;
+      const splitOffset = isTwoST ? anchorSide * (isSupportST ? 7.5 : 5.5) : 0;
       const dCarrier = dist(p.x, p.y, carrier.x, carrier.y);
 
-      const lineX = Math.min(offsideCap - 0.9, Math.max(carrier.x + 16.0, offsideCap - 1.4));
-      const checkingIn = carrierUnderPressure && ball.x > 10.0 && dCarrier < 24.0;
-      const checkX = clamp(carrier.x + 12.5, 4.0, offsideCap - 2.0);
+      if (isSupportST) {
+        // Pivot / Collectif : décroche entre les lignes pour combiner pendant que le 2e BU fixe la défense
+        const safeMaxDropX = Math.max(-6.0, offsideCap - 6.5);
+        const dropX = clamp(
+          Math.min(offsideCap - 8.5, Math.max(carrier.x + 8.0, offsideCap - 12.5)),
+          -8.0,
+          safeMaxDropX
+        );
+        const pivotSide = Math.abs(carrier.y - anchorSide * 8.5) < 7.0 ? -anchorSide : anchorSide;
+        const dropY = clamp(ball.y * 0.35 + pivotSide * 7.5, -16.5, 16.5);
+        candidates = [
+          { x: dropX, y: dropY },
+          { x: clamp(dropX - 3.0, -10.0, safeMaxDropX), y: clamp(ball.y * 0.28 + pivotSide * 10.5, -18.5, 18.5) },
+          { x: clamp(dropX + 3.0, -6.0, Math.max(-3.0, offsideCap - 5.0)), y: clamp(-ballSideSign * 5.0, -12.0, 12.0) },
+        ];
+        preferForward = false;
+        isOutlet = carrier.x > -14.0;
+        state = 'SUPPORT';
+      } else {
+        // Renard / Finisseur (ou pointe unique) : reste haut et attaque les poches en profondeur
+        const lineX = Math.min(offsideCap - 0.9, Math.max(carrier.x + 16.0, offsideCap - 1.4));
+        const checkingIn = !isTwoST && carrierUnderPressure && ball.x > 10.0 && dCarrier < 24.0;
+        const checkX = clamp(carrier.x + 12.5, 4.0, offsideCap - 2.0);
 
-      candidates = [
-        { x: checkingIn ? checkX : lineX, y: clamp(followY + splitOffset, -15, 15) },
-        { x: checkingIn ? checkX + 2.0 : lineX, y: clamp(followY + ballSideSign * 5.5 + splitOffset * 0.4, -16, 16) },
-      ];
+        candidates = [
+          { x: checkingIn ? checkX : lineX, y: clamp(followY + splitOffset, -15, 15) },
+          { x: checkingIn ? checkX + 2.0 : lineX, y: clamp(followY + ballSideSign * 5.5 + splitOffset * 0.4, -16, 16) },
+        ];
 
-      // Cible en priorité les poches centrales / demi-espaces et les trous laissés par un DC sorti
-      if (!checkingIn) {
-        const centralGaps = gaps
-          .filter((g) => Math.abs(g.y) <= 17.5)
-          .sort((a, b) => (b.kind === 'vacated' ? 1 : 0) - (a.kind === 'vacated' ? 1 : 0) || b.width - a.width);
-        centralGaps.slice(0, 3).forEach((g) => {
-          candidates.push({
-            x: g.x,
-            y: clamp(g.y + splitOffset * 0.35, -17.0, 17.0),
-            width: g.width,
-            kind: g.kind,
-            isPocket: true,
+        if (!checkingIn) {
+          const centralGaps = visibleGaps
+            .filter((g) => Math.abs(g.y) <= 17.5)
+            .sort((a, b) => (b.kind === 'vacated' ? 1 : 0) - (a.kind === 'vacated' ? 1 : 0) || b.width - a.width);
+          centralGaps.slice(0, 3).forEach((g) => {
+            candidates.push({
+              x: g.x,
+              y: clamp(g.y + splitOffset * 0.35, -17.0, 17.0),
+              width: g.width,
+              kind: g.kind,
+              isPocket: true,
+            });
           });
-        });
+        }
+        state = checkingIn ? 'SUPPORT' : 'RUN';
       }
-      state = checkingIn ? 'SUPPORT' : 'RUN';
     } else if (p.role === 'CB') {
       preferForward = false;
       const isBackBuild = carrier.role === 'CB' || (carrier.role === 'FB' && carrier.x < -20.0);
-      // En relance DC/FB, l'autre DC reste en ligne (sans reculer sur le gardien)
       const supportX = isBackBuild
         ? clamp(Math.max(carrier.x - 3.5, -37.0), -37.0, 2.0)
         : clamp(Math.max(ball.x - (sameSideAsBall ? 9.5 : 13.0) + lineShift * 0.5, -37.0), -37.0, 4.0);
@@ -613,7 +667,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       const isBallSide = side === ballSideSign;
 
       if (myCBCount === 0) {
-        // Filet 9v9/8v8 (sans DC) : les deux latéraux forment une charnière propre sans coller le gardien
         preferForward = false;
         const isPartnerBack = carrier.role === 'FB' && carrier.x < -18.0;
         const backX = isPartnerBack
@@ -625,7 +678,6 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
         ];
         state = isBallSide ? 'SUPPORT' : 'HOLD';
       } else if (carrier.role === 'CB' && carrier.x < -18.0) {
-        // Quand un DC a le ballon en zone basse, le latéral côté ballon monte ouvrir le couloir
         const fbX = clamp(carrier.x + (isBallSide ? 12.0 : 4.0), -26.0, 4.0);
         candidates = [
           { x: fbX, y: side * (isBallSide ? 22.5 : 17.0) },
@@ -659,19 +711,21 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       candidates,
       {
         player: p, carrier, allocatedTargets: allocated, opponents,
-        offsideCap, preferForward, isOutlet, isBuildUp: isDeepBuildUp, carrierUnderPressure, halfL, halfW,
+        offsideCap, preferForward, isOutlet, isBuildUp: isDeepBuildUp,
+        carrierUnderPressure, offQ, halfL, halfW,
       },
       mem
     );
 
     const runFast = state === 'RUN' || chosen.isPocket;
+    const offSpeedMod = clamp(1.0 + offQ * 0.08, 0.90, 1.08);
     results.set(p.id, {
       x: chosen.x,
       y: chosen.y,
       role: p.role,
       state: chosen.isPocket ? 'RUN' : state,
       shouldPress: false,
-      speedMult: runFast ? 1.24 : (state === 'SUPPORT' ? 1.06 : 0.86),
+      speedMult: (runFast ? 1.24 : (state === 'SUPPORT' ? 1.06 : 0.86)) * offSpeedMod,
       laneOpen: chosen.laneOpen,
     });
     allocated.push({ id: p.id, x: chosen.x, y: chosen.y });
@@ -683,6 +737,12 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
   const myCBCount = fieldPlayers.filter((p) => p.role === 'CB').length;
   const pressLevel = clamp(strat.press == null ? 0.65 : strat.press, 0.25, 1.35);
   const lineShift = clamp(strat.lineShift || 0, -14.0, 22.0);
+
+  const avgDef = fieldPlayers.length
+    ? fieldPlayers.reduce((s, p) => s + (p.defense != null ? p.defense : 75), 0) / fieldPlayers.length
+    : 75;
+  const teamDefQ = clamp((avgDef - 75) / 20, -1.2, 1.1);
+  const extraReactDelay = teamDefQ < 0 ? (-teamDefQ) * 0.28 : 0;
 
   const inBox = ball.x < -halfL + 17.5 && Math.abs(ball.y) < 18.5;
   const isHighZone = ball.x > 10.0;
@@ -697,7 +757,7 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
       mem.lastOppCarrierId !== oppCarrier.id &&
       (mem.time - mem.lastOppCarrierAt) < 2.4
     ) {
-      mem.pressCooldown = Math.max(mem.pressCooldown, inBox ? 0.15 : 0.55);
+      mem.pressCooldown = Math.max(mem.pressCooldown, (inBox ? 0.15 : 0.55) + extraReactDelay);
       const dx = Math.abs(oppCarrier.x - mem.lastOppCarrierX);
       const dy = Math.abs(oppCarrier.y - mem.lastOppCarrierY);
       if (ball.x < 8.0 && pressLevel >= 0.45 && dx < 9.0 && dy > 7.5) {
@@ -872,7 +932,8 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
   const defLineX = clamp(Math.min(rawDefLineX, Math.max(-halfL + 8.5, ball.x - 6.0)), -halfL + 8.5, -10.0);
   const midLineX = clamp(defLineX + clamp(17.0 - pressLevel * 1.4, 14.5, 17.5), -halfL + 21.0, 10.0);
   const attLineX = clamp(midLineX + 16.0, -8.0, 28.0);
-  const blockShiftY = clamp(ball.y * 0.25, -8.0, 8.0);
+  const shiftScale = clamp(0.25 + teamDefQ * 0.08, 0.14, 0.34);
+  const blockShiftY = clamp(ball.y * shiftScale, -9.0, 9.0);
   const oppStrikers = opponents.filter((o) => o.role === 'ST');
   const holdMinBallDist = inBox
     ? 5.0
@@ -883,7 +944,7 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
     const dPresser = dist(presser.x, presser.y, ball.x, ball.y);
     const softContain = isHighZone && pressLevel < 0.75 && !ball.isLoose;
     const canCloseDown = !softContain && (inBox || ball.isLoose || (mem.pressCooldown <= 0 && dPresser < 17.5));
-    const pushOutY = Math.abs(ball.y) > 3.0 ? -Math.sign(ball.y) * 1.15 : 0;
+    const pushOutY = clamp(-ball.y * 0.14, -1.15, 1.15);
     const backOffset = inBox ? 0.75 : (softContain ? 4.2 : (isHighZone ? 2.6 : 2.2));
     presserTarget = {
       x: clamp(ball.x - backOffset, -halfL + 3.0, halfL - 4.0),
@@ -896,6 +957,12 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
   for (let i = 0; i < fieldPlayers.length; i++) {
     const p = fieldPlayers[i];
     if (p.id === aerialChaserId) continue;
+
+    const pDef = p.defense != null ? p.defense : 75;
+    const defQ = clamp((pDef - 75) / 20, -1.2, 1.1);
+    const errAmp = defQ < 0 ? clamp(-defQ * 2.6, 0, 3.0) : 0;
+    const errX = errAmp * Math.sin(mem.time * 0.55 + (p.index || 1) * 1.9);
+    const errY = errAmp * Math.cos(mem.time * 0.45 + (p.index || 1) * 2.7);
 
     if (presserTarget && presser && p.id === presser.id) {
       results.set(p.id, {
@@ -912,8 +979,8 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
     }
 
     if (useCover && coverPlayer && p.id === coverPlayer.id && (inBox || primaryThreat)) {
-      let cx = inBox ? ball.x - 1.8 : ball.x * 0.25 + primaryThreat.x * 0.75 - 2.2;
-      let cy = inBox ? ball.y + (p.baseY >= 0 ? 3.5 : -3.5) : ball.y * 0.25 + primaryThreat.y * 0.75;
+      let cx = inBox ? ball.x - 1.8 : ball.x * 0.25 + primaryThreat.x * 0.75 - 2.2 + errX * 0.85;
+      let cy = inBox ? ball.y + (p.baseY >= 0 ? 3.5 : -3.5) : ball.y * 0.25 + primaryThreat.y * 0.75 + errY * 0.85;
       if (!inBox && presserTarget) {
         const sep = enforceDefensiveClearance(cx, cy, presserTarget.x, presserTarget.y, 6.5, p.role, p.baseY, halfL, halfW);
         cx = sep.x; cy = sep.y;
@@ -937,25 +1004,30 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
 
     if (p.role === 'CB') {
       const slotY = clamp(p.baseY * 0.72, -13.0, 13.0);
+      const markRange = clamp(13.5 + defQ * 2.5, 10.0, 16.5);
+      const markCushion = clamp(2.6 - defQ * 0.9, 1.8, 4.2);
       const assignedSt = oppStrikers.find(
-        (s) => s.x < defLineX + 10.0 && Math.abs(s.y - slotY) < 14.0
+        (s) => s.x < defLineX + 10.0 && Math.abs(s.y - slotY) < markRange
       );
       if (assignedSt) {
-        tx = clamp(Math.min(defLineX + 2.0, assignedSt.x - 2.5), -halfL + 7.0, -10.0);
-        ty = clamp(assignedSt.y * 0.85, -16.0, 16.0);
+        tx = clamp(Math.min(defLineX + 2.0, assignedSt.x - markCushion) + errX * 0.7, -halfL + 7.0, -10.0);
+        ty = clamp(assignedSt.y * 0.85 + errY * 0.7, -16.5, 16.5);
       } else {
-        tx = defLineX;
-        ty = clamp(slotY + blockShiftY * 0.40, -18.0, 18.0);
+        tx = defLineX + errX;
+        ty = clamp(slotY + blockShiftY * 0.40 + errY, -18.5, 18.5);
       }
     } else if (p.role === 'FB') {
       const side = p.baseY < 0 ? -1 : 1;
       const isBallSide = (side < 0 && ball.y < 0) || (side > 0 && ball.y >= 0);
-      const wideY = myCBCount === 0 ? (isBallSide ? 14.0 : 9.0) : (isBallSide ? 22.0 : 15.0);
-      tx = defLineX + (isBallSide ? 2.5 : -1.0);
-      ty = clamp(side * wideY + blockShiftY * 0.30, -halfW + 3.0, halfW - 3.0);
+      const fbLeak = defQ < 0 ? (-defQ) * 2.2 : 0;
+      const wideY = myCBCount === 0
+        ? (isBallSide ? 14.0 : 9.0) + fbLeak * 0.5
+        : (isBallSide ? 22.0 : 15.0) + fbLeak;
+      tx = defLineX + (isBallSide ? 2.5 : -1.0) + errX;
+      ty = clamp(side * wideY + blockShiftY * 0.30 + errY * 0.6, -halfW + 3.0, halfW - 3.0);
     } else if (p.role === 'CDM' || p.role === 'CM' || p.role === 'CAM') {
-      tx = midLineX + (p.role === 'CDM' ? -3.5 : (p.role === 'CAM' ? 4.5 : 0));
-      ty = clamp(p.baseY * 0.88 + blockShiftY * 0.30, -halfW + 5.0, halfW - 5.0);
+      tx = midLineX + (p.role === 'CDM' ? -3.5 : (p.role === 'CAM' ? 4.5 : 0)) + errX;
+      ty = clamp(p.baseY * 0.88 + blockShiftY * 0.30 + errY, -halfW + 5.0, halfW - 5.0);
     } else if (p.role === 'ST') {
       tx = isHighZone ? attLineX : clamp(Math.max(attLineX, ball.x + 9.5), -6.0, 30.0);
       ty = clamp(p.baseY * 0.92 + blockShiftY * 0.20, -halfW + 5.0, halfW - 5.0);
@@ -1010,6 +1082,9 @@ export function computeTactics(input) {
         baseX: mirrorX(p.baseX != null ? p.baseX : p.x, isAway),
         baseY: mirrorY(p.baseY != null ? p.baseY : p.y, isAway),
         sprintHeld: Boolean(p.sprintHeld),
+        offense: p.offense != null ? p.offense : 75,
+        defense: p.defense != null ? p.defense : 75,
+        trait: p.trait || null,
       };
       m.role = inferRole(m, input.formationId, halfW);
       return m;
@@ -1028,6 +1103,9 @@ export function computeTactics(input) {
         vy: mirrorY(o.vy || 0, isAway),
         baseX: mirrorX(o.baseX != null ? o.baseX : o.x, isAway),
         baseY: mirrorY(o.baseY != null ? o.baseY : o.y, isAway),
+        offense: o.offense != null ? o.offense : 75,
+        defense: o.defense != null ? o.defense : 75,
+        trait: o.trait || null,
       };
       m.role = inferRole(m, input.oppFormationId, halfW);
       return m;
