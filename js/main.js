@@ -1131,12 +1131,13 @@ function queueSetPiece(type, fouledPlayer, fx, fy) {
     1100
   );
 }
-function startPenalty(fouledPlayer) {
-  sfx.whistle(true); sfx.crowdReact('DRIBBLE');
+function startPenalty(fouledPlayer, silent = false) {
+  if (!silent) { sfx.whistle(true); sfx.crowdReact('DRIBBLE'); }
   if (!game.tuto.active) game.matchStats.home.setPieces += 1;
   game.lastSetPieceWave = game.wave;
   game.setPieceType = 'PENALTY'; game.kickOffWaiting = true; game.waveWaiting = false; game.state = 'SET_PIECE'; game.waveTime = 0;
   game.slingshot = null; game.shotPreview = null; game.activePointers.clear();
+  game.inputLockTimer = Math.max(game.inputLockTimer, 0.55);
   document.getElementById('simCard').classList.remove('show', 'offside', 'safe');
   document.getElementById('tickerCard').classList.remove('show', 'offside', 'safe');
 
@@ -1160,8 +1161,8 @@ function startPenalty(fouledPlayer) {
   showBanner('PÉNALTY !', `Faute sur ${fouledPlayer.name} · Glisse vers un coin du but`, 'setpiece', 1800);
 }
 
-function startFreeKick(fx, fy, fouledPlayer) {
-  sfx.whistle(true); sfx.crowdReact('DRIBBLE');
+function startFreeKick(fx, fy, fouledPlayer, silent = false) {
+  if (!silent) { sfx.whistle(true); sfx.crowdReact('DRIBBLE'); }
   if (!game.tuto.active) game.matchStats.home.setPieces += 1;
   game.lastSetPieceWave = game.wave;
   game.setPieceType = 'FREE_KICK'; game.kickOffWaiting = true; game.waveWaiting = false; game.state = 'SET_PIECE'; game.waveTime = 0;
@@ -2139,6 +2140,11 @@ function renderTacticsDrawer() {
     };
     sRow.appendChild(b);
   });
+
+  const pList = document.getElementById('pitchSquadList');
+  const bList = document.getElementById('benchSquadList');
+  pList.innerHTML = '';
+  bList.innerHTML = '';
   game.homeSquad.pitch.forEach((p, idx) => {
     const pos = p.naturalRole && p.naturalRole !== 'SUB' ? p.naturalRole : p.role;
     const d = document.createElement('div');
@@ -2919,7 +2925,6 @@ function step(dt) {
     if (!game.tuto.active) {
       const inBox = owner.x > HALF_L - 17 && Math.abs(owner.y) < 18.5;
       const contactLimit = inBox ? 0.22 : 0.55;
-      if (inBox || owner.graceTimer <= 0) {
         let inContact = false;
       if (inBox || owner.graceTimer <= 0) {
         for (const opp of game.away) {
