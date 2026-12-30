@@ -27,6 +27,13 @@ import {
 } from './season.js';
 import { ensureClubStaff, getStaffEffects, getCoachProgBonus } from './staff.js';
 import { ensurePlayerTrait, normalizeTrait, maybeUnlockOrUpgradeTrait, buildTraitMatchNotes } from './traits.js';
+import {
+  ensureBoardState,
+  updateBoardAfterMatch,
+  getReboundClubOffers,
+  runAiTransferTick,
+  rollIncomingOfferForUser,
+} from './world.js';
 
 let activeCareer = null;
 let activeSlot = 1;
@@ -97,6 +104,8 @@ function ensureCareerFields(career, runWorldMigration = false) {
   if (typeof career.scoutsUsedThisWeek === 'undefined') career.scoutsUsedThisWeek = 0;
   if (typeof career.pendingShootout === 'undefined') career.pendingShootout = null;
   if (!Array.isArray(career.seasonArchive)) career.seasonArchive = [];
+  if (!Array.isArray(career.transferNews)) career.transferNews = [];
+  if (!Array.isArray(career.incomingOffers)) career.incomingOffers = [];
   if (!Array.isArray(career.manager?.trophies) && career.manager) career.manager.trophies = [];
   if (!career.cup) career.cup = initNationalCup(career);
   if (!career.europe) {
@@ -107,9 +116,11 @@ function ensureCareerFields(career, runWorldMigration = false) {
   if (career.europe && !Array.isArray(career.europe.triggerRounds)) {
     career.europe.triggerRounds = [...EURO_TRIGGER_ROUNDS];
   }
+  if (career.phase === 'SEASON') ensureBoardState(career);
   if (runWorldMigration || (career.dataVersion || 1) < 2) {
     for (const c of Object.values(career.clubs || {})) {
       ensureClubInfraState(c);
+      ensureClubStaff(c);
       if (Array.isArray(c.roster)) {
         c.roster.forEach(ensurePlayerFields);
         c.weeklyWageTotal = c.roster.reduce((s, p) => s + (p.sal || 0), 0);
@@ -121,6 +132,7 @@ function ensureCareerFields(career, runWorldMigration = false) {
     const userClub = career.clubs?.[career.userClubId];
     if (userClub) {
       ensureClubInfraState(userClub);
+      ensureClubStaff(userClub);
       if (userClub.roster) userClub.roster.forEach(ensurePlayerFields);
     }
   }
@@ -227,16 +239,17 @@ export async function renewPlayerContract(playerId, years = 2) {
   if (p.onLoanFrom) return { ok: false, msg: 'Impossible de prolonger un joueur en prêt.' };
   if (p.con >= 5) return { ok: false, msg: 'Contrat déjà au maximum (5 ans).' };
 
-  const cost = getRenewalCost(p);
+  const safeYrs = clamp(Number(years || 2), 1, 5 - p.con);
+  const cost = Math.max(10000, Math.round((getRenewalCost(p) * (safeYrs / 2)) / 1000) * 1000);
   if (club.budget < cost) {
     return { ok: false, msg: `Budget insuffisant pour la prime (${Math.round(cost / 1000)} k€).` };
   }
 
   club.budget -= cost;
-  p.con = Math.min(5, p.con + years);
+  p.con = Math.min(5, p.con + safeYrs);
   p.mor = Math.min(100, p.mor + 12);
   await saveActiveCareer();
-  return { ok: true, msg: `${p.n} prolonge jusqu'à ${p.con} ans (moral +12).` };
+  return { ok: true, msg: `${p.n} prolonge de +${safeYrs} an(s) (${p.con} ans · moral +12).` };
 }
 
 export function getUserClub() {
@@ -322,12 +335,13 @@ function applyWeeklyTraining(career) {
   if (!club) return [];
   const plan = career.trainingPlan || 'BALANCED';
   const infraBonus = 1 + (club.infra?.training || 1) * 0.12;
+  const staffFx = getStaffEffects(club);
   const notes = [];
 
   club.roster.forEach((p, idx) => {
     ensurePlayerFields(p);
     if (p.inj > 0) return;
-    const fitDelta = plan === 'REST' ? 16 : (plan === 'FITNESS' ? -4 : 6);
+    const fitDelta = (plan === 'REST' ? 16 : (plan === 'FITNESS' ? -4 : 6)) + staffFx.extraFitRecovery;
     p.fit = clamp(p.fit + fitDelta, 45, 100);
     if (plan === 'REST') p.mor = clamp(p.mor + 2, 20, 100);
 
@@ -336,16 +350,18 @@ function applyWeeklyTraining(career) {
     const baseChance = (p.age <= 23 ? 0.22 : p.age <= 27 ? 0.10 : 0.03) * infraBonus * morMult * (isFocus ? 2.2 : 1);
     if (p.ovr < p.pot && Math.random() < baseChance) {
       const traitNote = maybeUnlockOrUpgradeTrait(p, { isFocus, trainPlan: plan, morale: p.mor ?? 75 });
-  if (traitNote && (idx < 16 || isFocus)) notes.push(traitNote);
+      if (traitNote && (idx < 16 || isFocus)) notes.push(traitNote);
       let statIdx = 2;
       if (p.pos === 'GK') statIdx = 4;
-      else if (plan === 'FITNESS') statIdx = Math.random() < 0.6 ? 0 : 1; // Vitesse ou Force
-      else if (plan === 'ATTACK') statIdx = 2; // Offensif
-      else if (plan === 'DEFENSE') statIdx = 3; // Défensif
+      else if (plan === 'FITNESS') statIdx = Math.random() < 0.6 ? 0 : 1;
+      else if (plan === 'ATTACK') statIdx = 2;
+      else if (plan === 'DEFENSE') statIdx = 3;
       else if (plan === 'TACTICAL') statIdx = ['DC', 'DG', 'DD', 'MDC'].includes(p.pos) ? 3 : 2;
       else statIdx = Math.floor(Math.random() * 4);
 
-      if (p.st[statIdx] < 98) {
+      const coachBonus = 1 + getCoachProgBonus(club, statIdx);
+      const cap = p.stMax?.[statIdx] ?? 98;
+      if (p.st[statIdx] < cap && Math.random() < Math.min(1, coachBonus)) {
         p.st[statIdx] += 1;
         const avg = calcPlayerOvr(p.pos, p.st);
         if (avg > p.ovr && p.ovr < p.pot) {
@@ -472,7 +488,6 @@ function creditMatchGoalsAndAssists({ userClub, oppClub, hClub, aClub, scorers, 
     return;
   }
 
-  // Match joué : en match, game.home est toujours userClub et game.away est toujours oppClub
   if (Array.isArray(scorers)) {
     for (const s of scorers) {
       if (!s) continue;
@@ -682,28 +697,13 @@ export async function recordCareerMatchResult({
       const myAttOvr = userClub.roster[9]?.st?.[2] || userClub.roster[9]?.ovr || 68;
       const oppAttOvr = oppClub?.roster?.[9]?.st?.[2] || oppClub?.roster?.[9]?.ovr || 68;
       const so = {
-        comp,
-        homeId,
-        awayId,
-        oppName: oppClub?.name || 'Adversaire',
-        myGkOvr,
-        oppGkOvr,
-        myAttOvr,
-        oppAttOvr,
-        myScore: 0,
-        oppScore: 0,
-        myKicks: 0,
-        oppKicks: 0,
-        phase: 'SHOOT',
-        lastResult: 'Choisis où frapper !',
-        log: [],
-        finished: false,
-        won: false,
+        comp, homeId, awayId, oppName: oppClub?.name || 'Adversaire',
+        myGkOvr, oppGkOvr, myAttOvr, oppAttOvr,
+        myScore: 0, oppScore: 0, myKicks: 0, oppKicks: 0,
+        phase: 'SHOOT', lastResult: 'Choisis où frapper !', log: [], finished: false, won: false,
       };
       if (simulated) {
-        while (!so.finished) {
-          stepShootoutKick(so, PEN_DIRS[Math.floor(Math.random() * PEN_DIRS.length)]);
-        }
+        while (!so.finished) stepShootoutKick(so, PEN_DIRS[Math.floor(Math.random() * PEN_DIRS.length)]);
         outcome = so.won ? 'W' : 'L';
         penScore = `${so.myScore}-${so.oppScore}`;
         cupNote = applyCupEuroOutcome(activeCareer, comp, so.won, ` (t.a.b. ${penScore})`);
@@ -727,11 +727,7 @@ export async function recordCareerMatchResult({
         const res = simulateMatch(hc, ac, { weather: rf.weather });
         applyTableScore(userLg, h, a, res.hg, res.ag);
         creditSimulatedAiMatch(hc, ac, res.scorers);
-        otherResults.push({
-          homeShort: hc.short,
-          awayShort: ac.short,
-          hg: res.hg, ag: res.ag,
-        });
+        otherResults.push({ homeShort: hc.short, awayShort: ac.short, hg: res.hg, ag: res.ag });
       }
     }
     sortTable(userLg.table);
@@ -740,44 +736,26 @@ export async function recordCareerMatchResult({
 
     if (activeCareer.phase === 'SEASON') {
       const cup = activeCareer.cup;
-      if (cup?.active && !cup.eliminated && !cup.won && cup.triggerRounds?.includes(activeCareer.roundIdx)) {
-        cup.pendingMatch = true;
-      }
+      if (cup?.active && !cup.eliminated && !cup.won && cup.triggerRounds?.includes(activeCareer.roundIdx)) cup.pendingMatch = true;
       const euro = activeCareer.europe;
-      if (euro?.active && !euro.eliminated && !euro.won && (euro.triggerRounds || EURO_TRIGGER_ROUNDS).includes(activeCareer.roundIdx)) {
-        euro.pendingMatch = true;
-      }
-      if ([8, 16, 25].includes(activeCareer.roundIdx)) {
-        activeCareer.pendingBreak = true;
-      }
+      if (euro?.active && !euro.eliminated && !euro.won && (euro.triggerRounds || EURO_TRIGGER_ROUNDS).includes(activeCareer.roundIdx)) euro.pendingMatch = true;
+      if ([8, 16, 25].includes(activeCareer.roundIdx)) activeCareer.pendingBreak = true;
     }
   }
 
   if (userClub.adaptLeft > 0) userClub.adaptLeft = Math.max(0, userClub.adaptLeft - 1);
-
-  if (!shootoutPending) {
-    applyOutcomeMoraleAndRep(activeCareer, userClub, outcome);
-  }
+  if (!shootoutPending) applyOutcomeMoraleAndRep(activeCareer, userClub, outcome);
 
   userClub.roster.forEach((p, idx) => {
     ensurePlayerFields(p);
     if (p.inj > 0) p.inj = Math.max(0, p.inj - 1);
     if (p.sus > 0) p.sus = Math.max(0, p.sus - 1);
-    if (idx < 11) {
-      p.gs[0] += 1;
-      p.fit = clamp(p.fit - 9, 40, 100);
-    } else {
-      p.fit = clamp(p.fit + 10, 40, 100);
-    }
+    if (idx < 11) { p.gs[0] += 1; p.fit = clamp(p.fit - 9, 40, 100); }
+    else { p.fit = clamp(p.fit + 10, 40, 100); }
   });
-  oppClub?.roster?.slice(0, 11).forEach((p) => {
-    ensurePlayerFields(p);
-    p.gs[0] += 1;
-  });
+  oppClub?.roster?.slice(0, 11).forEach((p) => { ensurePlayerFields(p); p.gs[0] += 1; });
 
-  creditMatchGoalsAndAssists({
-    userClub, oppClub, hClub, aClub, scorers, simulated, playerStats,
-  });
+  creditMatchGoalsAndAssists({ userClub, oppClub, hClub, aClub, scorers, simulated, playerStats });
 
   for (const inj of injuries) {
     const p = userClub.roster.find((x) => x.id === inj.playerId);
@@ -788,10 +766,15 @@ export async function recordCareerMatchResult({
     if (!p) continue;
     ensurePlayerFields(p);
     if (cd.type === 'R') { p.sus = 1; p.gs[5] += 1; }
-    else {
-      p.yc += 1; p.gs[4] += 1;
-      if (p.yc >= 5) { p.yc = 0; p.sus = 1; }
-    }
+    else { p.yc += 1; p.gs[4] += 1; if (p.yc >= 5) { p.yc = 0; p.sus = 1; } }
+  }
+
+  // Lot 6D : IA ↔ IA, offres spontanées & conseil d'administration
+  runAiTransferTick(activeCareer);
+  rollIncomingOfferForUser(activeCareer);
+  const boardStatus = !shootoutPending ? updateBoardAfterMatch(activeCareer, { outcome, comp }) : null;
+  if (boardStatus?.sacked && !activeCareer.sackedOffers) {
+    activeCareer.sackedOffers = getReboundClubOffers(activeCareer);
   }
 
   const trainingNotes = applyWeeklyTraining(activeCareer);
@@ -801,19 +784,16 @@ export async function recordCareerMatchResult({
   const seasonFinished = !shootoutPending && isSeasonOver(activeCareer) && !activeCareer.cup?.pendingMatch && !activeCareer.europe?.pendingMatch;
 
   const report = {
-    season: activeCareer.season,
-    comp,
-    round: roundNum,
-    homeName: hClub?.name || homeId,
-    awayName: aClub?.name || awayId,
-    homeShort: hClub?.short || 'DOM',
-    awayShort: aClub?.short || 'EXT',
-    homeShirt: hClub?.homeKit?.shirt || '#1d4ed8',
-    homeNum: hClub?.homeKit?.num || '#ffffff',
-    awayShirt: aClub?.homeKit?.shirt || '#b91c1c',
-    awayNum: aClub?.homeKit?.num || '#ffffff',
+    season: activeCareer.season, comp, round: roundNum,
+    homeName: hClub?.name || homeId, awayName: aClub?.name || awayId,
+    homeShort: hClub?.short || 'DOM', awayShort: aClub?.short || 'EXT',
+    homeShirt: hClub?.homeKit?.shirt || '#1d4ed8', homeNum: hClub?.homeKit?.num || '#ffffff',
+    awayShirt: aClub?.homeKit?.shirt || '#b91c1c', awayNum: aClub?.homeKit?.num || '#ffffff',
     hg, ag, weather, simulated, scorers, injuries, cards, otherResults, finishedIntro,
-    seasonFinished, trainingNotes, cupNote, penScore, finance, outcome,
+    seasonFinished, trainingNotes, traitNotes, cupNote, penScore, finance, outcome,
+    boardDelta: boardStatus?.delta ?? 0,
+    boardWarning: Boolean(boardStatus?.warning),
+    boardSacked: Boolean(boardStatus?.sacked),
   };
   activeCareer.lastMatchReport = report;
   activeCareer.history.unshift({
@@ -826,6 +806,37 @@ export async function recordCareerMatchResult({
   return report;
 }
 
+export async function confirmSackedReboundClub(chosenClubId) {
+  if (!activeCareer?.clubs?.[chosenClubId]) return null;
+  const nextClub = activeCareer.clubs[chosenClubId];
+  activeCareer.userClubId = chosenClubId;
+  activeCareer.countryId = nextClub.country;
+  activeCareer.div = nextClub.div;
+  activeCareer.incomingOffers = [];
+  activeCareer.transferOffers = {};
+  activeCareer.sackedOffers = null;
+  activeCareer.board = {
+    season: activeCareer.season || 1,
+    targetRank: nextClub.div === 2 ? 8 : 12,
+    label: 'Redresser le club et regagner la confiance',
+    confidence: 65,
+    warningSent: false,
+    sacked: false,
+    lastDelta: 0,
+  };
+  const lg = getUserLeague();
+  if (lg) {
+    const rf = activeCareer.roundFixtures?.[activeCareer.roundIdx];
+    if (!rf || !rf.pairs.some(([h, a]) => h === chosenClubId || a === chosenClubId)) {
+      const others = lg.clubIds.filter((id) => id !== chosenClubId);
+      const opp = others[Math.floor(Math.random() * others.length)];
+      if (rf) rf.pairs.push([chosenClubId, opp]);
+    }
+  }
+  await saveActiveCareer();
+  return activeCareer;
+}
+
 export async function simulateNextCareerMatch() {
   const fix = getNextFixture();
   if (!fix) return null;
@@ -833,16 +844,9 @@ export async function simulateNextCareerMatch() {
   const myInjuries = fix.isHome ? sim.injuries : [];
   const myCards = fix.isHome ? sim.cards : [];
   return recordCareerMatchResult({
-    homeId: fix.homeId,
-    awayId: fix.awayId,
-    hg: sim.hg,
-    ag: sim.ag,
-    scorers: sim.scorers,
-    weather: sim.weather,
-    simulated: true,
-    injuries: myInjuries,
-    cards: myCards,
-    comp: fix.comp,
+    homeId: fix.homeId, awayId: fix.awayId, hg: sim.hg, ag: sim.ag,
+    scorers: sim.scorers, weather: sim.weather, simulated: true,
+    injuries: myInjuries, cards: myCards, comp: fix.comp,
   });
 }
 
@@ -863,8 +867,11 @@ export async function startSeason1FromIntro() {
   activeCareer.pendingBreak = false;
   activeCareer.pendingShootout = null;
   activeCareer.scoutsUsedThisWeek = 0;
+  activeCareer.incomingOffers = [];
+  activeCareer.sackedOffers = null;
   activeCareer.cup = initNationalCup(activeCareer);
   activeCareer.europe = buildEuropeanCups(activeCareer);
+  initBoardForSeason(activeCareer, getUserClub(), getUserLeague());
   await saveActiveCareer();
   return activeCareer;
 }
@@ -880,6 +887,9 @@ export async function confirmNextSeason(chosenClubId = null) {
   if (!activeCareer) return null;
   startNextSeason(activeCareer, chosenClubId);
   activeCareer.pendingShootout = null;
+  activeCareer.incomingOffers = [];
+  activeCareer.sackedOffers = null;
+  initBoardForSeason(activeCareer, getUserClub(), getUserLeague());
   await saveActiveCareer();
   return activeCareer;
 }
@@ -891,37 +901,19 @@ export function getCareerGlobalStats() {
 export function toEngineTeamPayload(club) {
   const ovr = computeTeamOvr(club);
   const mapPlayer = (p, i, isBench) => ({
-    id: p.id,
-    name: p.n.split(' ').slice(-1)[0],
-    num: p.num,
-    ovr: p.ovr,
-    role: isBench ? 'SUB' : p.pos,
-    naturalRole: p.pos,
-    trait: normalizeTrait(p.trait),
+    id: p.id, name: p.n.split(' ').slice(-1)[0], num: p.num, ovr: p.ovr,
+    role: isBench ? 'SUB' : p.pos, naturalRole: p.pos, trait: normalizeTrait(p.trait),
     fit: p.fit ?? 100,
     stats: {
-      speed: p.st[0],
-      strength: p.st[1],
-      offense: p.st[2],
-      defense: p.st[3],
-      gk: p.st[4],
-      pace: p.st[0],
-      shooting: p.st[2],
-      passing: p.st[2],
-      defending: p.st[3],
+      speed: p.st[0], strength: p.st[1], offense: p.st[2], defense: p.st[3], gk: p.st[4],
+      pace: p.st[0], shooting: p.st[2], passing: p.st[2], defending: p.st[3],
     },
     _idx: i,
   });
   return {
-    id: club.id,
-    name: club.name,
-    short: club.short,
-    ovr,
-    formation: club.form,
-    stratIdx: club.stratIdx,
-    homeKit: club.homeKit,
-    awayKit: club.awayKit,
-    adaptLeft: club.adaptLeft || 0,
+    id: club.id, name: club.name, short: club.short, ovr,
+    formation: club.form, stratIdx: club.stratIdx,
+    homeKit: club.homeKit, awayKit: club.awayKit, adaptLeft: club.adaptLeft || 0,
     pitch: club.roster.slice(0, 11).map((p, i) => mapPlayer(p, i, false)),
     bench: club.roster.slice(11, 16).map((p, i) => mapPlayer(p, i, true)),
   };
