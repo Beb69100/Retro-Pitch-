@@ -1,4 +1,4 @@
-// Gestion de l'intersaison, promotions/relégations, historiques joueurs/club, offres réalistes & stats
+// Gestion de l'intersaison, promotions/relégations, historiques joueurs/club/coach, offres réalistes & stats
 import { COUNTRIES, COUNTRY_ORDER, NAME_POOLS } from '../data/countries.js';
 import {
   rollWeather,
@@ -12,6 +12,7 @@ import {
 } from './generator.js';
 import { INFRA_DEFS } from './market.js';
 import { buildEuropeanCups, finalizeOtherEuroChampions, getEuroCompMeta, EURO_STAGE_NAMES } from './europe.js';
+import { runSummerTournament } from './international.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -119,7 +120,6 @@ function returnAllLoans(career) {
       const p = club.roster[i];
       if (p.onLoanFrom && career.clubs[p.onLoanFrom]) {
         const homeClub = career.clubs[p.onLoanFrom];
-        // Bonus de progression pour les jeunes partis en prêt
         if (p.age <= 23 && p.ovr < (p.pot || p.ovr)) {
           const gain = Math.random() < 0.55 ? 2 : 1;
           p.ovr = Math.min(p.pot || 90, p.ovr + gain);
@@ -173,7 +173,6 @@ function getLeaguePrizeMoney(div, rank) {
   return 700000;
 }
 
-// Lot 7C : offres de poste réalistes, bridées selon la réputation et le niveau du club actuel
 export function generateJobOffers(career, finalRank = 10, prevDiv = 1) {
   const rep = career.manager?.rep || 40;
   const currentClub = career.clubs?.[career.userClubId];
@@ -181,7 +180,6 @@ export function generateJobOffers(career, finalRank = 10, prevDiv = 1) {
   const seasonNum = career.season || 1;
   const overperformed = (prevDiv === 1 && finalRank <= 4) || (prevDiv === 2 && finalRank <= 2);
 
-  // Plafond strict : pas de top club mondial dès une S1 moyenne
   const maxStep = overperformed ? 8 : (seasonNum <= 2 ? 3 : 5);
   const maxClubRep = Math.min(92, Math.max(currentRep + maxStep, Math.round(rep * 0.85 + 22)));
   const minClubRep = Math.max(48, currentRep - 12);
@@ -245,23 +243,37 @@ export function prepareOffseason(career) {
     }
   }
 
-  // Parcours européen du club cette saison (pour l'historique club)
-  let userEuroPerf = '—';
+  // Compétition internationale d'été (Euro les saisons paires, Coupe du Monde tous les 4 ans)
+  const summerTournament = runSummerTournament(career);
+
+  let userEuroPerf = 'Non qualifié';
   if (career.europe?.active && career.europe.userComp) {
     const em = getEuroCompMeta(career.europe.userComp);
-    userEuroPerf = career.europe.won
-      ? `${em.icon} Vainqueur ${em.short}`
-      : `${em.icon} ${em.short} (${career.europe.roundName || 'Phase de ligue'})`;
+    const stg = career.europe.won
+      ? 'Vainqueur'
+      : (career.europe.userLastStage || career.europe.roundName || 'Phase de ligue');
+    userEuroPerf = `${em.icon} ${em.short} · ${stg}`;
+  }
+
+  let seasonSpent = 0;
+  let seasonEarned = 0;
+  for (const t of career.clubTransfers || []) {
+    if ((t.season || 1) !== (career.season || 1)) continue;
+    const amt = Number(t.amount || 0);
+    if (t.type === 'IN' || t.type === 'LOAN_IN') seasonSpent += Math.max(0, amt);
+    else if (t.type === 'OUT' || t.type === 'LOAN_OUT') {
+      if (amt >= 0) seasonEarned += amt;
+      else seasonSpent += Math.abs(amt);
+    }
   }
 
   const prevDiv = career.div;
   if (finalRank === 1) {
     if (!Array.isArray(career.manager.trophies)) career.manager.trophies = [];
     career.manager.trophies.push(`${userLg.name} (S${career.season})`);
-    career.manager.rep = Math.min(99, Math.round(((career.manager.rep || 50) + (prevDiv === 1 ? 6 : 3)) * 10) / 10);
+    career.manager.rep = Math.min(99, Math.round(((career.manager.rep || 50) + (prevDiv === 1 ? 4 : 2)) * 10) / 10);
   }
 
-  // Évolution dynamique de la réputation du club (suit l'OVR & les résultats pour les revenus)
   const teamOvr = computeTeamOvr(userClub);
   const repTarget = clamp(Math.round(teamOvr * 0.7 + (prevDiv === 1 ? 26 - finalRank * 0.5 : 18 - finalRank * 0.4)), 52, 95);
   if (repTarget > (userClub.rep || 60)) userClub.rep = Math.min(95, (userClub.rep || 60) + Math.min(3, repTarget - (userClub.rep || 60)));
@@ -338,7 +350,6 @@ export function prepareOffseason(career) {
     const isUser = club.id === userClub.id;
     const nextRoster = [];
     for (const p of club.roster) {
-      // Lot 7C : archivage historique saison par saison du joueur
       const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0, 0, 0, 0, 0];
       if (gs[0] > 0) {
         if (!Array.isArray(p.hist)) p.hist = [];
@@ -419,13 +430,17 @@ export function prepareOffseason(career) {
     l: userRow.l,
     gf: userRow.gf,
     ga: userRow.ga,
+    ovr: teamOvr,
+    budget: userClub.budget,
+    spent: seasonSpent,
+    earned: seasonEarned,
     moved: userMoved,
     euroPerf: userEuroPerf,
     prizeMoney,
     leagueChampions,
     euroChampions: endedEuroChamps,
   });
-  if (career.seasonArchive.length > 20) career.seasonArchive.pop();
+  if (career.seasonArchive.length > 30) career.seasonArchive.pop();
 
   career.manager.age = (career.manager.age || 38) + 1;
   const managerRetired = career.manager.age >= (career.manager.retireAge || 70);
@@ -439,7 +454,7 @@ export function prepareOffseason(career) {
     div: prevDiv, newDiv: career.div, rank: finalRank, pts: userRow.pts,
     w: userRow.w, d: userRow.d, l: userRow.l, prizeMoney, userMoved,
     euroNextName: userEuroNext ? `${userEuroNext.icon} ${userEuroNext.name}` : null,
-    euroChampions: endedEuroChamps, retiredNames, youthPromoted, progressedNames,
+    euroChampions: endedEuroChamps, summerTournament, retiredNames, youthPromoted, progressedNames,
     expiringContracts, infraAlerts, jobOffers, managerRetired,
   };
 
@@ -467,6 +482,7 @@ export function startNextSeason(career, chosenClubId = null) {
   career.roundFixtures = buildSeasonFixtures(targetLg.clubIds, career.countryId);
   career.totalRounds = career.roundFixtures.length;
   career.pendingBreak = false;
+  career.lastBreakReport = null;
   career.scoutsUsedThisWeek = 0;
   career.offseasonSummary = null;
   career.lastMatchReport = null;
@@ -480,6 +496,7 @@ export function startNextSeason(career, chosenClubId = null) {
     career.europe.active = Boolean(matchedComp);
     career.europe.stage = matchedComp ? 1 : 0;
     career.europe.roundName = matchedComp ? EURO_STAGE_NAMES[1] : '';
+    career.europe.userLastStage = matchedComp ? 'Phase de ligue' : '';
     career.europe.pendingMatch = false;
     career.europe.eliminated = false;
     career.europe.won = false;
