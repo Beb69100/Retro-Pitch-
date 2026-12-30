@@ -47,11 +47,11 @@ export function renderClubTab(career, club, fix, ui) {
   if (ui.clubSubTab === 'OVERVIEW') {
     body = `
       <div class="cr-panel">
-        <label class="cr-lbl">Finances hebdomadaires (${fix?.isHome ? 'match à domicile' : 'match à l\'extérieur'})</label>
+        <label class="cr-lbl">Finances hebdomadaires (${fix?.isHome ? 'domicile' : 'extérieur'})</label>
         <div class="cr-kv"><span>Trésorerie</span><strong class="${club.budget >= 0 ? 'pos' : 'neg'}">${fmtMoney(club.budget)}</strong></div>
         <div class="cr-kv"><span>Droits TV</span><span class="pos">+${fmtMoney(fin.tv)}</span></div>
         <div class="cr-kv"><span>Merchandising (N${club.infra?.merch || 1})</span><span class="pos">+${fmtMoney(fin.merch || 0)}</span></div>
-        <div class="cr-kv"><span>Billetterie ${fix?.isHome ? '(dom.)' : '(ext.)'}</span><span class="${fin.tickets > 0 ? 'pos' : 'cr-meta'}">${fin.tickets > 0 ? `+${fmtMoney(fin.tickets)}` : '0 €'}</span></div>
+        <div class="cr-kv"><span>Billetterie</span><span class="${fin.tickets > 0 ? 'pos' : 'cr-meta'}">${fin.tickets > 0 ? `+${fmtMoney(fin.tickets)}` : '0 €'}</span></div>
         <div class="cr-kv"><span>Salaires joueurs (${fin.playerCount})</span><span class="neg">-${fmtMoney(fin.wages)}</span></div>
         <div class="cr-kv"><span>Salaires staff</span><span class="neg">-${fmtMoney(staffWage)}</span></div>
         <div class="cr-kv"><span>Entretien infras</span><span class="neg">-${fmtMoney(fin.upkeep)}</span></div>
@@ -100,7 +100,7 @@ export function renderClubTab(career, club, fix, ui) {
         }).join('')}
       </div>
     `;
-  } else {
+  } else if (ui.clubSubTab === 'STAFF') {
     const market = ensureStaffMarket(career);
     const filteredMarket = ui.staffFilter === 'ALL' ? market : market.filter((c) => c.type === ui.staffFilter);
 
@@ -135,7 +135,7 @@ export function renderClubTab(career, club, fix, ui) {
               <strong>Kiné · ${esc(p.name)} <span class="cr-badge gold">N${p.lvl}/5</span></strong>
               <span class="cr-meta">Place ${idx + 1}/${maxPhysios} · ${fmtMoney(PHYSIO_DEF.weeklyWages[p.lvl - 1] || 0)}/sem</span>
             </div>
-            <button class="cr-btn-danger xs" data-firephysio="${idx}" title="Licencier">✕</button>
+            <button class="cr-btn-danger xs" data-firephysio="${idx}">✕</button>
           </div>
         `).join('')}
 
@@ -145,7 +145,7 @@ export function renderClubTab(career, club, fix, ui) {
               <strong>Recruteur · ${esc(s.name)} <span class="cr-badge gold">N${s.lvl}/5</span></strong>
               <span class="cr-meta">Place ${idx + 1}/${maxScouts} · +${SCOUT_DEF.obsBonusByLvl[s.lvl - 1] || 1} obs/sem · ${fmtMoney(SCOUT_DEF.weeklyWages[s.lvl - 1] || 0)}/sem</span>
             </div>
-            <button class="cr-btn-danger xs" data-firescout="${idx}" title="Licencier">✕</button>
+            <button class="cr-btn-danger xs" data-firescout="${idx}">✕</button>
           </div>
         `).join('')}
       </div>
@@ -168,7 +168,38 @@ export function renderClubTab(career, club, fix, ui) {
             </div>
             <button class="cr-btn-primary xs" data-hirecand="${c.id}">Recruter ${fmtMoney(c.cost)}</button>
           </div>
-        `).join('') : `<div class="cr-panel"><div class="cr-meta">Aucun candidat dans cette catégorie. Clique sur Actualiser.</div></div>`}
+        `).join('') : `<div class="cr-panel"><div class="cr-meta">Aucun candidat dans cette catégorie.</div></div>`}
+      </div>
+    `;
+  } else {
+    const archive = Array.isArray(career.seasonArchive) ? career.seasonArchive : [];
+    const transfers = Array.isArray(career.clubTransfers) ? career.clubTransfers : [];
+    body = `
+      <div class="cr-panel">
+        <label class="cr-lbl">Historique des saisons (${archive.length})</label>
+        ${archive.length ? `
+          <div class="cr-stack" style="margin-top:4px;">
+            ${archive.map((a) => `
+              <div class="cr-kv" style="border-bottom:1px solid rgba(255,255,255,0.06);padding:5px 0;">
+                <span><b>S${a.season}</b> · ${esc(a.clubName)} (D${a.div})</span>
+                <span><b>${a.rank}e</b> · ${a.pts} pts · ${esc(a.euroPerf || '—')}</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : `<div class="cr-meta">Termine ta première saison pour alimenter l'historique du club.</div>`}
+      </div>
+
+      <div class="cr-panel">
+        <label class="cr-lbl">Historique des transferts (${transfers.length})</label>
+        ${transfers.length ? `
+          <div class="cr-note-list">
+            ${transfers.slice(0, 25).map((t) => {
+              const icon = t.type === 'IN' ? '🟢' : t.type === 'OUT' ? '🔴' : t.type === 'LOAN_IN' ? '🔵' : '🟡';
+              const lbl = t.type === 'IN' ? 'Achat' : t.type === 'OUT' ? 'Vente' : t.type === 'LOAN_IN' ? 'Prêt (in)' : 'Prêt (out)';
+              return `<div>${icon} <b>S${t.season}</b> · ${lbl} <b>${esc(t.playerName)}</b> (${t.pos} ${t.ovr}) · ${esc(t.otherClub)} · ${fmtMoney(Math.abs(t.amount || 0))}</div>`;
+            }).join('')}
+          </div>
+        ` : `<div class="cr-meta">Aucun mouvement enregistré pour l'instant.</div>`}
       </div>
     `;
   }
@@ -178,6 +209,7 @@ export function renderClubTab(career, club, fix, ui) {
       <button class="${ui.clubSubTab === 'OVERVIEW' ? 'active' : ''}" data-csub="OVERVIEW">Finances</button>
       <button class="${ui.clubSubTab === 'INFRA' ? 'active' : ''}" data-csub="INFRA">Infras</button>
       <button class="${ui.clubSubTab === 'STAFF' ? 'active' : ''}" data-csub="STAFF">Staff</button>
+      <button class="${ui.clubSubTab === 'HISTORY' ? 'active' : ''}" data-csub="HISTORY">Histor.</button>
     </div>
     ${ui.noticeMsg ? `<div class="cr-toast">${esc(ui.noticeMsg)}</div>` : ''}
     ${body}
