@@ -308,7 +308,6 @@ export function startCorner(side = 1) {
   showBanner('CORNER !', 'Touche un coéquipier dans la surface pour centrer', 'setpiece', 1400);
 }
 
-// Conservé pour compatibilité si appelé, mais plus utilisé par l'UI
 export function executeCornerZone() {}
 
 function doAutoCornerHeader(receiver) {
@@ -329,13 +328,13 @@ function doAutoCornerHeader(receiver) {
     if (o.hidden || o.role === 'GK' || o.fallTimer > 0) continue;
     closestDef = Math.min(closestDef, distPt(receiver.x, receiver.y, o.x, o.y));
   }
-  const pressPen = closestDef < 3.6 ? ((3.6 - closestDef) / 3.6) * 2.1 : 0;
-  const spread = clamp(2.1 - (headerSkill - 70) * 0.035 + pressPen, 0.7, 3.6);
+  const pressPen = closestDef < 4.2 ? ((4.2 - closestDef) / 4.2) * 2.4 : 0;
+  const spread = clamp(2.55 - (headerSkill - 70) * 0.035 + pressPen, 1.0, 4.1);
 
   const aimSide = receiver.y >= 0 ? -1 : 1;
-  const targetCornerY = aimSide * (GOAL_HALF_W - 1.15);
+  const targetCornerY = aimSide * (GOAL_HALF_W - 1.2);
   const goalLineY = clamp(targetCornerY + (Math.random() - 0.5) * 2 * spread, -HALF_W + 1, HALF_W - 1);
-  const isOverBar = Math.random() < clamp(0.14 - (headerSkill - 75) * 0.003 + (pressPen * 0.04), 0.05, 0.28);
+  const isOverBar = Math.random() < clamp(0.22 - (headerSkill - 75) * 0.003 + (pressPen * 0.045), 0.10, 0.36);
 
   const endX = isOverBar ? HALF_L + 6.5 : HALF_L + 2.4;
   const distGoalX = Math.max(1.5, HALF_L - receiver.x);
@@ -346,7 +345,7 @@ function doAutoCornerHeader(receiver) {
   game.gkDiveY = Math.abs(goalLineY) <= GOAL_HALF_W + 2.0
     ? clamp(goalLineY, -GOAL_HALF_W + 0.3, GOAL_HALF_W - 0.3)
     : clamp(goalLineY * 0.45, -GOAL_HALF_W + 0.35, GOAL_HALF_W - 0.35);
-  gk.diveDelay = clamp(0.09 - ((gk.stats.gk || 80) - 80) * 0.0025, 0.04, 0.13);
+  gk.diveDelay = clamp(0.08 - ((gk.stats.gk || 80) - 80) * 0.0025, 0.03, 0.12);
   gk.diveTimer = 0.75;
   gk.diveDir = game.gkDiveY >= gk.y ? 1 : -1;
 
@@ -360,12 +359,12 @@ function doAutoCornerHeader(receiver) {
   game.ball.mode = 'SHOT'; game.ball.prevMode = 'SHOT';
   game.ball.startX = receiver.x; game.ball.startY = receiver.y;
   game.ball.targetX = endX; game.ball.targetY = endY;
-  game.ball.flightTime = 0; game.ball.flightDur = clamp(d / 54, 0.24, 0.65);
+  game.ball.flightTime = 0; game.ball.flightDur = clamp(d / 52, 0.25, 0.65);
   game.ball.lobApex = isOverBar ? 5.8 : 1.25;
   game.ball.pendingOffside = false; game.ball.trail = [];
   game.ball.shotGoalLineY = goalLineY;
   game.ball.shotOverBar = isOverBar;
-  game.ball.shotPower = 0.72;
+  game.ball.shotPower = 0.68;
   game.ball.gkChecked = false;
   game.ball.wallChecked = true;
 }
@@ -595,7 +594,6 @@ function simDefense(reason = '') {
     else game.simOutcome = 'RECOVER';
   }
 
-  // Les buts encaissés sur frappe de loin sont désormais très rares (~5 %)
   const boxPatterns = ['WING_CROSS', 'CENTRAL_ONETWO', 'SWITCH_WING'];
   let pattern;
   if (game.simOutcome === 'GOAL') {
@@ -666,8 +664,16 @@ export function doDirectPass(mate, isLob = false) {
   const effLob = isCorner ? true : isLob;
 
   const isRunPass = mate.callRunTimer > 0 || mate.oneTwoTarget;
-  const leadX = isCorner ? 0 : (isRunPass ? (effLob ? 12.5 : 9.0) : clamp((mate.vx || 0) * 0.16, -2.5, 3.0));
-  const leadY = isCorner ? 0 : (isRunPass ? 0 : clamp((mate.vy || 0) * 0.14, -2.0, 2.0));
+  // Débordement dans les 20 derniers mètres : devance la course vers le 2e poteau devant les défenseurs
+  const isBoxCross = !isCorner && !game.tuto.active && owner.x > HALF_L - 21 && Math.abs(owner.y - mate.y) > 7 && mate.x > HALF_L - 28 && mate.x < HALF_L - 5;
+
+  let leadX = isCorner ? 0 : (isRunPass ? (effLob ? 12.5 : 9.0) : clamp((mate.vx || 0) * 0.16, -2.5, 3.0));
+  let leadY = isCorner ? 0 : (isRunPass ? 0 : clamp((mate.vy || 0) * 0.14, -2.0, 2.0));
+  if (isBoxCross) {
+    const targetBoxX = Math.max(mate.x + 5.5, Math.min(owner.x + 1.5, HALF_L - 7.5));
+    leadX = clamp(targetBoxX - mate.x, 3.0, 10.0);
+    leadY = clamp(-Math.sign(mate.y || 1) * 1.5, -2.0, 2.0);
+  }
   const finalX = clamp(mate.x + leadX, -HALF_L + 2.5, HALF_L - 3.2);
   const finalY = clamp(mate.y + leadY, -HALF_W + 2.0, HALF_W - 2.0);
 
@@ -687,7 +693,7 @@ export function doDirectPass(mate, isLob = false) {
   const offsideX = computeOffsideLineX();
   const isOffside = !game.tuto.active && !isCorner && mate.x > offsideX + 1.4 && mate.x > game.ball.x + 1.5;
 
-  const mode = effLob ? 'LOB' : (isRunPass ? 'THROUGH' : 'PASS');
+  const mode = effLob ? 'LOB' : ((isRunPass || isBoxCross) ? 'THROUGH' : 'PASS');
   game.ball.passerId = owner.id;
   game.ball.ownerId = null; game.ball.ownerTeam = null;
   game.ball.targetPlayerId = mate.id;
@@ -1024,8 +1030,40 @@ function finishCatch(receiver) {
     }
   }
 
-  // Sur un centre de corner, le receveur place automatiquement sa tête / reprise
+  // Sur un centre de corner, duel aérien réaliste avant la tête automatique
   if (wasCornerCross && !game.tuto.active && !game.shootout?.active) {
+    const gk = game.away[0];
+    if (receiver.x > HALF_L - 8.5 && Math.abs(receiver.y) < 9.0) {
+      const gkClaimProb = clamp(0.28 + ((gk?.stats?.gk || 75) - 75) * 0.01, 0.18, 0.45);
+      if (Math.random() < gkClaimProb) {
+        sfx.save(); sfx.crowdReact('MISS');
+        spawnParticles(receiver.x, receiver.y, 8);
+        simDefense('Sortie aérienne du gardien !');
+        return;
+      }
+    }
+
+    let closeDef = null;
+    let closeDefD = 6.2;
+    for (const o of game.away) {
+      if (o.hidden || o.role === 'GK' || o.fallTimer > 0) continue;
+      const d = distPt(receiver.x, receiver.y, o.x, o.y);
+      if (d < closeDefD) { closeDefD = d; closeDef = o; }
+    }
+    if (closeDef) {
+      const attAir = (receiver.stats?.strength ?? receiver.ovr ?? 75) * 0.55 + (receiver.stats?.offense ?? receiver.ovr ?? 75) * 0.45;
+      const defAir = (closeDef.stats?.strength ?? closeDef.ovr ?? 75) * 0.55 + (closeDef.stats?.defense ?? closeDef.ovr ?? 75) * 0.45;
+      const proxPen = closeDefD < 3.4 ? -0.10 : 0;
+      const pWinHeader = clamp(0.46 + (attAir - defAir) * 0.012 + proxPen, 0.22, 0.70);
+      if (Math.random() > pWinHeader) {
+        closeDef.kickTimer = 0.3;
+        sfx.pass(); sfx.crowdReact('MISS');
+        spawnParticles(closeDef.x, closeDef.y, 8);
+        simDefense('Corner dégagé de la tête !');
+        return;
+      }
+    }
+
     doAutoCornerHeader(receiver);
     return;
   }
@@ -1291,7 +1329,6 @@ function stepSimDefenseAnimation(dt) {
       carrier1.y += (p1y - carrier1.y) * Math.min(1, dt * 2.5);
 
       if (progress < 0.18) {
-        // Transition fluide du ballon vers les bras du gardien (plus de téléportation)
         const grabK = clamp(progress / 0.10, 0, 1);
         const holdX = awayGk.x - 1.0;
         const holdY = awayGk.y;
@@ -1967,7 +2004,6 @@ export function step(dt) {
           p.x = clamp(p.x + steerX * dt, -32, HALF_L - 2.2);
           p.y = clamp(p.y + steerY * dt, -HALF_W + 2, HALF_W - 2);
         }
-        // Portée de tacle réduite : le défenseur doit être très proche pour tacler
         const canTackle = owner && (ai.boxCollapse || owner.graceTimer <= 0) && owner.dribbleBoost <= 0 && (dBall < 2.5 || !owner.sprintHeld);
         if (dBall < (ai.boxCollapse ? 3.5 : 3.1) && canTackle) {
           sfx.tackle(); spawnParticles(p.x, p.y, 5);
@@ -2006,7 +2042,6 @@ export function step(dt) {
       if (inBox || owner.graceTimer <= 0) {
         for (const opp of game.away) {
           if (opp.hidden || opp.role === 'GK' || opp.fallTimer > 0) continue;
-          // Contact réaliste : le défenseur doit être au coude-à-coude
           const hitDist = inBox ? playerRadius * 1.68 : playerRadius * 1.55;
           const vulnerable = owner.dribbleBoost <= 0 && (inBox || !owner.sprintHeld);
           if (distPt(opp.x, opp.y, owner.x, owner.y) < hitDist && vulnerable) {
