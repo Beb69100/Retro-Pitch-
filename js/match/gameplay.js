@@ -1,4 +1,5 @@
 import { computeTactics, resetTacticsAI } from '../tacticsAI.js';
+import { getMatchTraitModifiers } from '../career/traits.js';
 import { sfx } from './audio.js';
 import {
   HALF_L,
@@ -341,7 +342,8 @@ export function doDirectPass(mate, isLob = false) {
 
   const dx = finalX - game.ball.x, dy = finalY - game.ball.y, d = Math.max(1, Math.hypot(dx, dy));
   const passMult = clamp(0.90 + (((owner.stats?.offense ?? owner.stats?.passing) || 75) - 70) * 0.0045, 0.85, 1.06);
-  const spd = (isLob ? 32 : 56) * passMult * getActiveWeather().passSpd;
+  const traitFx = getMatchTraitModifiers(owner.trait);
+  const spd = (isLob ? 32 : 56) * passMult * traitFx.passSpeedMult * getActiveWeather().passSpd;
 
   if (!game.tuto.active) game.matchStats.home.passes += 1;
   if (isLob) sfx.lob(); else sfx.pass();
@@ -478,14 +480,15 @@ export function doShotFromSwipe(dx, dy, len) {
       spreadMax *= isStriker ? 0.58 : 0.72;
     }
   }
-  spreadMax *= skillFactor * getActiveWeather().shotErr;
+  const traitFx = getMatchTraitModifiers(owner.trait);
+  spreadMax *= skillFactor * traitFx.shotSpreadMult * getActiveWeather().shotErr;
 
   const jitterY = (Math.random() - 0.5) * 2 * spreadMax;
   const goalLineY = clamp(aimY + jitterY, -HALF_W + 1, HALF_W - 1);
 
   const snapOver = (!isPen && !isFK && !game.tuto.active && (game.clockAnim - (owner.receivedAt ?? -10)) < 0.45) ? (isUnmarkedShot ? 0.03 : 0.08) : 0;
   const overBase = pwr > 0.74 ? clamp((pwr - 0.74) * 1.65 * skillFactor + snapOver, 0, 0.42) : snapOver;
-  const overBarProb = isUnmarkedShot ? overBase * 0.45 : overBase;
+  const overBarProb = (isUnmarkedShot ? overBase * 0.45 : overBase) * traitFx.overBarMult;
   const isOverBar = Math.random() < overBarProb;
 
   const endX = isOverBar ? HALF_L + 7.5 : HALF_L + 2.6;
@@ -511,7 +514,7 @@ export function doShotFromSwipe(dx, dy, len) {
   const worldDx = endX - game.ball.x, worldDy = endY - game.ball.y;
   const d = Math.max(1, Math.hypot(worldDx, worldDy));
   const strBonus = clamp((ownerStr - 70) * 0.004, -0.06, 0.09);
-  const spd = (46 + pwr * 38) * (1 + strBonus);
+  const spd = (46 + pwr * 38) * (1 + strBonus) * traitFx.shotSpeedMult;
 
   owner.kickTimer = 0.34; owner.facing = Math.atan2(worldDy, worldDx); owner.stopped = false;
   game.pendingPass = null;
@@ -541,9 +544,10 @@ export function doDribble(dirY) {
   if (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY') return;
   if ((owner.dribbleCooldown || 0) > 0) return;
 
+  const traitFx = getMatchTraitModifiers(owner.trait);
   const chain = owner.dribbleChain || 0;
-  const chainPenalty = chain === 0 ? 0 : (chain === 1 ? -0.18 : (chain === 2 ? -0.34 : -0.46));
-  const burstScale = chain === 0 ? 1.0 : (chain === 1 ? 0.86 : (chain === 2 ? 0.74 : 0.65));
+  const chainPenalty = Math.min(0, (chain === 0 ? 0 : (chain === 1 ? -0.18 : (chain === 2 ? -0.34 : -0.46))) + traitFx.dribbleChainRelief);
+  const burstScale = (chain === 0 ? 1.0 : (chain === 1 ? 0.86 : (chain === 2 ? 0.74 : 0.65))) + traitFx.dribbleBurstBonus;
 
   const startX = owner.x, startY = owner.y;
   game.pendingStopReport = null; game.pendingPass = null;
@@ -578,7 +582,8 @@ export function doDribble(dirY) {
     const defStr = duelDef.stats?.strength ?? duelDef.ovr ?? 75;
     const atkScore = (ownerOff * 0.55 + ownerSpd * 0.25 + ownerStr * 0.20) * (owner.stamina < 55 ? 0.88 : 1.0);
     const defScore = defDef * 0.70 + defStr * 0.30;
-    const pWin = clamp(0.58 + (atkScore - defScore) * 0.011 + wrongSide + tooClose + chainPenalty, 0.10, 0.84);
+    const defTraitFx = getMatchTraitModifiers(duelDef.trait);
+    const pWin = clamp(0.58 + (atkScore - defScore) * 0.011 + wrongSide + tooClose + chainPenalty + traitFx.dribbleSuccessBonus - defTraitFx.defDuelBonus, 0.10, 0.88);
     const roll = Math.random();
 
     if (roll < pWin) {
@@ -1128,6 +1133,10 @@ export function step(dt) {
   }
   if (game.paused) return;
   updateCamera(dt);
+  const tempoOwner = game.home.find((p) => !p.hidden && p.id === game.ball.ownerId);
+  if (tempoOwner?.trait?.id === 'MAESTRO' && tempoOwner.x > -18 && tempoOwner.x < 34 && game.ball.mode === 'NONE') {
+    dt *= getMatchTraitModifiers(tempoOwner.trait).timeSlowScale;
+  }
   game.inputLockTimer = Math.max(0, game.inputLockTimer - dt);
   if (game.pendingSetPiece) {
     game.pendingSetPiece.timer -= dt;
@@ -1388,7 +1397,8 @@ export function step(dt) {
           const paceMult = clamp(0.90 + ((p.stats?.pace || 75) - 70) * 0.0045, 0.85, 1.06);
           const stamMult = p.stamina < 55 ? 0.78 + (p.stamina / 55) * 0.22 : 1.0;
           const adaptMult = (game.careerMeta?.home?.adaptLeft > 0) ? 0.93 : 1.0;
-          const moveSpd = (7.4 * sp * paceMult * stamMult * adaptMult + p.dribbleBoost * 6.5);
+          const ownerTraitFx = getMatchTraitModifiers(p.trait);
+          const moveSpd = (7.4 * sp * paceMult * stamMult * adaptMult * ownerTraitFx.speedMult + p.dribbleBoost * 6.5);
           if (p.x > 44.5 && Math.abs(p.y) > 18) {
             p.stopped = true;
             p.facing = Math.atan2(-p.y * 0.65, HALF_L - 8 - p.x);
@@ -1402,7 +1412,7 @@ export function step(dt) {
           if (p.sprintHeld) {
             const spdStat = p.stats?.speed ?? p.stats?.pace ?? 75;
             const enduMult = clamp(1.08 - ((spdStat - 60) / 35) * 0.24, 0.80, 1.12);
-            p.stamina = clamp(p.stamina - 4.2 * enduMult * getActiveWeather().stamina * dt, 20, 100);
+            p.stamina = clamp(p.stamina - 4.2 * enduMult * ownerTraitFx.sprintDrainMult * getActiveWeather().stamina * dt, 20, 100);
           }
         }
         updatePlayerMotion(p, prevX, prevY, dt);
@@ -1547,7 +1557,9 @@ export function step(dt) {
             owner.contactTimer += dt;
             const ownerStr = owner.stats?.strength ?? owner.ovr ?? 75;
             const oppStr = opp.stats?.strength ?? opp.ovr ?? 75;
-            const effContactLimit = clamp(contactLimit + (ownerStr - oppStr) * 0.006, inBox ? 0.16 : 0.36, inBox ? 0.34 : 0.78);
+            const oTrait = getMatchTraitModifiers(owner.trait);
+            const dTrait = getMatchTraitModifiers(opp.trait);
+            const effContactLimit = clamp(contactLimit + (ownerStr - oppStr) * 0.006 + oTrait.contactResistBonus - dTrait.defDuelBonus, inBox ? 0.16 : 0.36, inBox ? 0.38 : 0.90);
             if (owner.contactTimer > effContactLimit) {
               opp.tackleTimer = 0.38;
               spawnParticles(owner.x, owner.y, 8);
@@ -1640,7 +1652,7 @@ export function step(dt) {
       for (const opp of game.away) {
         if (opp.hidden || opp.fallTimer > 0) continue;
         if (game.ball.flightTime < 0.12 && distPt(opp.x, opp.y, game.ball.startX, game.ball.startY) < 2.8) continue;
-        const reach = opp.role === 'GK' ? 2.55 : 2.15;
+        const reach = (opp.role === 'GK' ? 2.55 : 2.15) + getMatchTraitModifiers(opp.trait).interceptReachBonus;
         if (game.ball.z < 3.2 && distPointToSegment(opp.x, opp.y, prevBallX, prevBallY, game.ball.x, game.ball.y) < reach) {
           if (opp.role === 'GK') sfx.save(); else { sfx.tackle(); opp.tackleTimer = 0.35; }
           if (checkTutoLobIntercept) hooks.showTutoModal('FAIL', 'Le défenseur a intercepté ta passe au sol ! Fais un double tap rapide sur ton coéquipier pour lober.');
