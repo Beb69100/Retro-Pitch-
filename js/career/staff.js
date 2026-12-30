@@ -1,4 +1,4 @@
-// Gestion du staff (Préparateurs / Entraîneurs, Kinés & Recruteurs) + Liste de candidats
+// Gestion du staff (5 Préparateurs, Kinés & Recruteurs) + Liste de candidats + Formations payantes
 
 import { COUNTRY_ORDER, NAME_POOLS } from '../data/countries.js';
 
@@ -35,13 +35,22 @@ export const COACH_ROLES = [
     progBonus: [0.08, 0.16, 0.25, 0.36, 0.48],
   },
   {
-    key: 'gk_fit',
-    label: 'Prépa. physique / GK',
-    desc: 'Boost Vitesse, Force & Gardien · récup forme +',
-    statIdx: [0, 1, 4],
+    key: 'fitness',
+    label: 'Prépa. physique',
+    desc: 'Boost Vitesse & Force · récup. forme +',
+    statIdx: [0, 1],
     hireCosts: [70000, 160000, 340000, 650000, 1200000],
     weeklyWages: [1900, 4400, 8800, 16000, 28000],
-    progBonus: [0.07, 0.14, 0.22, 0.32, 0.42],
+    progBonus: [0.08, 0.15, 0.24, 0.34, 0.45],
+  },
+  {
+    key: 'gk',
+    label: 'Entraîneur gardiens',
+    desc: 'Boost progression Gardien (plongeons, réflexes)',
+    statIdx: [4],
+    hireCosts: [65000, 150000, 320000, 620000, 1150000],
+    weeklyWages: [1800, 4000, 8200, 15000, 26000],
+    progBonus: [0.09, 0.18, 0.28, 0.38, 0.50],
   },
 ];
 
@@ -68,17 +77,36 @@ export function ensureClubStaff(club) {
   if (!club) return;
   if (!club.staff) {
     club.staff = {
-      coaches: { attack: 0, midfield: 0, defense: 0, gk_fit: 0 },
+      coaches: { attack: 0, midfield: 0, defense: 0, fitness: 0, gk: 0 },
       coachNames: {},
       physios: [],
       scouts: [],
     };
   }
-  if (!club.staff.coaches) club.staff.coaches = { attack: 0, midfield: 0, defense: 0, gk_fit: 0 };
+  if (!club.staff.coaches) club.staff.coaches = { attack: 0, midfield: 0, defense: 0, fitness: 0, gk: 0 };
   if (!club.staff.coachNames) club.staff.coachNames = {};
+
+  // Migration douce de l'ancien poste fusionné gk_fit vers fitness + gk
+  if (typeof club.staff.coaches.gk_fit === 'number') {
+    if (club.staff.coaches.gk_fit > 0) {
+      if (!club.staff.coaches.fitness) {
+        club.staff.coaches.fitness = club.staff.coaches.gk_fit;
+        if (club.staff.coachNames.gk_fit) club.staff.coachNames.fitness = club.staff.coachNames.gk_fit;
+      }
+      if (!club.staff.coaches.gk) {
+        club.staff.coaches.gk = club.staff.coaches.gk_fit;
+        club.staff.coachNames.gk = randomStaffName();
+      }
+    }
+    delete club.staff.coaches.gk_fit;
+    delete club.staff.coachNames.gk_fit;
+  }
+  for (const r of COACH_ROLES) {
+    if (typeof club.staff.coaches[r.key] !== 'number') club.staff.coaches[r.key] = 0;
+  }
+
   if (!Array.isArray(club.staff.physios)) club.staff.physios = [];
   if (!Array.isArray(club.staff.scouts)) club.staff.scouts = [];
-  // Normalise les anciens tableaux de nombres vers { name, lvl }
   club.staff.physios = club.staff.physios.map((x) => (typeof x === 'number' ? { name: randomStaffName(), lvl: x } : x));
   club.staff.scouts = club.staff.scouts.map((x) => (typeof x === 'number' ? { name: randomStaffName(), lvl: x } : x));
 }
@@ -111,8 +139,63 @@ export function getCoachWage(roleKey, lvl) {
   return def.weeklyWages[lvl - 1];
 }
 
+// Coût d'une formation interne pour faire progresser un membre du staff (70% du coût de recrutement du niveau cible)
+export function getStaffTrainCost(type, keyOrNull, currentLvl) {
+  if (!currentLvl || currentLvl >= 5) return null;
+  const nextLvl = currentLvl + 1;
+  let base = 0;
+  if (type === 'COACH') base = getCoachHireCost(keyOrNull, nextLvl) || 0;
+  else if (type === 'PHYSIO') base = PHYSIO_DEF.hireCosts[nextLvl - 1] || 0;
+  else if (type === 'SCOUT') base = SCOUT_DEF.hireCosts[nextLvl - 1] || 0;
+  if (!base) return null;
+  return Math.max(40000, Math.round((base * 0.72) / 10000) * 10000);
+}
+
+export function trainCoach(career, roleKey) {
+  const club = career?.clubs?.[career.userClubId];
+  if (!club) return { ok: false, msg: 'Club introuvable.' };
+  ensureClubStaff(club);
+  const cur = club.staff.coaches[roleKey] || 0;
+  if (cur <= 0) return { ok: false, msg: 'Poste vacant : recrute d\'abord un candidat.' };
+  if (cur >= 5) return { ok: false, msg: 'Niveau maximum déjà atteint (5/5).' };
+  const cost = getStaffTrainCost('COACH', roleKey, cur);
+  if (club.budget < cost) return { ok: false, msg: `Budget insuffisant (${(cost / 1e6).toFixed(2)} M€ requis).` };
+  club.budget -= cost;
+  club.staff.coaches[roleKey] = cur + 1;
+  const name = club.staff.coachNames?.[roleKey] || 'Préparateur';
+  return { ok: true, msg: `Formation terminée : ${name} passe Niv. ${cur + 1}/5 !` };
+}
+
+export function trainPhysio(career, idx) {
+  const club = career?.clubs?.[career.userClubId];
+  if (!club) return { ok: false, msg: 'Club introuvable.' };
+  ensureClubStaff(club);
+  const item = club.staff.physios[idx];
+  if (!item) return { ok: false, msg: 'Kiné introuvable.' };
+  if (item.lvl >= 5) return { ok: false, msg: 'Niveau maximum atteint (5/5).' };
+  const cost = getStaffTrainCost('PHYSIO', null, item.lvl);
+  if (club.budget < cost) return { ok: false, msg: `Budget insuffisant (${(cost / 1e6).toFixed(2)} M€ requis).` };
+  club.budget -= cost;
+  item.lvl += 1;
+  return { ok: true, msg: `Formation terminée : ${item.name} passe Niv. ${item.lvl}/5 !` };
+}
+
+export function trainScout(career, idx) {
+  const club = career?.clubs?.[career.userClubId];
+  if (!club) return { ok: false, msg: 'Club introuvable.' };
+  ensureClubStaff(club);
+  const item = club.staff.scouts[idx];
+  if (!item) return { ok: false, msg: 'Recruteur introuvable.' };
+  if (item.lvl >= 5) return { ok: false, msg: 'Niveau maximum atteint (5/5).' };
+  const cost = getStaffTrainCost('SCOUT', null, item.lvl);
+  if (club.budget < cost) return { ok: false, msg: `Budget insuffisant (${(cost / 1e6).toFixed(2)} M€ requis).` };
+  club.budget -= cost;
+  item.lvl += 1;
+  return { ok: true, msg: `Formation terminée : ${item.name} passe Niv. ${item.lvl}/5 !` };
+}
+
 // =========================================================================
-// MARCHÉ DU STAFF (LISTE DE CANDIDATS NOMMÉS)
+// MARCHÉ DU STAFF (RENOUVELLEMENT NATUREL TOUTES LES 4 JOURNÉES)
 // =========================================================================
 function buildStaffCandidates(clubRep = 65) {
   const maxLvl = clubRep >= 82 ? 5 : clubRep >= 74 ? 4 : clubRep >= 66 ? 3 : 2;
@@ -120,7 +203,6 @@ function buildStaffCandidates(clubRep = 65) {
   const list = [];
   let seq = 1;
 
-  // 4 préparateurs (1 par secteur)
   for (const r of COACH_ROLES) {
     const lvl = clamp(randInt(minLvl, maxLvl), 1, 5);
     list.push({
@@ -135,7 +217,6 @@ function buildStaffCandidates(clubRep = 65) {
       wage: r.weeklyWages[lvl - 1],
     });
   }
-  // 3 kinés
   for (let i = 0; i < 3; i++) {
     const lvl = clamp(randInt(minLvl, maxLvl), 1, 5);
     list.push({
@@ -150,7 +231,6 @@ function buildStaffCandidates(clubRep = 65) {
       wage: PHYSIO_DEF.weeklyWages[lvl - 1],
     });
   }
-  // 3 recruteurs
   for (let i = 0; i < 3; i++) {
     const lvl = clamp(randInt(minLvl, maxLvl), 1, 5);
     const bonus = SCOUT_DEF.obsBonusByLvl[lvl - 1];
@@ -159,7 +239,7 @@ function buildStaffCandidates(clubRep = 65) {
       type: 'SCOUT',
       roleKey: 'scout',
       roleLabel: 'Recruteur',
-      desc: `+${bonus} observation(s) mercato par semaine`,
+      desc: `+${bonus} crédit(s) d'observation / sem. en banque`,
       name: randomStaffName(),
       lvl,
       cost: SCOUT_DEF.hireCosts[lvl - 1],
@@ -178,12 +258,6 @@ export function ensureStaffMarket(career) {
     career.staffMarketKey = key;
   }
   return career.staffMarket;
-}
-
-export function refreshStaffMarket(career) {
-  const club = career?.clubs?.[career.userClubId];
-  career.staffMarket = buildStaffCandidates(club?.rep || 65);
-  return { ok: true, msg: 'Liste des candidats actualisée.' };
 }
 
 export function hireStaffCandidate(career, candidateId) {
@@ -260,48 +334,6 @@ export function fireScout(career, idx) {
   return { ok: true, msg: 'Contrat de recruteur terminé.' };
 }
 
-// Compatibilité ascendante
-export function hireOrUpgradeCoach(career, roleKey) {
-  const club = career?.clubs?.[career.userClubId];
-  if (!club) return { ok: false, msg: 'Club introuvable.' };
-  ensureClubStaff(club);
-  const cur = club.staff.coaches[roleKey] || 0;
-  if (cur >= 5) return { ok: false, msg: 'Niveau max atteint (5/5).' };
-  const next = cur + 1;
-  const cost = getCoachHireCost(roleKey, next);
-  if (club.budget < cost) return { ok: false, msg: `Budget insuffisant (${(cost / 1e6).toFixed(2)} M€ requis).` };
-  club.budget -= cost;
-  club.staff.coaches[roleKey] = next;
-  if (!club.staff.coachNames[roleKey]) club.staff.coachNames[roleKey] = randomStaffName();
-  return { ok: true, msg: `Préparateur promu au niveau ${next}/5 !` };
-}
-
-export function hirePhysio(career, lvl = 1) {
-  const club = career?.clubs?.[career.userClubId];
-  if (!club) return { ok: false, msg: 'Club introuvable.' };
-  ensureClubStaff(club);
-  if (club.staff.physios.length >= getMaxPhysios(club)) return { ok: false, msg: 'Places kiné complètes.' };
-  const safeLvl = clamp(Number(lvl || 1), 1, 5);
-  const cost = PHYSIO_DEF.hireCosts[safeLvl - 1];
-  if (club.budget < cost) return { ok: false, msg: 'Budget insuffisant.' };
-  club.budget -= cost;
-  club.staff.physios.push({ name: randomStaffName(), lvl: safeLvl });
-  return { ok: true, msg: `Kiné Niv. ${safeLvl} recruté !` };
-}
-
-export function upgradePhysio(career, idx) {
-  const club = career?.clubs?.[career.userClubId];
-  if (!club) return { ok: false, msg: 'Club introuvable.' };
-  ensureClubStaff(club);
-  const item = club.staff.physios[idx];
-  if (!item || item.lvl >= 5) return { ok: false, msg: 'Déjà au max.' };
-  const cost = PHYSIO_DEF.hireCosts[item.lvl];
-  if (club.budget < cost) return { ok: false, msg: 'Budget insuffisant.' };
-  club.budget -= cost;
-  item.lvl += 1;
-  return { ok: true, msg: `Kiné promu au niveau ${item.lvl}/5 !` };
-}
-
 export function getWeeklyStaffWage(club) {
   if (!club) return 0;
   ensureClubStaff(club);
@@ -323,7 +355,7 @@ export function getStaffEffects(club) {
   ensureClubStaff(club);
   const medLvl = clamp(club?.infra?.medical || 1, 1, 5);
   const physioSum = club.staff.physios.reduce((s, x) => s + (x.lvl || 1), 0);
-  const fitCoachLvl = club.staff.coaches.gk_fit || 0;
+  const fitCoachLvl = club.staff.coaches.fitness || 0;
 
   return {
     injuryRiskMult: clamp(1 - (medLvl - 1) * 0.08 - physioSum * 0.055, 0.35, 1.0),
