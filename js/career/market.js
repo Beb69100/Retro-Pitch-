@@ -6,6 +6,7 @@ import {
   generatePlayerStats,
   ensureClubInfraState,
 } from './generator.js';
+import { getWeeklyStaffWage } from './staff.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
