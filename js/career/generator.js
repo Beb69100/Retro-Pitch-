@@ -3,6 +3,8 @@ import { COUNTRIES, COUNTRY_ORDER, NAME_POOLS, WEATHER_TYPES } from '../data/cou
 export const FORMATIONS_LIST = [
   { id: '433', label: '4-3-3' },
   { id: '442', label: '4-4-2' },
+  { id: '352', label: '3-5-2' },
+  { id: '343', label: '3-4-3' },
   { id: '532', label: '5-3-2' },
   { id: '4231', label: '4-2-3-1' },
   { id: '541', label: '5-4-1' },
@@ -11,7 +13,7 @@ export const FORMATIONS_LIST = [
 ];
 
 export const STRATEGIES_LIST = [
-  { id: 'LOW_BLOCK', label: 'Bloc bas', atk: -2, def: 4 },
+  { id: 'LOW_BLOCK', label: 'Contre-attaque', atk: -2, def: 4 },
   { id: 'BALANCED', label: 'Équilibré', atk: 0, def: 0 },
   { id: 'HIGH_PRESS', label: 'Pressing haut', atk: 2, def: -2 },
   { id: 'ALL_IN', label: 'All-In', atk: 4, def: -5 },
