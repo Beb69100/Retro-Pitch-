@@ -35,6 +35,8 @@ let hooks = {
   showTutoModal: () => {},
   reportTutoAction: () => {},
   openOverlay: () => {},
+  onQuickSubPrompt: () => {},
+  onCornerReady: () => {},
 };
 
 export function bindGameplayHooks(nextHooks = {}) {
@@ -189,7 +191,7 @@ function finishShootoutKick(scored, label) {
 }
 
 /* =========================================================================
-   COUPS DE PIED ARRÊTÉS (ENGAGEMENT, COUP FRANC, PÉNALTY)
+   COUPS DE PIED ARRÊTÉS (ENGAGEMENT, COUP FRANC, PÉNALTY, CORNER)
    ========================================================================= */
 function applyKickOffPlacement() {
   const homeSlots = [[-49,0],[-33,-21],[-36,-8],[-36,8],[-33,21],[-14,-14],[-18,0],[-14,14],[0,-11],[-1.4,0],[0,11]];
@@ -211,6 +213,7 @@ function applyKickOffPlacement() {
   applyActiveTeamSize();
   game.pendingStopReport = null; game.slingshot = null; game.shotPreview = null; game.simPlan = null;
   game.kickOffWaiting = true; game.waveWaiting = false; game.setPieceType = 'KICKOFF'; game.state = 'SET_PIECE';
+  hooks.onCornerReady(false);
   syncHudControls();
 }
 
@@ -240,6 +243,101 @@ function queueSetPiece(type, fouledPlayer, fx, fy) {
     'setpiece',
     1100
   );
+}
+
+export function startCorner(side = 1) {
+  sfx.whistle(false);
+  sfx.crowdReact('DRIBBLE');
+  if (!game.tuto.active) game.matchStats.home.setPieces += 1;
+  game.lastSetPieceWave = game.wave;
+  game.cornerSide = side >= 0 ? 1 : -1;
+  game.setPieceType = 'CORNER';
+  game.kickOffWaiting = true;
+  game.waveWaiting = false;
+  game.state = 'SET_PIECE';
+  game.waveTime = 0;
+  game.slingshot = null; game.shotPreview = null; game.activePointers.clear(); game.preshotMateId = null;
+  game.inputLockTimer = 0.25;
+  document.getElementById('simCard').classList.remove('show', 'offside', 'safe');
+  document.getElementById('tickerCard').classList.remove('show', 'offside', 'safe');
+
+  const cornerX = HALF_L - 1.2;
+  const cornerY = game.cornerSide * (HALF_W - 1.4);
+  const taker = game.home[7];
+  const boxTargets = [
+    [HALF_L - 7.5, game.cornerSide * 6.5],   // 1er poteau
+    [HALF_L - 10.5, 0],                      // Point de pénalty
+    [HALF_L - 8.5, -game.cornerSide * 7.5],  // 2e poteau
+    [HALF_L - 18.5, game.cornerSide * 4.5],  // Retrait entrée de surface
+    [HALF_L - 17.5, -game.cornerSide * 5.0],
+  ];
+  let bIdx = 0;
+  game.home.forEach((p, i) => {
+    p.hidden = false; p.vx = 0; p.vy = 0; p.speed = 0; p.stopped = true;
+    p.callRunTimer = 0; p.contactTimer = 0; p.boxTimer = 0; p.fallTimer = 0; p.oneTwoTarget = false;
+    if (i === 0) { p.x = -49; p.y = 0; }
+    else if (p.id === taker.id) { p.x = cornerX - 0.8; p.y = cornerY; }
+    else if (i >= 5 && bIdx < boxTargets.length) {
+      p.x = boxTargets[bIdx][0]; p.y = boxTargets[bIdx][1]; bIdx++;
+    } else {
+      p.x = 6; p.y = (i - 2.5) * 9;
+    }
+  });
+
+  game.away.forEach((p, i) => {
+    p.hidden = false; p.vx = 0; p.vy = 0; p.speed = 0;
+    p.tackleTimer = 0; p.fallTimer = 0; p.diveTimer = 0; p.diveDelay = 0; p.rushing = false;
+    if (i === 0) { p.x = HALF_L - 1.5; p.y = game.cornerSide * 1.2; }
+    else if (i <= 5) {
+      p.x = HALF_L - 8.5 - (i % 2) * 3.0;
+      p.y = (i - 3) * 4.2;
+    } else {
+      p.x = HALF_L - 19; p.y = (i - 8) * 6;
+    }
+  });
+
+  game.ball.x = cornerX; game.ball.y = cornerY; game.ball.z = 0;
+  game.ball.vx = 0; game.ball.vy = 0; game.ball.trail = [];
+  game.ball.ownerId = taker.id; game.ball.ownerTeam = 'home';
+  game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE';
+  applyActiveTeamSize();
+  updateCamera(0, true);
+  syncHudControls();
+  showBanner('CORNER !', 'Choisis la zone : 1er poteau, Pénalty ou Retrait', 'setpiece', 1400);
+  hooks.onCornerReady(true);
+}
+
+export function executeCornerZone(zone = 'PEN') {
+  if (game.state !== 'SET_PIECE' || game.setPieceType !== 'CORNER') return;
+  const taker = game.home.find((p) => p.id === game.ball.ownerId) || game.home[7];
+  const s = game.cornerSide || 1;
+  let targetX = HALF_L - 10.5;
+  let targetY = 0;
+  let isLob = true;
+
+  if (zone === 'NEAR') {
+    targetX = HALF_L - 7.5;
+    targetY = s * 6.5;
+    isLob = true;
+  } else if (zone === 'CUTBACK') {
+    targetX = HALF_L - 18.5;
+    targetY = s * 4.5;
+    isLob = false;
+  }
+
+  // Trouve le coéquipier le plus proche de la zone choisie
+  let bestMate = null, bestD = Infinity;
+  for (const m of game.home) {
+    if (m.hidden || m.role === 'GK' || m.id === taker.id) continue;
+    const d = distPt(m.x, m.y, targetX, targetY);
+    if (d < bestD) { bestD = d; bestMate = m; }
+  }
+
+  hooks.onCornerReady(false);
+  if (bestMate) {
+    bestMate.callRunTimer = 1.4;
+    doDirectPass(bestMate, isLob);
+  }
 }
 
 function startPenalty(fouledPlayer, silent = false) {
@@ -330,6 +428,7 @@ function startFreeKick(fx, fy, fouledPlayer, silent = false) {
 export function startWave(isKickOff = false) {
   game.wave += 1; game.waveTime = 0; game.gkDiveY = 0; game.homeGkDiveY = 0;
   resetTacticsAI();
+  hooks.onCornerReady(false);
   game.pendingSetPiece = null; game.pendingLoss = null; game.inputLockTimer = 0;
   game.preshotMateId = null;
   game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.looseTimer = 0;
@@ -424,6 +523,7 @@ function simDefense(reason = '') {
     if (game.tuto.awaitingAction) hooks.showTutoModal('FAIL', reason || 'Le ballon a été perdu. Essaie encore !');
     return;
   }
+  hooks.onCornerReady(false);
   if (/tacle|intercept|capté|sortie|dégag|contré|arrêt/i.test(reason)) game.matchStats.away.tackles += 1;
   game.state = 'SIM_DEFENSE'; game.waveWaiting = false;
   game.pendingSetPiece = null; game.pendingLoss = null; game.preshotMateId = null;
@@ -443,7 +543,6 @@ function simDefense(reason = '') {
   const homeGkRating = game.home[0]?.stats?.gk ?? game.home[0]?.ovr ?? 75;
   const gkBonus = (homeGkRating - 75) * 0.0032;
   const defBonus = homeStrat.defBonus + (game.homeFormation === '541' ? 8 : game.homeFormation === '532' ? 5 : 0);
-  // Lot 7A : taux de but adverse rééquilibré pour des scores réalistes et de vraies clean sheets
   const probGoal = clamp(0.068 - defBonus * 0.003 - gkBonus + (attAvg - defAvg) * 0.0032 + awayStrat.lineShift * 0.0014, 0.018, 0.15);
   game.home.forEach((p, i) => { if (i > 0) p.stamina = clamp(p.stamina - 1.8, 20, 100); });
 
@@ -512,7 +611,7 @@ function simDefense(reason = '') {
 }
 
 /* =========================================================================
-   ACTIONS DU JOUEUR (CONFORT DISCRET SANS AIMANTAGE EN VOL)
+   ACTIONS DU JOUEUR
    ========================================================================= */
 export function doDirectPass(mate, isLob = false) {
   const owner = game.home.find((p) => !p.hidden && p.id === game.ball.ownerId);
@@ -535,7 +634,7 @@ export function doDirectPass(mate, isLob = false) {
   spawnParticles(owner.x, owner.y, 5);
   owner.kickTimer = 0.28; owner.facing = Math.atan2(dy, dx); owner.stopped = false;
   game.kickOffWaiting = false; game.waveWaiting = false; game.pendingPass = null;
-  if (!game.tuto.active) { game.state = 'WAVE_ATTACK'; game.setPieceType = 'KICKOFF'; }
+  if (!game.tuto.active) { game.state = 'WAVE_ATTACK'; game.setPieceType = 'KICKOFF'; hooks.onCornerReady(false); }
 
   const offsideX = computeOffsideLineX();
   const isOffside = !game.tuto.active && mate.x > offsideX + 1.4 && mate.x > game.ball.x + 1.5;
@@ -571,7 +670,7 @@ export function doOneTwoPass(mate) {
   if (!owner || mate.id === owner.id) return;
 
   game.kickOffWaiting = false; game.waveWaiting = false;
-  if (!game.tuto.active) { game.state = 'WAVE_ATTACK'; game.setPieceType = 'KICKOFF'; }
+  if (!game.tuto.active) { game.state = 'WAVE_ATTACK'; game.setPieceType = 'KICKOFF'; hooks.onCornerReady(false); }
 
   const tx = clamp(mate.x, -44, 47.5), ty = clamp(mate.y, -31, 31);
   const dx = tx - game.ball.x, dy = ty - game.ball.y, d = Math.max(1, Math.hypot(dx, dy));
@@ -624,7 +723,7 @@ export function doShotFromSwipe(dx, dy, len) {
 
   game.pendingStopReport = null; game.slingshot = null; game.shotPreview = null; game.preshotMateId = null;
   game.kickOffWaiting = false; game.waveWaiting = false;
-  if (!game.tuto.active && !game.shootout?.active) game.state = 'WAVE_ATTACK';
+  if (!game.tuto.active && !game.shootout?.active) { game.state = 'WAVE_ATTACK'; hooks.onCornerReady(false); }
 
   if (!game.tuto.active && !game.shootout?.active) {
     game.matchStats.home.shots += 1;
@@ -726,7 +825,7 @@ export function doShotFromSwipe(dx, dy, len) {
 export function doDribble(dirY) {
   const owner = game.home.find((p) => p.id === game.ball.ownerId);
   if (!owner) return;
-  if (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY') return;
+  if (game.state === 'SET_PIECE' && (game.setPieceType === 'PENALTY' || game.setPieceType === 'CORNER')) return;
   if ((owner.dribbleCooldown || 0) > 0) return;
 
   const traitFx = getMatchTraitModifiers(owner.trait);
@@ -874,7 +973,6 @@ function finishCatch(receiver) {
   sfx.control();
   spawnParticles(receiver.x, receiver.y, completedMode === 'LOB' ? 7 : 3, 'rgba(235,240,215,0.7)');
 
-  // Lot 7A : Preshot de passe (remise en une touche)
   if (!game.tuto.active && game.preshotMateId && game.preshotMateId !== receiver.id) {
     const target = game.home.find((p) => !p.hidden && p.id === game.preshotMateId);
     game.preshotMateId = null;
@@ -1368,7 +1466,6 @@ export function step(dt) {
   if (game.paused) return;
   updateCamera(dt);
 
-  // Séance de tirs au but sur le terrain
   if (game.shootout?.active) {
     const so = game.shootout;
     game.inputLockTimer = Math.max(0, game.inputLockTimer - dt);
@@ -1504,6 +1601,11 @@ export function step(dt) {
 
   if (!game.tuto.active && !game.shootout?.active) {
     game.elapsed += dt;
+    // Lot 9A : proposition de changements rapides à la 60e minute
+    if (game.half === 2 && !game.quickSubPrompted && getMinute() >= 60 && game.homeSquad.bench.length > 0) {
+      game.quickSubPrompted = true;
+      hooks.onQuickSubPrompt();
+    }
     if (game.elapsed >= game.halfDuration) {
       game.state = game.half === 1 ? 'HALF_TIME' : 'FULL_TIME';
       hooks.openOverlay(game.state);
@@ -1982,7 +2084,11 @@ export function step(dt) {
             sfx.save(); sfx.crowdReact('MISS');
             def.tackleTimer = 0.28;
             spawnParticles(def.x, def.y, 10, 'rgba(255,248,220,0.85)');
-            simDefense('Tir contré par la défense !');
+            if ((game.wave - game.lastSetPieceWave) >= 2 && Math.random() < 0.42) {
+              startCorner(def.y >= 0 ? 1 : -1);
+            } else {
+              simDefense('Tir contré par la défense !');
+            }
             return;
           }
         }
@@ -2013,8 +2119,13 @@ export function step(dt) {
               return;
             }
             game.setPieceType = 'KICKOFF';
-            if (game.tuto.active) hooks.reportTutoAction('SHOT', 'Tir cadré ! En match, vise bien les coins pour tromper le gardien.', 650);
-            else simDefense('Arrêt du gardien !');
+            if (game.tuto.active) {
+              hooks.reportTutoAction('SHOT', 'Tir cadré ! En match, vise bien les coins pour tromper le gardien.', 650);
+            } else if ((game.wave - game.lastSetPieceWave) >= 2 && Math.random() < 0.36) {
+              startCorner(game.ball.shotGoalLineY >= 0 ? 1 : -1);
+            } else {
+              simDefense('Arrêt du gardien !');
+            }
             return;
           }
         }
