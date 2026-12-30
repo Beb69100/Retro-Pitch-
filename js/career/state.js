@@ -556,7 +556,7 @@ function applyCupEuroOutcome(career, comp, wonTie, penLabel = '') {
       cup.won = true;
       if (!Array.isArray(career.manager.trophies)) career.manager.trophies = [];
       career.manager.trophies.push(`Coupe Nationale (S${career.season})`);
-      career.manager.rep = Math.min(99, Math.round(((career.manager.rep || 50) + 4) * 10) / 10);
+      career.manager.rep = Math.min(99, Math.round(((career.manager.rep || 50) + 2) * 10) / 10);
       return `🏆 VAINQUEUR DE LA COUPE NATIONALE !${penLabel}`;
     }
     cup.stage += 1;
@@ -586,7 +586,8 @@ function isShootoutOver(so) {
 }
 
 function applyOutcomeMoraleAndRep(career, userClub, outcome) {
-  const repDelta = outcome === 'W' ? 1.5 : (outcome === 'D' ? 0.3 : -0.8);
+  // Lot 9A : progression réaliste de la réputation (plus de 99/99 en 2 saisons)
+  const repDelta = outcome === 'W' ? 0.35 : (outcome === 'D' ? 0.05 : -0.45);
   career.manager.rep = clamp(Math.round(((career.manager.rep || 50) + repDelta) * 10) / 10, 5, 99);
   userClub.roster.forEach((p, idx) => {
     ensurePlayerFields(p);
@@ -769,7 +770,6 @@ export async function recordCareerMatchResult({
     else { p.yc += 1; p.gs[4] += 1; if (p.yc >= 5) { p.yc = 0; p.sus = 1; } }
   }
 
-  // Lot 6D : IA ↔ IA, offres spontanées & conseil d'administration
   runAiTransferTick(activeCareer);
   rollIncomingOfferForUser(activeCareer);
   const boardStatus = !shootoutPending ? updateBoardAfterMatch(activeCareer, { outcome, comp }) : null;
@@ -869,9 +869,10 @@ export async function startSeason1FromIntro() {
   activeCareer.scoutsUsedThisWeek = 0;
   activeCareer.incomingOffers = [];
   activeCareer.sackedOffers = null;
+  activeCareer.board = null;
   activeCareer.cup = initNationalCup(activeCareer);
   activeCareer.europe = buildEuropeanCups(activeCareer);
-  initBoardForSeason(activeCareer, getUserClub(), getUserLeague());
+  ensureBoardState(activeCareer);
   await saveActiveCareer();
   return activeCareer;
 }
@@ -889,7 +890,8 @@ export async function confirmNextSeason(chosenClubId = null) {
   activeCareer.pendingShootout = null;
   activeCareer.incomingOffers = [];
   activeCareer.sackedOffers = null;
-  initBoardForSeason(activeCareer, getUserClub(), getUserLeague());
+  activeCareer.board = null;
+  ensureBoardState(activeCareer);
   await saveActiveCareer();
   return activeCareer;
 }
