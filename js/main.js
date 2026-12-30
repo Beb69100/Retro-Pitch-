@@ -50,7 +50,6 @@ import {
   doDribble,
   startPitchShootout,
   handleShootoutSaveInput,
-  executeCornerZone,
   step,
 } from './match/gameplay.js';
 
@@ -69,7 +68,7 @@ let pendingImportSlot = 1;
 let tacticsReturnTo = 'PAUSE'; // PAUSE | HALF_TIME
 
 /* =========================================================================
-   WIDGETS MATCH (CHANGEMENTS RAPIDES 60e & SÉLECTEUR DE CORNER)
+   WIDGET MATCH (CHANGEMENTS RAPIDES 60e)
    ========================================================================= */
 function ensureMatchFloatingWidgets() {
   if (!stageWrap) return;
@@ -93,46 +92,17 @@ function ensureMatchFloatingWidgets() {
     bar.querySelector('#qSubAttBtn').onclick = () => { applyQuickAutoSubs('ATT'); bar.style.display = 'none'; };
     bar.querySelector('#qSubDefBtn').onclick = () => { applyQuickAutoSubs('DEF'); bar.style.display = 'none'; };
   }
-
-  if (!document.getElementById('cornerZoneBar')) {
-    const cbar = document.createElement('div');
-    cbar.id = 'cornerZoneBar';
-    cbar.style.cssText = 'position:absolute;left:10px;right:10px;bottom:14px;z-index:9;display:none;flex-direction:column;gap:6px;background:rgba(14,22,29,0.95);border:2px solid #22c55e;border-radius:10px;padding:9px 10px;box-shadow:0 6px 18px rgba(0,0,0,0.55);';
-    cbar.innerHTML = `
-      <div style="font-size:11px;font-weight:900;color:#86efac;text-align:center;">🚩 CORNER · CHOISIS LA ZONE</div>
-      <div class="row" style="gap:6px;">
-        <button data-czone="NEAR" class="primary" style="padding:9px 4px;font-size:11px;">1er poteau</button>
-        <button data-czone="PEN" class="primary" style="padding:9px 4px;font-size:11px;">Pénalty</button>
-        <button data-czone="CUTBACK" style="padding:9px 4px;font-size:11px;background:#1f3b28;border-color:#4ade80;">Retrait</button>
-      </div>
-    `;
-    stageWrap.appendChild(cbar);
-    cbar.querySelectorAll('[data-czone]').forEach((b) => {
-      b.onclick = () => {
-        cbar.style.display = 'none';
-        executeCornerZone(b.dataset.czone);
-      };
-    });
-  }
 }
 
 function hideMatchFloatingWidgets() {
   const qb = document.getElementById('quickSubBar');
-  const cb = document.getElementById('cornerZoneBar');
   if (qb) qb.style.display = 'none';
-  if (cb) cb.style.display = 'none';
 }
 
 function showQuickSubPrompt() {
   ensureMatchFloatingWidgets();
   const qb = document.getElementById('quickSubBar');
   if (qb) qb.style.display = 'flex';
-}
-
-function setCornerSelectorVisible(show) {
-  ensureMatchFloatingWidgets();
-  const cb = document.getElementById('cornerZoneBar');
-  if (cb) cb.style.display = show ? 'flex' : 'none';
 }
 
 function isAttRole(role) { return ['BU', 'AG', 'AD', 'MOC', 'MG', 'MD'].includes(role); }
@@ -143,7 +113,6 @@ function applyQuickAutoSubs(mode) {
   const bench = game.homeSquad.bench;
   if (!bench.length) return;
 
-  // Trie les titulaires de champ les plus fatigués en priorité
   const candidatesOut = pitch
     .map((p, idx) => ({ p, idx }))
     .filter(({ p, idx }) => idx > 0 && !p.hidden)
@@ -152,7 +121,6 @@ function applyQuickAutoSubs(mode) {
   let made = 0;
   for (const { p: pOut, idx: pitchIdx } of candidatesOut) {
     if (made >= 3 || !bench.length) break;
-    // Cherche le meilleur remplaçant frais correspondant au mode choisi
     let bestBIdx = -1;
     let bestScore = -999;
     bench.forEach((b, bIdx) => {
@@ -602,7 +570,6 @@ function openOverlay(mode) {
   const ov = document.getElementById('overlay'), title = document.getElementById('ovTitle'), btn = document.getElementById('ovBtn');
   const grid = document.getElementById('selectGrid'), dual = document.getElementById('squadsDetails'), hero = document.getElementById('matchupHero');
 
-  // Bouton Remplacements à la mi-temps (avec alerte fatigue)
   let htSubBtn = document.getElementById('htSubsBtn');
   if (!htSubBtn && btn?.parentElement) {
     htSubBtn = document.createElement('button');
@@ -764,7 +731,6 @@ function renderTacticsDrawer() {
     sRow.appendChild(b);
   });
 
-  // Remplace l'ancienne grille texte par le terrain visuel + bandeau horizontal remplaçants
   const subGrid = document.querySelector('#tacticsDrawer .sub-grid');
   if (!subGrid) return;
   subGrid.style.display = 'block';
@@ -946,11 +912,13 @@ canvas.addEventListener('pointermove', (e) => {
   if (len > 16) game.pendingStopReport = null;
 
   const isPenalty = game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY';
+  const isCorner = game.state === 'SET_PIECE' && game.setPieceType === 'CORNER';
   const owner = game.home.find((m) => !m.hidden && m.id === game.ball.ownerId);
-  const isHorizontalDribble = !isPenalty && Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.15;
-  const isDirectCallRun = !isPenalty && pt.mateId && dy < -20 && Math.abs(dx) < 38 && len < 130;
+  const isHorizontalDribble = !isPenalty && !isCorner && Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.15;
+  // L'appel de balle manuel n'est actif que dans le tutoriel (en match, glisser vers le haut tire toujours)
+  const isDirectCallRun = game.tuto.active && !isPenalty && pt.mateId && dy < -20 && Math.abs(dx) < 38 && len < 130;
 
-  if (!pt.usedForOneTwo && !pt.isDoubleTapSprint && !isHorizontalDribble && !isDirectCallRun && owner && game.ball.ownerTeam === 'home' && isSwipeAimedAtGoal(owner, dx, dy, isPenalty)) {
+  if (!isCorner && !pt.usedForOneTwo && !pt.isDoubleTapSprint && !isHorizontalDribble && !isDirectCallRun && owner && game.ball.ownerTeam === 'home' && isSwipeAimedAtGoal(owner, dx, dy, isPenalty)) {
     game.shotPreview = { pointerId: e.pointerId, dx, dy, power: clamp((len - 18) / 145, 0.2, 1.0) };
   } else if (game.shotPreview && game.shotPreview.pointerId === e.pointerId) {
     game.shotPreview = null;
@@ -978,16 +946,26 @@ canvas.addEventListener('pointerup', (e) => {
     owner.sprintHeld = false;
     if (pt.isDoubleTapSprint) { game.selectedMateId = null; return; }
     const isPenalty = game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY';
+    const isCorner = game.state === 'SET_PIECE' && game.setPieceType === 'CORNER';
+
+    if (isCorner) {
+      if (pt.mateId) {
+        const mate = game.home.find((m) => !m.hidden && m.id === pt.mateId);
+        if (mate) doDirectPass(mate, true);
+      }
+      game.selectedMateId = null; return;
+    }
 
     if (!isPenalty && Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.15) {
       doDribble(dx > 0 ? 1 : -1);
       game.selectedMateId = null; return;
     }
-    if (!isPenalty && pt.mateId && dy < -20 && Math.abs(dx) < 38 && len < 130) {
+    // Appel manuel réservé au tutoriel uniquement
+    if (game.tuto.active && !isPenalty && pt.mateId && dy < -20 && Math.abs(dx) < 38 && len < 130) {
       const mate = game.home.find((m) => !m.hidden && m.id === pt.mateId);
       if (mate) {
         mate.callRunTimer = 3.4; mate.runOffsetX = 22;
-        if (game.tuto.active && game.tuto.awaitingAction && TUTO_STEPS[game.tuto.stepIdx]?.id === 'CALL_AND_PASS') {
+        if (game.tuto.awaitingAction && TUTO_STEPS[game.tuto.stepIdx]?.id === 'CALL_AND_PASS') {
           game.tuto.phase = 1; game.tuto.runnerId = mate.id;
           document.getElementById('tutoHudGoal').textContent = '2. Super ! Touche-le pour envoyer la passe devant sa course !';
         } else { reportTutoAction('CALL_AND_PASS'); }
@@ -1152,7 +1130,6 @@ bindGameplayHooks({
   reportTutoAction,
   openOverlay,
   onQuickSubPrompt: showQuickSubPrompt,
-  onCornerReady: setCornerSelectorVisible,
 });
 initTeamPickerControls();
 renderTeamPicker();
