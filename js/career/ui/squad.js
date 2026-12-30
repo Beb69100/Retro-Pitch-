@@ -1,4 +1,5 @@
-import { FORMATIONS_LIST, STRATEGIES_LIST, generatePlayerStatCaps } from '../generator.js';
+import { FORMATIONS_LIST, STRATEGIES_LIST, generatePlayerStatCaps, computeTeamOvr } from '../generator.js';
+import { COACH_ROLES, ensureClubStaff } from '../staff.js';
 import {
   swapSquadPlayers,
   setClubTactics,
@@ -20,18 +21,19 @@ import {
   signFreeAgent,
   releasePlayer,
   exerciseLoanOption,
+  loanOutPlayer,
 } from '../market.js';
-import { TRAIN_LABELS, esc, fmtMoney, posGroup, ovrClass, statTone } from './helpers.js';
+import { esc, fmtMoney, posGroup, ovrClass, statTone } from './helpers.js';
 import { getTraitMeta } from '../traits.js';
 
-const TRAIN_DESCS = {
-  BALANCED: 'Progression équilibrée (Vitesse, Force, Offensif, Défensif) · +6% forme.',
-  FITNESS: 'Charge physique ciblée Vitesse/Endurance & Force · -4% forme.',
-  ATTACK: 'Accent sur Offensif (tirs, passes, contrôle, appels) · +6% forme.',
-  DEFENSE: 'Accent sur Défensif (placement, marquage, tacles) · +6% forme.',
-  TACTICAL: 'Offensif/Défensif selon poste · accélère la fin du rodage tactique.',
-  REST: 'Récupération prioritaire · +16% forme, +2% moral.',
-};
+const TRAIN_CARDS = [
+  { key: 'BALANCED', icon: '⚖️', label: 'Équilibré', desc: 'Tous les attributs · +6% forme' },
+  { key: 'ATTACK', icon: '⚽', label: 'Offensif', desc: 'Tirs, passes, appels · +6% forme' },
+  { key: 'DEFENSE', icon: '🛡️', label: 'Défensif', desc: 'Placement, marquage · +6% forme' },
+  { key: 'FITNESS', icon: '⚡', label: 'Physique', desc: 'Vitesse & Force · -4% forme' },
+  { key: 'TACTICAL', icon: '📋', label: 'Tactique', desc: 'Accélère le rodage tactique' },
+  { key: 'REST', icon: '🔋', label: 'Repos', desc: '+16% forme · +2% moral' },
+];
 
 const PITCH_LAYOUTS = {
   '433': [
@@ -96,39 +98,6 @@ function findPlayerAnywhere(career, userClub, playerId) {
   return null;
 }
 
-function renderPlayerRow(p, idx, career, ui) {
-  const isFocus = career.focusPlayerId === p.id;
-  const fit = p.fit ?? 100;
-  const fitCol = fit >= 78 ? 'good' : fit >= 58 ? 'warn' : 'low';
-  const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0];
-  const tm = getTraitMeta(p.trait);
-
-  return `
-    <div class="cr-prow ${ui.pickSwapIdx === idx ? 'picked' : ''} ${idx === 10 ? 'xi-sep' : ''}" data-swap="${idx}">
-      <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
-      <div class="cr-grow">
-        <div class="cr-pname">
-          #${p.num} ${esc(p.n)}
-          ${tm ? `<span title="${esc(tm.label)}">${tm.icon}</span>` : ''}
-          ${p.inj > 0 ? `<span class="cr-tag red">🚑${p.inj}s</span>` : ''}
-          ${p.sus > 0 ? `<span class="cr-tag red">🟥</span>` : ''}
-          ${p.onLoanFrom ? `<span class="cr-tag warn">Prêt</span>` : ''}
-        </div>
-        <div class="cr-pmeta">
-          <span>${p.age}a</span>
-          <span class="cr-fit"><i class="${fitCol}" style="width:${fit}%;"></i></span>
-          <span>${fit}%</span>
-          ${gs[1] ? `<span>${gs[1]}⚽</span>` : ''}
-          ${gs[2] ? `<span>${gs[2]} PD</span>` : ''}
-        </div>
-      </div>
-      <button class="cr-info-btn" data-detail="${p.id}" title="Fiche joueur">i</button>
-      <button class="cr-star ${isFocus ? 'on' : ''}" data-focus="${p.id}" title="Focus entraînement">${isFocus ? '★' : '☆'}</button>
-      <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span>
-    </div>
-  `;
-}
-
 function renderCompoSubTab(career, club, ui) {
   const layout = PITCH_LAYOUTS[club.form] || PITCH_LAYOUTS['433'];
   const xi = club.roster.slice(0, 11);
@@ -139,7 +108,10 @@ function renderCompoSubTab(career, club, ui) {
 
   return `
     <div class="cr-panel">
-      <label class="cr-lbl">Formation (${club.adaptLeft > 0 ? `rodage ${club.adaptLeft}m` : 'maîtrisée'})</label>
+      <div class="cr-kv" style="margin-bottom:4px;">
+        <label class="cr-lbl" style="margin:0;">Formation (${club.adaptLeft > 0 ? `rodage ${club.adaptLeft}m` : 'maîtrisée'})</label>
+        <span class="cr-badge gold">OVR XI : ${computeTeamOvr(club)}</span>
+      </div>
       <div class="cr-pill-row">
         ${FORMATIONS_LIST.map((f) => `<button class="cr-pill ${club.form === f.id ? 'active' : ''}" data-form="${f.id}">${f.label}</button>`).join('')}
       </div>
@@ -153,14 +125,14 @@ function renderCompoSubTab(career, club, ui) {
       <div class="cr-sel-bar">
         <div class="cr-sel-bar-info">
           <strong>#${pickedPlayer.num} ${esc(pickedPlayer.n)} (${pickedPlayer.pos} · ${pickedPlayer.ovr})</strong>
-          <span>Touche un autre joueur pour permuter</span>
+          <span>Touche un autre joueur (terrain ou banc) pour permuter</span>
         </div>
         <div class="cr-actions-inline">
           <button class="cr-btn-ghost xs" data-detail="${pickedPlayer.id}">Fiche</button>
           <button class="cr-btn-ghost xs" id="crCancelSwapBtn">✕</button>
         </div>
       </div>
-    ` : `<div class="cr-meta" style="padding:0 2px;">Touche 2 joueurs pour permuter · <b>i</b> pour ouvrir la fiche.</div>`}
+    ` : `<div class="cr-meta" style="padding:0 2px;">Touche 2 joueurs pour permuter · fais défiler le banc horizontalement.</div>`}
 
     <div class="cr-pitch">
       <div class="cr-pitch-line-mid"></div>
@@ -196,25 +168,70 @@ function renderCompoSubTab(career, club, ui) {
     </div>
 
     <div class="cr-sub-head">
-      <span>Banc & réserves (${bench.length})</span>
+      <span>Remplaçants (${bench.length}) — glisser →</span>
       <span>${club.roster.length} joueurs</span>
     </div>
-    <div class="cr-stack">
-      ${bench.map((p, bi) => renderPlayerRow(p, 11 + bi, career, ui)).join('')}
+    <div class="cr-bench-strip">
+      ${bench.map((p, bi) => {
+        const idx = 11 + bi;
+        const fit = p.fit ?? 100;
+        const fitCol = fit >= 78 ? 'good' : fit >= 58 ? 'warn' : 'low';
+        const shortName = p.n.split(' ').slice(-1)[0];
+        return `
+          <div class="cr-bench-card ${ui.pickSwapIdx === idx ? 'picked' : ''}" data-swap="${idx}">
+            <div class="cr-bench-top">
+              <span class="cr-pos ${posGroup(p.pos)}" style="width:28px;font-size:9px;">${p.pos}</span>
+              <span class="cr-ovr-pill ${ovrClass(p.ovr)}" style="min-width:24px;font-size:10px;padding:2px 4px;">${p.ovr}</span>
+            </div>
+            <div class="cr-bench-name">#${p.num} ${esc(shortName)}</div>
+            <div class="cr-fit" style="width:100%;"><i class="${fitCol}" style="width:${fit}%;"></i></div>
+            <div class="cr-meta" style="font-size:9px;">${p.inj > 0 ? `🚑 ${p.inj}s` : p.sus > 0 ? '🟥 susp.' : `${fit}% · ${p.age}a`}</div>
+          </div>
+        `;
+      }).join('')}
     </div>
   `;
 }
 
-function renderRosterSubTab(career, club, ui) {
+function renderRosterSubTab(career, club) {
   return `
-    <div class="cr-meta" style="padding:0 2px;">Titulaires (1–11) puis banc · ★ = focus · <b>i</b> = fiche détaillée</div>
+    <div class="cr-meta" style="padding:0 2px;">Gestion contrats, salaires & liste des transferts · ★ = focus · 🏷️ = à vendre</div>
     <div class="cr-stack">
-      ${club.roster.map((p, idx) => renderPlayerRow(p, idx, career, ui)).join('')}
+      ${club.roster.map((p, idx) => {
+        const isFocus = career.focusPlayerId === p.id;
+        const con = p.con ?? 2;
+        const lowCon = !p.onLoanFrom && con <= 1;
+        const tm = getTraitMeta(p.trait);
+        return `
+          <div class="cr-prow ${idx === 10 ? 'xi-sep' : ''}" data-detail="${p.id}">
+            <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
+            <div class="cr-grow">
+              <div class="cr-pname">
+                #${p.num} ${esc(p.n)}
+                ${tm ? `<span title="${esc(tm.label)}">${tm.icon}</span>` : ''}
+                ${p.transferListed ? `<span class="cr-tag warn">🏷️ En vente</span>` : ''}
+                ${lowCon ? `<span class="cr-tag red">${con}a</span>` : ''}
+                ${p.onLoanFrom ? `<span class="cr-tag warn">Prêt</span>` : ''}
+              </div>
+              <div class="cr-pmeta">
+                <span>${p.age}a</span>
+                <span>${fmtMoney(p.val)}</span>
+                <span>${fmtMoney(p.sal)}/s</span>
+                <span>Moral ${p.mor ?? 75}%</span>
+              </div>
+            </div>
+            ${!p.onLoanFrom ? `<button class="cr-btn-ghost xs" data-tlist="${p.id}" title="Liste des transferts">${p.transferListed ? '🏷️' : '＋🏷️'}</button>` : ''}
+            <button class="cr-star ${isFocus ? 'on' : ''}" data-focus="${p.id}" title="Focus entraînement">${isFocus ? '★' : '☆'}</button>
+            <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span>
+          </div>
+        `;
+      }).join('')}
     </div>
   `;
 }
 
 function renderTrainSubTab(career, club) {
+  ensureClubStaff(club);
   const trainLvl = club.infra?.training || 1;
   const trainCond = club.infraCond?.training ?? 100;
   const condCls = trainCond <= 35 ? 'neg' : trainCond <= 65 ? '' : 'pos';
@@ -224,10 +241,34 @@ function renderTrainSubTab(career, club) {
   return `
     <div class="cr-panel">
       <label class="cr-lbl">Programme hebdomadaire</label>
-      <div class="cr-pill-row">
-        ${Object.entries(TRAIN_LABELS).map(([k, lbl]) => `<button class="cr-pill ${plan === k ? 'active' : ''}" data-train="${k}">${lbl}</button>`).join('')}
+      <div class="cr-train-grid">
+        ${TRAIN_CARDS.map((t) => `
+          <button type="button" class="cr-train-card ${plan === t.key ? 'active' : ''}" data-train="${t.key}">
+            <strong>${t.icon} ${t.label}</strong>
+            <span>${t.desc}</span>
+          </button>
+        `).join('')}
       </div>
-      <div class="cr-train-hint">${esc(TRAIN_DESCS[plan] || '')}</div>
+    </div>
+
+    <div class="cr-panel">
+      <div class="cr-kv" style="margin-bottom:6px;">
+        <label class="cr-lbl" style="margin:0;">Entraîneurs en poste</label>
+        <button class="cr-btn-ghost xs" id="crGoStaffBtn">Gérer le staff →</button>
+      </div>
+      <div class="cr-stack">
+        ${COACH_ROLES.map((r) => {
+          const lvl = club.staff?.coaches?.[r.key] || 0;
+          const name = club.staff?.coachNames?.[r.key] || '';
+          const bonusPct = lvl > 0 ? Math.round((r.progBonus[lvl - 1] || 0) * 100) : 0;
+          return `
+            <div class="cr-kv">
+              <span><b>${esc(r.label)}</b> ${lvl > 0 ? `· ${esc(name)}` : '<span class="cr-meta">(poste vacant)</span>'}</span>
+              ${lvl > 0 ? `<span class="cr-staff-badge">N${lvl}/5 · +${bonusPct}%</span>` : `<span class="cr-badge">Libre</span>`}
+            </div>
+          `;
+        }).join('')}
+      </div>
     </div>
 
     <div class="cr-panel">
@@ -247,7 +288,7 @@ function renderTrainSubTab(career, club) {
 function renderContractsSubTab(club) {
   const sorted = [...club.roster].sort((a, b) => (a.con ?? 0) - (b.con ?? 0) || (b.ovr - a.ovr));
   return `
-    <div class="cr-meta" style="padding:0 2px;">Triés par durée de contrat restante · clique sur un joueur pour prolonger ou résilier.</div>
+    <div class="cr-meta" style="padding:0 2px;">Triés par durée de contrat restante · touche un joueur pour prolonger ou résilier.</div>
     <div class="cr-stack">
       ${sorted.map((p) => {
         const con = p.con ?? 0;
@@ -271,7 +312,7 @@ export function renderSquadTab(career, club, ui) {
   const sub = ui.squadSubTab || 'COMPO';
   let inner = '';
   if (sub === 'COMPO') inner = renderCompoSubTab(career, club, ui);
-  else if (sub === 'ROSTER') inner = renderRosterSubTab(career, club, ui);
+  else if (sub === 'ROSTER') inner = renderRosterSubTab(career, club);
   else if (sub === 'TRAIN') inner = renderTrainSubTab(career, club);
   else inner = renderContractsSubTab(club);
 
@@ -307,6 +348,7 @@ export function renderPlayerModal(career, userClub, ui) {
   const con = p.con ?? 2;
   const mor = p.mor ?? 75;
   const fit = p.fit ?? 100;
+  const open = isTransferWindowOpen(career);
 
   let footerHtml = '';
   if (isMine) {
@@ -333,35 +375,32 @@ export function renderPlayerModal(career, userClub, ui) {
       ` : ''}
       <div class="cr-row-2">
         <button class="cr-btn-ghost" id="crDetailFocusBtn">${isFocus ? '★ Retirer focus' : '☆ Focus entr.'}</button>
-        ${!p.onLoanFrom ? `<button class="cr-btn-danger sm" id="crReleaseAsk">Résilier (${fmtMoney(releaseComp)})</button>` : `<span class="cr-badge">En prêt</span>`}
+        ${!p.onLoanFrom ? `<button class="cr-btn-ghost" id="crDetailTlistBtn">${p.transferListed ? '🏷️ Retirer vente' : '🏷️ Mettre en vente'}</button>` : `<span class="cr-badge">En prêt</span>`}
       </div>
-      ${confirmingRelease ? `
+      ${!p.onLoanFrom && open ? `
+        <button class="cr-btn-ghost full sm" id="crLoanOutBtn" style="margin-top:6px;">Envoyer en prêt cette saison</button>
+      ` : ''}
+      ${!p.onLoanFrom ? (confirmingRelease ? `
         <div class="cr-danger-box" style="margin-top:6px;">
-          <div class="cr-meta">Résilier <b>${esc(p.n)}</b> ? Indemnité : <b class="neg">${fmtMoney(releaseComp)}</b>. Il rejoindra les joueurs libres.</div>
+          <div class="cr-meta">Résilier <b>${esc(p.n)}</b> ? Indemnité : <b class="neg">${fmtMoney(releaseComp)}</b>.</div>
           <div class="cr-row-2">
             <button class="cr-btn-ghost sm" id="crReleaseCancel">Annuler</button>
             <button class="cr-btn-danger sm" id="crReleaseConfirm">Confirmer</button>
           </div>
         </div>
-      ` : ''}
+      ` : `<button class="cr-btn-danger full sm" id="crReleaseAsk" style="margin-top:6px;">Résilier le contrat (${fmtMoney(releaseComp)})</button>`) : ''}
     `;
   } else {
-    const open = isTransferWindowOpen(career);
     const scoutsLeft = getScoutsRemaining(career);
     const buyPrice = Math.round(((p.val || 0) * 1.1) / 10000) * 10000;
     const loanFee = getBaseLoanFee(p);
     const loanElig = (!isFree && ownerClub) ? getLoanEligibility(career, p, ownerClub) : { ok: false };
     const btns = [];
-    if (!revealed) {
-      btns.push(`<button class="cr-btn-ghost" data-mscout="${p.id}" ${scoutsLeft <= 0 ? 'disabled' : ''}>👁️ Observer (${scoutsLeft})</button>`);
-    }
-    if (isFree) {
-      btns.push(`<button class="cr-btn-primary" data-msign="${p.id}">Signer (gratuit)</button>`);
-    } else if (open && ownerClub) {
+    if (!revealed) btns.push(`<button class="cr-btn-ghost" data-mscout="${p.id}" ${scoutsLeft <= 0 ? 'disabled' : ''}>👁️ Observer (${scoutsLeft})</button>`);
+    if (isFree) btns.push(`<button class="cr-btn-primary" data-msign="${p.id}">Signer (gratuit)</button>`);
+    else if (open && ownerClub) {
       btns.push(`<button class="cr-btn-primary" data-mbuy="${p.id}" data-from="${ownerClub.id}">Acheter (${fmtMoney(buyPrice)})</button>`);
-      if (loanElig.ok) {
-        btns.push(`<button class="cr-btn-ghost" data-mloan-open="${p.id}" data-from="${ownerClub.id}">Prêt (~${fmtMoney(loanFee)})</button>`);
-      }
+      if (loanElig.ok) btns.push(`<button class="cr-btn-ghost" data-mloan-open="${p.id}" data-from="${ownerClub.id}">Prêt (~${fmtMoney(loanFee)})</button>`);
     }
     footerHtml = btns.length ? `<div class="${btns.length === 2 ? 'cr-row-2' : 'cr-stack'}">${btns.join('')}</div>` : '';
   }
@@ -417,34 +456,31 @@ export function renderPlayerModal(career, userClub, ui) {
               }).join('')}
             </div>
           ` : `
-            <div class="cr-fog-box">🔒 Attributs détaillés masqués. Envoie un recruteur observer <b>${esc(p.n)}</b> pour révéler sa note et ses plafonds.</div>
-            <div class="cr-stat-list" style="margin-top:8px;">
-              ${statRows.map(([lbl]) => `
-                <div class="cr-stat-row">
-                  <span>${lbl}</span>
-                  <div class="cr-stat-bar"><i class="fog" style="width:55%;"></i></div>
-                  <b>?</b>
-                </div>
-              `).join('')}
-            </div>
+            <div class="cr-fog-box">🔒 Attributs détaillés masqués. Envoie un recruteur observer <b>${esc(p.n)}</b>.</div>
           `}
         </div>
 
         <div class="cr-panel">
           <label class="cr-lbl">Statistiques & infos</label>
           ${traitMeta ? `
-          <div class="cr-kv">
-            <span>Trait (${traitMeta.tierLabel})</span>
-            <strong style="color:${traitMeta.tierColor};">${traitMeta.icon} ${esc(traitMeta.label)}</strong>
-          </div>
-          <div class="cr-meta" style="margin:-2px 0 6px;">${esc(traitMeta.desc)}</div>
-        ` : ''}
+            <div class="cr-kv"><span>Trait (${traitMeta.tierLabel})</span><strong style="color:${traitMeta.tierColor};">${traitMeta.icon} ${esc(traitMeta.label)}</strong></div>
+            <div class="cr-meta" style="margin:-2px 0 6px;">${esc(traitMeta.desc)}</div>
+          ` : ''}
           <div class="cr-kv"><span>Matchs / Buts / Passes déc.</span><strong>${gs[0] || 0} m · ${gs[1] || 0} b · ${gs[2] || 0} pd</strong></div>
           <div class="cr-kv"><span>Cartons (saison)</span><span>🟨 ${gs[4] || 0} (${p.yc || 0}/5) · 🟥 ${gs[5] || 0}</span></div>
           ${isMine ? `<div class="cr-kv"><span>Valeur marchande</span><span>${fmtMoney(p.val)}</span></div>` : ''}
           ${p.inj > 0 ? `<div class="cr-kv"><span>Infirmerie</span><strong class="neg">🚑 ${p.inj} sem.</strong></div>` : ''}
           ${p.sus > 0 ? `<div class="cr-kv"><span>Statut</span><strong class="neg">🟥 Suspendu</strong></div>` : ''}
         </div>
+
+        ${Array.isArray(p.hist) && p.hist.length ? `
+          <div class="cr-panel">
+            <label class="cr-lbl">Historique par saison</label>
+            <div class="cr-note-list">
+              ${p.hist.map((h) => `<div><b>S${h.s}</b> · ${esc(h.club)} (OVR ${h.ovr}) : ${h.mp}m · ${h.g}⚽ · ${h.a} PD</div>`).join('')}
+            </div>
+          </div>
+        ` : ''}
 
         ${footerHtml}
         <button class="cr-btn-ghost full" id="crDetailClose" style="margin-top:6px;">Fermer</button>
@@ -457,21 +493,28 @@ export function bindSquadEvents(rootEl, ui, rerender) {
   rootEl.querySelectorAll('[data-sqsub]').forEach((b) => {
     b.onclick = () => { ui.squadSubTab = b.dataset.sqsub; ui.pickSwapIdx = null; rerender(); };
   });
-  rootEl.querySelector('#crCancelSwapBtn')?.addEventListener('click', () => {
-    ui.pickSwapIdx = null;
+  rootEl.querySelector('#crCancelSwapBtn')?.addEventListener('click', () => { ui.pickSwapIdx = null; rerender(); });
+  rootEl.querySelector('#crGoStaffBtn')?.addEventListener('click', () => {
+    ui.currentTab = 'CLUB';
+    ui.clubSubTab = 'STAFF';
     rerender();
   });
-  rootEl.querySelectorAll('[data-form]').forEach((b) => {
-    b.onclick = () => { setClubTactics({ form: b.dataset.form }); rerender(); };
-  });
-  rootEl.querySelectorAll('[data-strat]').forEach((b) => {
-    b.onclick = () => { setClubTactics({ stratIdx: Number(b.dataset.strat) }); rerender(); };
-  });
-  rootEl.querySelectorAll('[data-train]').forEach((b) => {
-    b.onclick = () => { setTrainingPlan(b.dataset.train); rerender(); };
-  });
-  rootEl.querySelectorAll('[data-focus]').forEach((b) => {
-    b.onclick = (e) => { e.stopPropagation(); setFocusPlayer(b.dataset.focus); rerender(); };
+  rootEl.querySelectorAll('[data-form]').forEach((b) => { b.onclick = () => { setClubTactics({ form: b.dataset.form }); rerender(); }; });
+  rootEl.querySelectorAll('[data-strat]').forEach((b) => { b.onclick = () => { setClubTactics({ stratIdx: Number(b.dataset.strat) }); rerender(); }; });
+  rootEl.querySelectorAll('[data-train]').forEach((b) => { b.onclick = () => { setTrainingPlan(b.dataset.train); rerender(); }; });
+  rootEl.querySelectorAll('[data-focus]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); setFocusPlayer(b.dataset.focus); rerender(); }; });
+  rootEl.querySelectorAll('[data-tlist]').forEach((b) => {
+    b.onclick = async (e) => {
+      e.stopPropagation();
+      const pid = b.dataset.tlist;
+      const careerClub = rootEl._userClub;
+      const p = careerClub?.roster?.find((x) => x.id === pid);
+      if (p) {
+        p.transferListed = !p.transferListed;
+        await saveActiveCareer();
+        rerender();
+      }
+    };
   });
   rootEl.querySelectorAll('[data-detail]').forEach((b) => {
     b.onclick = (e) => {
@@ -501,45 +544,25 @@ export function bindPlayerModalEvents(rootEl, career, ui, rerender) {
     };
   }
   rootEl.querySelector('#crDetailClose')?.addEventListener('click', () => {
-    ui.detailPlayerId = null;
-    ui.detailNotice = '';
-    ui.confirmReleaseId = null;
-    rerender();
+    ui.detailPlayerId = null; ui.detailNotice = ''; ui.confirmReleaseId = null; rerender();
   });
   rootEl.querySelector('#crDetailFocusBtn')?.addEventListener('click', () => {
     if (!ui.detailPlayerId) return;
     setFocusPlayer(ui.detailPlayerId);
     rerender();
   });
-  rootEl.querySelectorAll('[data-renew-yrs]').forEach((b) => {
-    b.onclick = async () => {
-      if (!ui.detailPlayerId) return;
-      const yrs = Number(b.dataset.renewYrs || 2);
-      const res = await renewPlayerContract(ui.detailPlayerId, yrs);
-      ui.detailNotice = res.msg;
-      rerender();
-    };
-  });
-  rootEl.querySelector('#crExerciseOptBtn')?.addEventListener('click', async () => {
-    if (!ui.detailPlayerId) return;
-    const res = exerciseLoanOption(career, ui.detailPlayerId);
-    ui.detailNotice = res.msg;
-    ui.noticeMsg = res.msg;
+  rootEl.querySelector('#crDetailTlistBtn')?.addEventListener('click', async () => {
+    const userClub = career?.clubs?.[career.userClubId];
+    const p = userClub?.roster?.find((x) => x.id === ui.detailPlayerId);
+    if (!p) return;
+    p.transferListed = !p.transferListed;
+    ui.detailNotice = p.transferListed ? `${p.n} placé sur la liste des transferts.` : `${p.n} retiré de la liste des transferts.`;
     await saveActiveCareer();
     rerender();
   });
-  rootEl.querySelector('#crReleaseAsk')?.addEventListener('click', () => {
-    ui.confirmReleaseId = ui.detailPlayerId;
-    rerender();
-  });
-  rootEl.querySelector('#crReleaseCancel')?.addEventListener('click', () => {
-    ui.confirmReleaseId = null;
-    rerender();
-  });
-  rootEl.querySelector('#crReleaseConfirm')?.addEventListener('click', async () => {
+  rootEl.querySelector('#crLoanOutBtn')?.addEventListener('click', async () => {
     if (!ui.detailPlayerId) return;
-    const res = releasePlayer(career, ui.detailPlayerId);
-    ui.confirmReleaseId = null;
+    const res = loanOutPlayer(career, ui.detailPlayerId);
     if (res.ok) {
       ui.noticeMsg = res.msg;
       ui.detailPlayerId = null;
@@ -550,51 +573,45 @@ export function bindPlayerModalEvents(rootEl, career, ui, rerender) {
     await saveActiveCareer();
     rerender();
   });
-  rootEl.querySelectorAll('[data-mscout]').forEach((b) => {
+  rootEl.querySelectorAll('[data-renew-yrs]').forEach((b) => {
     b.onclick = async () => {
-      ui.detailNotice = scoutPlayer(career, b.dataset.mscout).msg;
-      await saveActiveCareer();
+      if (!ui.detailPlayerId) return;
+      const res = await renewPlayerContract(ui.detailPlayerId, Number(b.dataset.renewYrs || 2));
+      ui.detailNotice = res.msg;
       rerender();
     };
   });
+  rootEl.querySelector('#crExerciseOptBtn')?.addEventListener('click', async () => {
+    if (!ui.detailPlayerId) return;
+    const res = exerciseLoanOption(career, ui.detailPlayerId);
+    ui.detailNotice = res.msg; ui.noticeMsg = res.msg;
+    await saveActiveCareer(); rerender();
+  });
+  rootEl.querySelector('#crReleaseAsk')?.addEventListener('click', () => { ui.confirmReleaseId = ui.detailPlayerId; rerender(); });
+  rootEl.querySelector('#crReleaseCancel')?.addEventListener('click', () => { ui.confirmReleaseId = null; rerender(); });
+  rootEl.querySelector('#crReleaseConfirm')?.addEventListener('click', async () => {
+    if (!ui.detailPlayerId) return;
+    const res = releasePlayer(career, ui.detailPlayerId);
+    ui.confirmReleaseId = null;
+    if (res.ok) { ui.noticeMsg = res.msg; ui.detailPlayerId = null; ui.detailNotice = ''; }
+    else ui.detailNotice = res.msg;
+    await saveActiveCareer(); rerender();
+  });
+  rootEl.querySelectorAll('[data-mscout]').forEach((b) => {
+    b.onclick = async () => { ui.detailNotice = scoutPlayer(career, b.dataset.mscout).msg; await saveActiveCareer(); rerender(); };
+  });
   rootEl.querySelectorAll('[data-mbuy]').forEach((b) => {
-    b.onclick = async () => {
-      const res = buyPlayer(career, b.dataset.mbuy, b.dataset.from);
-      ui.detailNotice = res.msg;
-      ui.noticeMsg = res.msg;
-      await saveActiveCareer();
-      rerender();
-    };
+    b.onclick = async () => { const res = buyPlayer(career, b.dataset.mbuy, b.dataset.from); ui.detailNotice = res.msg; ui.noticeMsg = res.msg; await saveActiveCareer(); rerender(); };
   });
   rootEl.querySelectorAll('[data-mloan-open]').forEach((b) => {
     b.onclick = () => {
-      const pid = b.dataset.mloanOpen;
-      const fromId = b.dataset.from;
-      ui.detailPlayerId = null;
-      ui.detailNotice = '';
-      ui.inspectClubId = null;
-      ui.currentTab = 'MARKET';
-      ui.marketSubTab = 'SEARCH';
-      ui.loanNego = {
-        playerId: pid,
-        fromClubId: fromId,
-        feeMult: 1.0,
-        wageShare: 0.75,
-        hasOption: false,
-        optionMult: 1.2,
-        counterTerms: null,
-        notice: '',
-      };
+      ui.detailPlayerId = null; ui.detailNotice = ''; ui.inspectClubId = null;
+      ui.currentTab = 'MARKET'; ui.marketSubTab = 'SEARCH';
+      ui.loanNego = { playerId: b.dataset.mloanOpen, fromClubId: b.dataset.from, feeMult: 1.0, wageShare: 0.75, hasOption: false, optionMult: 1.2, counterTerms: null, notice: '' };
       rerender();
     };
   });
   rootEl.querySelectorAll('[data-msign]').forEach((b) => {
-    b.onclick = async () => {
-      const res = signFreeAgent(career, b.dataset.msign);
-      ui.detailNotice = res.msg;
-      ui.noticeMsg = res.msg;
-      await saveActiveCareer();
-      rerender();
-    };
+    b.onclick = async () => { const res = signFreeAgent(career, b.dataset.msign); ui.detailNotice = res.msg; ui.noticeMsg = res.msg; await saveActiveCareer(); rerender(); };
   });
 }
