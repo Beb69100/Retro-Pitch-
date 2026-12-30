@@ -1,4 +1,4 @@
-// Gestion de l'intersaison (vacances), promotions/relégations, vétusté infras, jeunes, offres & stats globales
+// Gestion de l'intersaison, promotions/relégations, historiques joueurs/club, offres réalistes & stats
 import { COUNTRIES, COUNTRY_ORDER, NAME_POOLS } from '../data/countries.js';
 import {
   rollWeather,
@@ -7,10 +7,11 @@ import {
   calcPlayerValue,
   calcPlayerWage,
   generatePlayerStats,
+  generatePlayerStatCaps,
   ensureClubInfraState,
 } from './generator.js';
 import { INFRA_DEFS } from './market.js';
-import { buildEuropeanCups, finalizeOtherEuroChampions, getEuroCompMeta } from './europe.js';
+import { buildEuropeanCups, finalizeOtherEuroChampions, getEuroCompMeta, EURO_STAGE_NAMES } from './europe.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -76,6 +77,7 @@ function makeYouthPlayer(countryId, baseOvr, forcedPos = null) {
   const ovr = clamp(baseOvr + randInt(-3, 3), 50, 76);
   const pot = clamp(ovr + randInt(7, 18), ovr + 4, 92);
   const st = generatePlayerStats(pos, ovr);
+  const stMax = generatePlayerStatCaps(pos, st, ovr, pot);
   const val = calcPlayerValue(ovr, age, pot);
   return {
     id: `y_${Date.now()}_${Math.floor(Math.random() * 999999)}`,
@@ -87,8 +89,9 @@ function makeYouthPlayer(countryId, baseOvr, forcedPos = null) {
     ovr,
     pot,
     st,
+    stMax,
     attrV: 2,
-    econV: 2,
+    econV: 3,
     val,
     sal: calcPlayerWage(ovr),
     con: 3,
@@ -100,6 +103,7 @@ function makeYouthPlayer(countryId, baseOvr, forcedPos = null) {
     known: true,
     sc: 100,
     gs: [0, 0, 0, 0, 0, 0, 0],
+    hist: [],
     youth: true,
   };
 }
@@ -115,7 +119,14 @@ function returnAllLoans(career) {
       const p = club.roster[i];
       if (p.onLoanFrom && career.clubs[p.onLoanFrom]) {
         const homeClub = career.clubs[p.onLoanFrom];
+        // Bonus de progression pour les jeunes partis en prêt
+        if (p.age <= 23 && p.ovr < (p.pot || p.ovr)) {
+          const gain = Math.random() < 0.55 ? 2 : 1;
+          p.ovr = Math.min(p.pot || 90, p.ovr + gain);
+        }
         delete p.onLoanFrom;
+        delete p.loanWageShare;
+        delete p.loanOption;
         homeClub.roster.push(p);
         club.roster.splice(i, 1);
       }
@@ -162,32 +173,36 @@ function getLeaguePrizeMoney(div, rank) {
   return 700000;
 }
 
-export function generateJobOffers(career) {
-  const rep = career.manager?.rep || 50;
-  const currentId = career.userClubId;
-  const all = Object.values(career.clubs || {}).filter((c) => c.id !== currentId);
-  const suitable = all.filter((c) => (c.rep || 55) <= rep + 12 && (c.rep || 55) >= Math.max(30, rep - 22));
-  const pool = suitable.length >= 3 ? suitable : all;
+// Lot 7C : offres de poste réalistes, bridées selon la réputation et le niveau du club actuel
+export function generateJobOffers(career, finalRank = 10, prevDiv = 1) {
+  const rep = career.manager?.rep || 40;
+  const currentClub = career.clubs?.[career.userClubId];
+  const currentRep = currentClub?.rep || 65;
+  const seasonNum = career.season || 1;
+  const overperformed = (prevDiv === 1 && finalRank <= 4) || (prevDiv === 2 && finalRank <= 2);
+
+  // Plafond strict : pas de top club mondial dès une S1 moyenne
+  const maxStep = overperformed ? 8 : (seasonNum <= 2 ? 3 : 5);
+  const maxClubRep = Math.min(92, Math.max(currentRep + maxStep, Math.round(rep * 0.85 + 22)));
+  const minClubRep = Math.max(48, currentRep - 12);
+
+  const all = Object.values(career.clubs || {}).filter((c) => c.id !== currentClub?.id);
+  const suitable = all.filter((c) => (c.rep || 55) <= maxClubRep && (c.rep || 55) >= minClubRep);
+  const pool = suitable.length >= 3 ? suitable : all.filter((c) => (c.rep || 55) <= maxClubRep + 4);
   const offers = [];
   const picked = new Set();
 
   const foreign = pool.filter((c) => findClubLocation(career, c.id).countryId !== career.countryId);
   if (foreign.length > 0) {
-    const fClub = foreign.sort((a, b) => Math.abs((b.rep || 50) - rep) - Math.abs((a.rep || 50) - rep))[Math.floor(Math.random() * Math.min(4, foreign.length))];
+    const fClub = foreign[Math.floor(Math.random() * foreign.length)];
     if (fClub) {
       picked.add(fClub.id);
       const loc = findClubLocation(career, fClub.id);
       offers.push({
-        clubId: fClub.id,
-        name: fClub.name,
-        short: fClub.short,
-        countryId: loc.countryId,
-        div: loc.div,
-        rep: fClub.rep || 55,
-        budget: fClub.budget || 1000000,
-        ovr: computeTeamOvr(fClub),
-        shirt: fClub.homeKit?.shirt || '#1d4ed8',
-        num: fClub.homeKit?.num || '#ffffff',
+        clubId: fClub.id, name: fClub.name, short: fClub.short,
+        countryId: loc.countryId, div: loc.div, rep: fClub.rep || 55,
+        budget: fClub.budget || 1000000, ovr: computeTeamOvr(fClub),
+        shirt: fClub.homeKit?.shirt || '#1d4ed8', num: fClub.homeKit?.num || '#ffffff',
       });
     }
   }
@@ -199,16 +214,10 @@ export function generateJobOffers(career) {
     picked.add(c.id);
     const loc = findClubLocation(career, c.id);
     offers.push({
-      clubId: c.id,
-      name: c.name,
-      short: c.short,
-      countryId: loc.countryId,
-      div: loc.div,
-      rep: c.rep || 55,
-      budget: c.budget || 1000000,
-      ovr: computeTeamOvr(c),
-      shirt: c.homeKit?.shirt || '#1d4ed8',
-      num: c.homeKit?.num || '#ffffff',
+      clubId: c.id, name: c.name, short: c.short,
+      countryId: loc.countryId, div: loc.div, rep: c.rep || 55,
+      budget: c.budget || 1000000, ovr: computeTeamOvr(c),
+      shirt: c.homeKit?.shirt || '#1d4ed8', num: c.homeKit?.num || '#ffffff',
     });
   }
   return offers;
@@ -236,12 +245,27 @@ export function prepareOffseason(career) {
     }
   }
 
+  // Parcours européen du club cette saison (pour l'historique club)
+  let userEuroPerf = '—';
+  if (career.europe?.active && career.europe.userComp) {
+    const em = getEuroCompMeta(career.europe.userComp);
+    userEuroPerf = career.europe.won
+      ? `${em.icon} Vainqueur ${em.short}`
+      : `${em.icon} ${em.short} (${career.europe.roundName || 'Phase de ligue'})`;
+  }
+
   const prevDiv = career.div;
   if (finalRank === 1) {
     if (!Array.isArray(career.manager.trophies)) career.manager.trophies = [];
     career.manager.trophies.push(`${userLg.name} (S${career.season})`);
     career.manager.rep = Math.min(99, Math.round(((career.manager.rep || 50) + (prevDiv === 1 ? 6 : 3)) * 10) / 10);
   }
+
+  // Évolution dynamique de la réputation du club (suit l'OVR & les résultats pour les revenus)
+  const teamOvr = computeTeamOvr(userClub);
+  const repTarget = clamp(Math.round(teamOvr * 0.7 + (prevDiv === 1 ? 26 - finalRank * 0.5 : 18 - finalRank * 0.4)), 52, 95);
+  if (repTarget > (userClub.rep || 60)) userClub.rep = Math.min(95, (userClub.rep || 60) + Math.min(3, repTarget - (userClub.rep || 60)));
+  else if (repTarget < (userClub.rep || 60) - 3) userClub.rep = Math.max(50, (userClub.rep || 60) - 1);
 
   const prizeMoney = getLeaguePrizeMoney(prevDiv, finalRank);
   userClub.budget = Math.round((userClub.budget || 0) + prizeMoney);
@@ -296,15 +320,11 @@ export function prepareOffseason(career) {
     if (lvl >= 2 && nextCond <= 0) {
       userClub.infra[d.key] = lvl - 1;
       userClub.infraCond[d.key] = 75;
-      if (d.key === 'stadium') {
-        userClub.stadiumCap = Math.max(6000, (userClub.stadiumCap || 12000) - 6000);
-      }
+      if (d.key === 'stadium') userClub.stadiumCap = Math.max(6000, (userClub.stadiumCap || 12000) - 6000);
       infraAlerts.push(`${d.label} vétuste : rétrogradé Niv. ${lvl} → ${lvl - 1}`);
     } else {
       userClub.infraCond[d.key] = nextCond;
-      if (nextCond <= 35 && lvl >= 2) {
-        infraAlerts.push(`${d.label} dégradé (${nextCond}%) : rénovation conseillée`);
-      }
+      if (nextCond <= 35 && lvl >= 2) infraAlerts.push(`${d.label} dégradé (${nextCond}%) : rénovation conseillée`);
     }
   }
 
@@ -318,15 +338,21 @@ export function prepareOffseason(career) {
     const isUser = club.id === userClub.id;
     const nextRoster = [];
     for (const p of club.roster) {
+      // Lot 7C : archivage historique saison par saison du joueur
+      const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0, 0, 0, 0, 0];
+      if (gs[0] > 0) {
+        if (!Array.isArray(p.hist)) p.hist = [];
+        p.hist.unshift({ s: career.season, club: club.short, ovr: p.ovr, mp: gs[0], g: gs[1], a: gs[2] });
+        if (p.hist.length > 10) p.hist.pop();
+      }
+
       p.age = (p.age || 24) + 1;
       p.gs = [0, 0, 0, 0, 0, 0, 0];
       p.fit = 100;
       p.inj = 0;
       p.sus = 0;
       p.yc = 0;
-      if (!p.onLoanFrom && typeof p.con === 'number' && p.con > 0) {
-        p.con -= 1;
-      }
+      if (!p.onLoanFrom && typeof p.con === 'number' && p.con > 0) p.con -= 1;
 
       const oldOvr = p.ovr;
       if (p.age <= 22 && p.ovr < (p.pot || p.ovr)) {
@@ -340,17 +366,13 @@ export function prepareOffseason(career) {
       if (p.ovr !== oldOvr && Array.isArray(p.st)) {
         const d = p.ovr - oldOvr;
         if (p.pos === 'GK') p.st[4] = clamp(p.st[4] + d, 42, 98);
-        else {
-          for (let k = 0; k < 4; k++) p.st[k] = clamp(p.st[k] + d, 24, 98);
-        }
-        if (isUser && d > 0 && progressedNames.length < 5) {
-          progressedNames.push(`${p.n} (+${d} → ${p.ovr})`);
-        }
+        else for (let k = 0; k < 4; k++) p.st[k] = clamp(p.st[k] + d, 24, 98);
+        if (isUser && d > 0 && progressedNames.length < 5) progressedNames.push(`${p.n} (+${d} → ${p.ovr})`);
       }
 
       p.val = calcPlayerValue(p.ovr, p.age, p.pot || p.ovr);
       p.sal = calcPlayerWage(p.ovr);
-      p.econV = 2;
+      p.econV = 3;
 
       if (p.age >= (p.ret || 36) && nextRoster.length + 1 >= 14) {
         if (isUser) retiredNames.push(p.n);
@@ -370,7 +392,7 @@ export function prepareOffseason(career) {
       for (let i = 0; i < intakeCount; i++) {
         const yp = makeYouthPlayer(userLoc.countryId, baseOvr);
         club.roster.push(yp);
-        youthPromoted.push(`${yp.n} (${yp.pos}, ${yp.ovr}, pot. ${yp.pot})`);
+        youthPromoted.push(`${yp.n} (${yp.pos}, ${yp.ovr})`);
       }
     }
 
@@ -398,6 +420,7 @@ export function prepareOffseason(career) {
     gf: userRow.gf,
     ga: userRow.ga,
     moved: userMoved,
+    euroPerf: userEuroPerf,
     prizeMoney,
     leagueChampions,
     euroChampions: endedEuroChamps,
@@ -407,32 +430,17 @@ export function prepareOffseason(career) {
   career.manager.age = (career.manager.age || 38) + 1;
   const managerRetired = career.manager.age >= (career.manager.retireAge || 70);
 
-  const jobOffers = generateJobOffers(career);
+  const jobOffers = generateJobOffers(career, finalRank, prevDiv);
   career.europe = europeNext;
 
   const userEuroNext = europeNext.userComp ? getEuroCompMeta(europeNext.userComp) : null;
   const summary = {
-    season: career.season,
-    clubName: userClub.name,
-    leagueName: userLg.name,
-    div: prevDiv,
-    newDiv: career.div,
-    rank: finalRank,
-    pts: userRow.pts,
-    w: userRow.w,
-    d: userRow.d,
-    l: userRow.l,
-    prizeMoney,
-    userMoved,
+    season: career.season, clubName: userClub.name, leagueName: userLg.name,
+    div: prevDiv, newDiv: career.div, rank: finalRank, pts: userRow.pts,
+    w: userRow.w, d: userRow.d, l: userRow.l, prizeMoney, userMoved,
     euroNextName: userEuroNext ? `${userEuroNext.icon} ${userEuroNext.name}` : null,
-    euroChampions: endedEuroChamps,
-    retiredNames,
-    youthPromoted,
-    progressedNames,
-    expiringContracts,
-    infraAlerts,
-    jobOffers,
-    managerRetired,
+    euroChampions: endedEuroChamps, retiredNames, youthPromoted, progressedNames,
+    expiringContracts, infraAlerts, jobOffers, managerRetired,
   };
 
   career.phase = 'OFFSEASON';
@@ -466,24 +474,24 @@ export function startNextSeason(career, chosenClubId = null) {
   if (career.europe?.comps) {
     let matchedComp = null;
     for (const k of ['UCL', 'UEL', 'UECL']) {
-      if ((career.europe.comps[k] || []).includes(career.userClubId)) {
-        matchedComp = k;
-        break;
-      }
+      if ((career.europe.comps[k] || []).includes(career.userClubId)) { matchedComp = k; break; }
     }
     career.europe.userComp = matchedComp;
     career.europe.active = Boolean(matchedComp);
     career.europe.stage = matchedComp ? 1 : 0;
-    career.europe.roundName = matchedComp ? '8es de finale' : '';
+    career.europe.roundName = matchedComp ? EURO_STAGE_NAMES[1] : '';
     career.europe.pendingMatch = false;
     career.europe.eliminated = false;
     career.europe.won = false;
     if (matchedComp) {
       const pool = (career.europe.comps[matchedComp] || []).filter((id) => id !== career.userClubId);
-      career.europe.opponentId = pick(pool) || null;
+      const opp = pick(pool) || null;
+      career.europe.opponentId = opp;
+      career.europe.playedOpps = opp ? [opp] : [];
       career.europe.isHome = Math.random() < 0.5;
     } else {
       career.europe.opponentId = null;
+      career.europe.playedOpps = [];
     }
   } else {
     career.europe = buildEuropeanCups(career);
@@ -507,29 +515,15 @@ export function getLeagueStats(career, countryId = null, div = null) {
     if (!club?.roster) continue;
     for (const p of club.roster) {
       const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0];
-      const apps = gs[0] || 0;
-      const g = gs[1] || 0;
-      const a = gs[2] || 0;
-      const base = {
-        id: p.id,
-        name: p.n,
-        pos: p.pos,
-        club: club.name,
-        clubShort: club.short,
-        clubId: club.id,
-        apps,
-        isMine: club.id === career.userClubId,
-      };
+      const apps = gs[0] || 0, g = gs[1] || 0, a = gs[2] || 0;
+      const base = { id: p.id, name: p.n, pos: p.pos, club: club.name, clubShort: club.short, clubId: club.id, apps, isMine: club.id === career.userClubId };
       if (g > 0) scorers.push({ ...base, goals: g });
       if (a > 0) assists.push({ ...base, assists: a });
     }
   }
   scorers.sort((a, b) => b.goals - a.goals || a.apps - b.apps);
   assists.sort((a, b) => b.assists - a.assists || a.apps - b.apps);
-  return {
-    topScorers: scorers.slice(0, 10),
-    topAssists: assists.slice(0, 10),
-  };
+  return { topScorers: scorers.slice(0, 10), topAssists: assists.slice(0, 10) };
 }
 
 export function getGlobalStats(career) {
@@ -549,12 +543,8 @@ export function getGlobalStats(career) {
       const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0];
       const apps = gs[0] || 0;
       topPlayers.push({ id: p.id, name: p.n, ovr: p.ovr, pos: p.pos, age: p.age, club: club.name, isMine });
-      if (gs[1] > 0) {
-        topScorers.push({ id: p.id, name: p.n, goals: gs[1], apps, club: club.name, isMine });
-      }
-      if (gs[2] > 0) {
-        topAssists.push({ id: p.id, name: p.n, assists: gs[2], apps, club: club.name, isMine });
-      }
+      if (gs[1] > 0) topScorers.push({ id: p.id, name: p.n, goals: gs[1], apps, club: club.name, isMine });
+      if (gs[2] > 0) topAssists.push({ id: p.id, name: p.n, assists: gs[2], apps, club: club.name, isMine });
     }
   }
   topPlayers.sort((a, b) => b.ovr - a.ovr);
@@ -566,26 +556,13 @@ export function getGlobalStats(career) {
     sortTable(d1.table);
     const leaderId = d1.table[0]?.clubId;
     const leader = leaderId ? career.clubs[leaderId] : null;
-    return {
-      cid,
-      flag: COUNTRIES[cid]?.flag || '',
-      name: d1.name,
-      leaderName: leader?.name || '—',
-      leaderPts: d1.table[0]?.pts || 0,
-    };
+    return { cid, flag: COUNTRIES[cid]?.flag || '', name: d1.name, leaderName: leader?.name || '—', leaderPts: d1.table[0]?.pts || 0 };
   });
 
   return {
-    seasonsPlayed: archive.length,
-    totalW,
-    totalD,
-    totalL,
-    totalGF,
-    trophies: career.manager?.trophies || [],
-    archive,
-    topPlayers: topPlayers.slice(0, 10),
-    topScorers: topScorers.slice(0, 10),
-    topAssists: topAssists.slice(0, 10),
+    seasonsPlayed: archive.length, totalW, totalD, totalL, totalGF,
+    trophies: career.manager?.trophies || [], archive,
+    topPlayers: topPlayers.slice(0, 10), topScorers: topScorers.slice(0, 10), topAssists: topAssists.slice(0, 10),
     leaguesSnapshot,
   };
 }
