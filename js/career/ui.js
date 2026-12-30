@@ -17,6 +17,7 @@ import {
   confirmSackedReboundClub,
   toEngineTeamPayload,
   resolveInternationalBreak,
+  dismissBreakReport,
 } from './state.js';
 import { getWindowLabel, INFRA_DEFS } from './market.js';
 import { getEuroCompMeta } from './europe.js';
@@ -429,6 +430,7 @@ function renderHomeTab(career, club, lg, fix, unavail, seasonDone, euroMeta) {
   const boardConf = board?.confidence ?? 70;
   const boardCls = boardConf >= 60 ? 'pos' : boardConf <= 30 ? 'neg' : '';
   const incomingCount = (career.incomingOffers || []).length;
+  const br = !career.pendingBreak ? career.lastBreakReport : null;
 
   const subNav = `
     <div class="cr-seg" style="margin-bottom:6px;">
@@ -446,6 +448,25 @@ function renderHomeTab(career, club, lg, fix, unavail, seasonDone, euroMeta) {
       <div class="cr-kpi"><span>Classement</span><strong>${rankPos > 0 ? `${rankPos}e` : '—'}</strong></div>
       <div class="cr-kpi"><span>Confiance</span><strong class="${boardCls}">${career.phase === 'INTRO' ? '—' : `${boardConf}%`}</strong></div>
     </div>
+
+    ${br ? `
+      <div class="cr-panel accent-gold">
+        <div class="cr-kv" style="margin-bottom:4px;">
+          <label class="cr-lbl" style="margin:0;">🌍 Bilan de la trêve internationale</label>
+          <button class="cr-btn-ghost xs" id="crDismissBreakBtn">✕</button>
+        </div>
+        ${br.calledPlayers?.length ? `
+          <div class="cr-note-list" style="margin-bottom:6px;">
+            ${br.calledPlayers.map((p) => `<div><b>${esc(p.name)}</b> (${p.pos}) : ${p.goals ? `${p.goals}⚽ ` : ''}${p.assists ? `${p.assists}PD ` : ''}moral +${p.morGain}</div>`).join('')}
+          </div>
+        ` : `<div class="cr-meta" style="margin-bottom:6px;">Aucun joueur du club appelé (forme +18 % pour tout le groupe).</div>`}
+        ${br.fixtures?.length ? `
+          <div class="cr-mini-scores">
+            ${br.fixtures.map((f) => `<span>${f.aFlag} <b>${f.ga}-${f.gb}</b> ${f.bFlag}</span>`).join('')}
+          </div>
+        ` : ''}
+      </div>
+    ` : ''}
 
     ${incomingCount > 0 ? `
       <div class="cr-panel accent-gold">
@@ -764,6 +785,7 @@ function renderHub() {
     rootEl.querySelectorAll('[data-detail]').forEach((b) => {
       b.onclick = (e) => { e.stopPropagation(); ui.detailPlayerId = b.dataset.detail; ui.detailNotice = ''; render(); };
     });
+    rootEl.querySelector('#crDismissBreakBtn')?.addEventListener('click', async () => { await dismissBreakReport(); render(); });
     rootEl.querySelector('#crGoIncomingBtn')?.addEventListener('click', () => { ui.currentTab = 'MARKET'; ui.marketSubTab = 'SELL'; render(); });
     rootEl.querySelector('#crAutoFixBtn')?.addEventListener('click', () => { autoFixUnavailableStarters(); render(); });
     rootEl.querySelector('#crResumeShootoutBtn')?.addEventListener('click', () => { view = 'SHOOTOUT'; render(); });
