@@ -1,10 +1,9 @@
-import { COUNTRIES, WEATHER_TYPES } from '../../data/countries.js';
+import { COUNTRIES, COUNTRY_ORDER, WEATHER_TYPES } from '../../data/countries.js';
 import { EURO_COMPS, getTableZone } from '../europe.js';
 import { getLeagueStats } from '../season.js';
 import {
   getActiveCareer,
   getUserClub,
-  getCareerGlobalStats,
   startSeason1FromIntro,
   enterOffseason,
   confirmNextSeason,
@@ -13,20 +12,97 @@ import {
 } from '../state.js';
 import { esc, fmtMoney, ovrClass, kitBadge } from './helpers.js';
 
-export function renderTableTab(career, club, lg, ui) {
+function ensureTableUiState(career, ui) {
+  if (!ui.tableSubTab || !['LEAGUE', 'PLAYERS', 'BALLON'].includes(ui.tableSubTab)) {
+    ui.tableSubTab = 'LEAGUE';
+  }
+  if (!ui.tableCountry || !career.countries?.[ui.tableCountry]) {
+    ui.tableCountry = career.countryId;
+  }
+  if (ui.tableDiv !== 1 && ui.tableDiv !== 2) {
+    ui.tableDiv = career.div || 1;
+  }
+}
+
+function renderLeagueSelector(career, ui) {
+  const isMine = ui.tableCountry === career.countryId && ui.tableDiv === career.div;
+  return `
+    <div class="cr-panel" style="margin-bottom:6px;">
+      <div class="cr-kv" style="margin-bottom:6px;">
+        <label class="cr-lbl" style="margin:0;">Championnat affiché</label>
+        ${!isMine ? `<button class="cr-btn-ghost xs" id="crTableMyLeague">Mon championnat</button>` : `<span class="cr-badge gold">Actuel</span>`}
+      </div>
+      <div class="cr-pill-row" style="margin-bottom:6px;">
+        ${COUNTRY_ORDER.map((cid) => `
+          <button class="cr-pill ${ui.tableCountry === cid ? 'active' : ''}" data-tcid="${cid}">${COUNTRIES[cid].flag} ${cid}</button>
+        `).join('')}
+      </div>
+      <div class="cr-seg">
+        <button class="${ui.tableDiv === 1 ? 'active' : ''}" data-tdiv="1">Division 1</button>
+        <button class="${ui.tableDiv === 2 ? 'active' : ''}" data-tdiv="2">Division 2</button>
+      </div>
+    </div>
+  `;
+}
+
+function computeBallonDor(career, userClubId) {
+  const list = [];
+  for (const club of Object.values(career.clubs || {})) {
+    for (const p of club.roster || []) {
+      const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0, 0, 0, 0, 0];
+      const mp = gs[0] || 0;
+      const goals = gs[1] || 0;
+      const assists = gs[2] || 0;
+      const ratSum = gs[6] || 0;
+      let avgRat = 0;
+      if (mp > 0 && ratSum > 0) {
+        avgRat = ratSum / mp;
+      } else if (mp > 0) {
+        avgRat = Math.min(9.5, 6.2 + (p.ovr - 70) * 0.03 + (goals * 0.45 + assists * 0.3) / Math.max(1, mp));
+      } else {
+        continue;
+      }
+      const divBonus = club.div === 1 ? 0.15 : 0;
+      const score = avgRat + divBonus;
+      list.push({
+        id: p.id,
+        name: p.n,
+        pos: p.pos,
+        ovr: p.ovr,
+        club: club.short,
+        clubId: club.id,
+        flag: COUNTRIES[club.country]?.flag || '',
+        mp,
+        goals,
+        assists,
+        avgRat,
+        score,
+        isMine: club.id === userClubId,
+      });
+    }
+  }
+  return list
+    .sort((a, b) => (b.score - a.score) || (b.goals - a.goals) || (b.ovr - a.ovr))
+    .slice(0, 20);
+}
+
+export function renderTableTab(career, club, _userLg, ui) {
+  ensureTableUiState(career, ui);
+  const selLg = career.countries?.[ui.tableCountry]?.leagues?.[ui.tableDiv];
   let inner = '';
 
-  if (ui.tableSubTab === 'LEAGUE') {
-    const ls = getLeagueStats(career, career.countryId, career.div);
+  if (ui.tableSubTab === 'LEAGUE' && selLg) {
     inner = `
+      ${renderLeagueSelector(career, ui)}
+      <div class="cr-meta" style="padding:0 2px 4px;">${COUNTRIES[ui.tableCountry]?.flag || ''} ${esc(selLg.name)} · touche un club pour voir sa compo</div>
       <div class="cr-panel flush">
         <div class="cr-trow head"><span>#</span><span>Club</span><span>J</span><span>DB</span><span>Pts</span></div>
-        ${lg.table.map((r, idx) => {
+        ${selLg.table.map((r, idx) => {
           const c = career.clubs[r.clubId];
-          const zone = getTableZone(career.div, idx + 1, lg.table.length);
+          const zone = getTableZone(ui.tableDiv, idx + 1, selLg.table.length);
           const me = r.clubId === club.id;
           return `
-            <div class="cr-trow ${me ? 'me' : ''} ${zone ? `z-${zone.toLowerCase()}` : ''}">
+            <div class="cr-trow ${me ? 'me' : ''} ${zone ? `z-${zone.toLowerCase()}` : ''}" data-club-id="${r.clubId}" style="cursor:pointer;">
               <span class="cr-rk">${idx + 1}</span>
               <span class="cr-tname">${esc(c?.name || r.clubId)}</span>
               <span>${r.p}</span>
@@ -37,13 +113,17 @@ export function renderTableTab(career, club, lg, ui) {
         }).join('')}
       </div>
       <div class="cr-legend">
-        ${career.div === 1
+        ${ui.tableDiv === 1
           ? `<span><i class="dot ucl"></i>LDC</span><span><i class="dot uel"></i>EL</span><span><i class="dot uecl"></i>CONF</span><span><i class="dot rel"></i>Relég.</span>`
           : `<span><i class="dot promo"></i>Montée D1</span>`}
       </div>
-
+    `;
+  } else if (ui.tableSubTab === 'PLAYERS' && selLg) {
+    const ls = getLeagueStats(career, ui.tableCountry, ui.tableDiv);
+    inner = `
+      ${renderLeagueSelector(career, ui)}
       <div class="cr-panel">
-        <label class="cr-lbl">Meilleurs buteurs (${esc(lg.name)})</label>
+        <label class="cr-lbl">Meilleurs buteurs · ${COUNTRIES[ui.tableCountry]?.flag || ''} ${esc(selLg.name)}</label>
         ${ls.topScorers.length
           ? ls.topScorers.map((p, idx) => `
               <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
@@ -55,7 +135,7 @@ export function renderTableTab(career, club, lg, ui) {
       </div>
 
       <div class="cr-panel">
-        <label class="cr-lbl">Meilleurs passeurs (${esc(lg.name)})</label>
+        <label class="cr-lbl">Meilleurs passeurs · ${COUNTRIES[ui.tableCountry]?.flag || ''} ${esc(selLg.name)}</label>
         ${ls.topAssists.length
           ? ls.topAssists.map((p, idx) => `
               <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
@@ -66,9 +146,23 @@ export function renderTableTab(career, club, lg, ui) {
           : `<div class="cr-meta">Aucune passe décisive enregistrée cette saison.</div>`}
       </div>
     `;
-  } else if (ui.tableSubTab === 'EUROPE') {
+  } else {
+    const ballon = computeBallonDor(career, club.id);
     const euro = career.europe;
     inner = `
+      <div class="cr-panel accent-gold">
+        <label class="cr-lbl">🏅 Course au Ballon d'Or (note moyenne · Monde)</label>
+        ${ballon.length
+          ? ballon.map((p, idx) => `
+              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
+                <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">${p.flag} ${esc(p.club)} · ${p.goals}⚽ ${p.assists}PD</small></span>
+                <strong>${p.avgRat.toFixed(2)}</strong>
+              </div>
+            `).join('')
+          : `<div class="cr-meta">Joue quelques matchs pour lancer le classement du Ballon d'Or.</div>`}
+      </div>
+
+      <label class="cr-lbl" style="margin:6px 0 4px 2px;">Coupes d'Europe</label>
       ${['UCL', 'UEL', 'UECL'].map((key) => {
         const meta = EURO_COMPS[key];
         const ids = euro?.comps?.[key] || [];
@@ -83,84 +177,38 @@ export function renderTableTab(career, club, lg, ui) {
                 : `<span class="cr-badge">${ids.length} clubs</span>`}
             </div>
             ${champId && career.clubs[champId] ? `<div class="cr-meta" style="margin-top:4px;">Tenant : <b>${esc(career.clubs[champId].name)}</b></div>` : ''}
-            ${ids.length ? `
-              <div class="cr-chip-grid" style="margin-top:8px;">
-                ${ids.slice(0, 12).map((id) => `<span class="cr-chip ${id === club.id ? 'me' : ''}">${esc(career.clubs[id]?.short || id)}</span>`).join('')}
-              </div>
-            ` : `<div class="cr-meta" style="margin-top:4px;">Qualifications ouvertes dès la Saison 1.</div>`}
           </div>
         `;
       }).join('')}
     `;
-  } else {
-    const gs = getCareerGlobalStats();
-    inner = `
-      <div class="cr-kpis">
-        <div class="cr-kpi"><span>Saisons</span><strong>${gs.seasonsPlayed}</strong></div>
-        <div class="cr-kpi"><span>Bilan</span><strong>${gs.totalW}V ${gs.totalD}N</strong></div>
-        <div class="cr-kpi"><span>Trophées</span><strong>${gs.trophies.length}</strong></div>
-      </div>
-      <div class="cr-panel">
-        <label class="cr-lbl">Meilleurs buteurs (monde)</label>
-        ${gs.topScorers?.length
-          ? gs.topScorers.map((p, idx) => `
-              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
-                <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${esc(p.club)}, ${p.apps}m)</small></span>
-                <strong>${p.goals} ⚽</strong>
-              </div>
-            `).join('')
-          : `<div class="cr-meta">Aucun but enregistré pour le moment.</div>`}
-      </div>
-      <div class="cr-panel">
-        <label class="cr-lbl">Meilleurs passeurs (monde)</label>
-        ${gs.topAssists?.length
-          ? gs.topAssists.map((p, idx) => `
-              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
-                <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${esc(p.club)}, ${p.apps}m)</small></span>
-                <strong>${p.assists} PD</strong>
-              </div>
-            `).join('')
-          : `<div class="cr-meta">Aucune passe décisive enregistrée pour le moment.</div>`}
-      </div>
-      <div class="cr-panel">
-        <label class="cr-lbl">Leaders des 7 championnats (D1)</label>
-        ${gs.leaguesSnapshot.map((l) => `
-          <div class="cr-kv"><span>${l.flag} ${esc(l.name)}</span><span><b>${esc(l.leaderName)}</b> (${l.leaderPts} pts)</span></div>
-        `).join('')}
-      </div>
-      <div class="cr-panel">
-        <label class="cr-lbl">Top 10 joueurs du monde</label>
-        ${gs.topPlayers.map((p, idx) => `
-          <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
-            <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${p.pos}, ${esc(p.club)})</small></span>
-            <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span>
-          </div>
-        `).join('')}
-      </div>
-      ${gs.archive.length ? `
-        <div class="cr-panel">
-          <label class="cr-lbl">Historique des saisons</label>
-          ${gs.archive.map((a) => `
-            <div class="cr-kv"><span>S${a.season} · ${esc(a.clubName)} (D${a.div})</span><strong>${a.rank}e · ${a.pts} pts</strong></div>
-          `).join('')}
-        </div>
-      ` : ''}
-    `;
   }
 
   return `
-    <div class="cr-seg">
-      <button class="${ui.tableSubTab === 'LEAGUE' ? 'active' : ''}" data-tsub="LEAGUE">Championnat</button>
-      <button class="${ui.tableSubTab === 'EUROPE' ? 'active' : ''}" data-tsub="EUROPE">Europe</button>
-      <button class="${ui.tableSubTab === 'WORLD' ? 'active' : ''}" data-tsub="WORLD">Monde</button>
+    <div class="cr-seg" style="margin-bottom:6px;">
+      <button class="${ui.tableSubTab === 'LEAGUE' ? 'active' : ''}" data-tsub="LEAGUE">Équipes</button>
+      <button class="${ui.tableSubTab === 'PLAYERS' ? 'active' : ''}" data-tsub="PLAYERS">Joueurs</button>
+      <button class="${ui.tableSubTab === 'BALLON' ? 'active' : ''}" data-tsub="BALLON">🏅 Ballon d'Or</button>
     </div>
     ${inner}
   `;
 }
 
 export function bindTableEvents(rootEl, ui, rerender) {
+  const career = getActiveCareer();
   rootEl.querySelectorAll('[data-tsub]').forEach((b) => {
     b.onclick = () => { ui.tableSubTab = b.dataset.tsub; rerender(); };
+  });
+  rootEl.querySelectorAll('[data-tcid]').forEach((b) => {
+    b.onclick = () => { ui.tableCountry = b.dataset.tcid; rerender(); };
+  });
+  rootEl.querySelectorAll('[data-tdiv]').forEach((b) => {
+    b.onclick = () => { ui.tableDiv = Number(b.dataset.tdiv); rerender(); };
+  });
+  rootEl.querySelector('#crTableMyLeague')?.addEventListener('click', () => {
+    if (!career) return;
+    ui.tableCountry = career.countryId;
+    ui.tableDiv = career.div;
+    rerender();
   });
   rootEl.querySelectorAll('[data-detail]').forEach((el) => {
     el.onclick = () => {
@@ -295,6 +343,7 @@ export function renderReportView(rootEl, { onGoHub, onGoShootout, onGoOffseason 
         <div class="cr-panel">
           <label class="cr-lbl">Bilan financier hebdo</label>
           <div class="cr-kv"><span>Droits TV</span><span class="pos">+${fmtMoney(r.finance.tv)}</span></div>
+          ${r.finance.merch ? `<div class="cr-kv"><span>Merchandising</span><span class="pos">+${fmtMoney(r.finance.merch)}</span></div>` : ''}
           <div class="cr-kv"><span>Billetterie</span><span class="pos">+${fmtMoney(r.finance.tickets)}</span></div>
           <div class="cr-kv"><span>Masse salariale (${r.finance.playerCount || '—'} joueurs)</span><span class="neg">-${fmtMoney(r.finance.wages)}</span></div>
           ${r.finance.staffWages ? `<div class="cr-kv"><span>Salaires staff</span><span class="neg">-${fmtMoney(r.finance.staffWages)}</span></div>` : ''}
@@ -405,7 +454,7 @@ export function renderOffseasonView(rootEl, { onGoHub, onGoSlots }) {
         <div class="cr-panel accent-gold">
           <label class="cr-lbl">Contrats à prolonger</label>
           <div class="cr-note-list">${s.expiringContracts.map((c) => `<div>📝 ${esc(c)}</div>`).join('')}</div>
-          <div class="cr-meta" style="margin-top:4px;">Ouvre l'onglet <b>Équipe → Entraîn.</b> ou la fiche joueur pour prolonger.</div>
+          <div class="cr-meta" style="margin-top:4px;">Ouvre l'onglet <b>Équipe → Contrats</b> pour prolonger.</div>
         </div>
       ` : ''}
 
