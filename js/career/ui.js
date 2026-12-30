@@ -18,11 +18,12 @@ import {
   toEngineTeamPayload,
   resolveInternationalBreak,
 } from './state.js';
-import { getWindowLabel, isPlayerRevealed, getScoutedOvrDisplay } from './market.js';
+import { getWindowLabel, INFRA_DEFS } from './market.js';
 import { getEuroCompMeta } from './europe.js';
 import { isSeasonOver } from './season.js';
-import { esc, fmtMoney, kitBadge, posGroup, ovrClass } from './ui/helpers.js';
+import { esc, fmtMoney, kitBadge } from './ui/helpers.js';
 import {
+  renderPitchVisual,
   renderSquadTab,
   renderPlayerModal,
   bindSquadEvents,
@@ -44,20 +45,21 @@ let onCloseCb = null;
 let selectedSlot = 1;
 let createCountry = 'FRA';
 let createClubId = null;
-let view = 'SLOTS'; // SLOTS | CREATE | HUB | REPORT | OFFSEASON | SHOOTOUT | SACKED
+let view = 'SLOTS';
 
 const ui = {
   currentTab: 'HOME',
   homeSubTab: 'NEXT',
   squadSubTab: 'COMPO',
   tableSubTab: 'LEAGUE',
-  marketSubTab: 'SEARCH',
+  marketSubTab: 'BUY',
   marketPos: 'ALL',
   marketQuery: '',
   noticeMsg: '',
   detailPlayerId: null,
   detailNotice: '',
   inspectClubId: null,
+  inspectClubSubTab: 'COMPO',
   menuOpen: false,
   pickSwapIdx: null,
   _lastScrollKey: '',
@@ -450,6 +452,19 @@ function renderHomeTab(career, club, lg, fix, unavail, seasonDone, euroMeta) {
       </div>
     ` : ''}
 
+    ${(() => {
+      if (career.phase !== 'SEASON') return '';
+      const unhappyStar = club.roster.slice(11).find((p) => p.ovr >= computeTeamOvr(club) - 1 && (p.mor ?? 75) <= 55 && p.inj === 0 && p.sus === 0);
+      const hotYouth = !unhappyStar && club.roster.find((p) => p.age <= 21 && (p.gs?.[1] || 0) >= 6 && (p.con ?? 2) <= 2);
+      if (unhappyStar) {
+        return `<div class="cr-panel"><div class="cr-kv"><span>🗣️ <b>${esc(unhappyStar.n)}</b> (OVR ${unhappyStar.ovr}) réclame du temps de jeu</span><button class="cr-btn-ghost xs" data-detail="${unhappyStar.id}">Voir</button></div></div>`;
+      }
+      if (hotYouth) {
+        return `<div class="cr-panel"><div class="cr-kv"><span>⭐ <b>${esc(hotYouth.n)}</b> explose (${hotYouth.gs[1]} buts) et vise une prolongation</span><button class="cr-btn-ghost xs" data-detail="${hotYouth.id}">Voir</button></div></div>`;
+      }
+      return '';
+    })()}
+
     ${unavail.length > 0 ? `
       <div class="cr-panel accent-red">
         <div class="cr-kv">
@@ -528,25 +543,36 @@ function renderClubInspectModal(career, userClub) {
   if (!ui.inspectClubId) return '';
   const target = career.clubs?.[ui.inspectClubId];
   if (!target) { ui.inspectClubId = null; return ''; }
-  const isMine = target.id === userClub.id;
-  const xi = target.roster.slice(0, 11);
-  const bench = target.roster.slice(11);
+  const sub = ui.inspectClubSubTab || 'COMPO';
   const flag = COUNTRIES[target.country]?.flag || '';
+  const totalVal = (target.roster || []).reduce((s, p) => s + (p.val || 0), 0);
 
-  const rowHtml = (p) => {
-    const rev = isMine || isPlayerRevealed(p);
-    const ovrTxt = rev ? `${p.ovr}` : getScoutedOvrDisplay(p, userClub);
-    return `
-      <div class="cr-card" style="padding:7px 10px;cursor:pointer;" data-detail="${p.id}">
-        <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
-        <div class="cr-grow">
-          <strong>#${p.num} ${esc(p.n)}</strong>
-          <span class="cr-meta">${p.age} ans · ${fmtMoney(p.val)}</span>
-        </div>
-        <span class="cr-ovr-pill ${rev ? ovrClass(p.ovr) : 'fog'}">${ovrTxt}</span>
+  const inner = sub === 'COMPO'
+    ? `
+      <div class="cr-meta" style="margin-bottom:4px;">Touche un joueur pour ouvrir sa fiche (ou l'observer / l'acheter).</div>
+      ${renderPitchVisual(target, { editable: false, userClub })}
+    `
+    : `
+      <div class="cr-kpis">
+        <div class="cr-kpi"><span>Effectif</span><strong>${target.roster.length}</strong></div>
+        <div class="cr-kpi"><span>Stade</span><strong>${Math.round((target.stadiumCap || 10000) / 1000)}k</strong></div>
+        <div class="cr-kpi"><span>Budget</span><strong>${fmtMoney(target.budget)}</strong></div>
+      </div>
+      <div class="cr-panel">
+        <label class="cr-lbl">Identité du club</label>
+        <div class="cr-kv"><span>Pays & Division</span><strong>${flag} Division ${target.div}</strong></div>
+        <div class="cr-kv"><span>Niveau moyen (XI)</span><strong>OVR ${computeTeamOvr(target)}</strong></div>
+        <div class="cr-kv"><span>Réputation</span><strong>${target.rep}/99</strong></div>
+        <div class="cr-kv"><span>Valeur de l'effectif</span><strong>${fmtMoney(totalVal)}</strong></div>
+        <div class="cr-kv"><span>Formation</span><strong>${target.form.replace('_DIAMOND', ' ♦')}</strong></div>
+      </div>
+      <div class="cr-panel">
+        <label class="cr-lbl">Infrastructures</label>
+        ${INFRA_DEFS.map((d) => `
+          <div class="cr-kv"><span>${esc(d.label)}</span><strong>Niv. ${target.infra?.[d.key] || 1}/5</strong></div>
+        `).join('')}
       </div>
     `;
-  };
 
   return `
     <div class="cr-modal-bg" id="crInspectClubBg">
@@ -561,16 +587,12 @@ function renderClubInspectModal(career, userClub) {
           </div>
           <span class="cr-badge gold">Rép. ${target.rep}</span>
         </div>
-        <div class="cr-kpis">
-          <div class="cr-kpi"><span>Effectif</span><strong>${target.roster.length}</strong></div>
-          <div class="cr-kpi"><span>Stade</span><strong>${Math.round((target.stadiumCap || 10000) / 1000)}k</strong></div>
-          <div class="cr-kpi"><span>Budget</span><strong>${fmtMoney(target.budget)}</strong></div>
+        <div class="cr-seg">
+          <button class="${sub === 'COMPO' ? 'active' : ''}" data-ic-sub="COMPO">Compo</button>
+          <button class="${sub === 'CLUB' ? 'active' : ''}" data-ic-sub="CLUB">Club</button>
         </div>
-        <label class="cr-lbl">Onze titulaire (${target.form.replace('_DIAMOND', ' ♦')})</label>
-        <div class="cr-stack">${xi.map(rowHtml).join('')}</div>
-        <label class="cr-lbl" style="margin-top:8px;">Banc & réserves (${bench.length})</label>
-        <div class="cr-stack">${bench.map(rowHtml).join('')}</div>
-        <button class="cr-btn-ghost full" id="crInspectClubClose" style="margin-top:8px;">Fermer</button>
+        ${inner}
+        <button class="cr-btn-ghost full" id="crInspectClubClose" style="margin-top:6px;">Fermer</button>
       </div>
     </div>
   `;
@@ -657,14 +679,25 @@ function renderHub() {
   });
 
   rootEl.querySelectorAll('[data-club-id]').forEach((el) => {
-    el.addEventListener('click', (e) => { e.stopPropagation(); ui.inspectClubId = el.dataset.clubId; render(); });
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ui.inspectClubId = el.dataset.clubId;
+      ui.inspectClubSubTab = 'COMPO';
+      render();
+    });
   });
   const inspBg = rootEl.querySelector('#crInspectClubBg');
   if (inspBg) inspBg.onclick = (e) => { if (e.target === inspBg) { ui.inspectClubId = null; render(); } };
   rootEl.querySelector('#crInspectClubClose')?.addEventListener('click', () => { ui.inspectClubId = null; render(); });
+  rootEl.querySelectorAll('[data-ic-sub]').forEach((b) => {
+    b.onclick = () => { ui.inspectClubSubTab = b.dataset.icSub; render(); };
+  });
 
   if (ui.currentTab === 'HOME') {
     rootEl.querySelectorAll('[data-hsub]').forEach((b) => { b.onclick = () => { ui.homeSubTab = b.dataset.hsub; render(); }; });
+    rootEl.querySelectorAll('[data-detail]').forEach((b) => {
+      b.onclick = (e) => { e.stopPropagation(); ui.detailPlayerId = b.dataset.detail; ui.detailNotice = ''; render(); };
+    });
     rootEl.querySelector('#crGoIncomingBtn')?.addEventListener('click', () => { ui.currentTab = 'MARKET'; ui.marketSubTab = 'SELL'; render(); });
     rootEl.querySelector('#crAutoFixBtn')?.addEventListener('click', () => { autoFixUnavailableStarters(); render(); });
     rootEl.querySelector('#crResumeShootoutBtn')?.addEventListener('click', () => { view = 'SHOOTOUT'; render(); });
