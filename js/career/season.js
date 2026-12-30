@@ -285,7 +285,6 @@ export function prepareOffseason(career) {
 
   returnAllLoans(career);
 
-  // Vétusté annuelle des infrastructures du club du joueur
   ensureClubInfraState(userClub);
   const infraAlerts = [];
   for (const d of INFRA_DEFS) {
@@ -494,6 +493,45 @@ export function startNextSeason(career, chosenClubId = null) {
   return career;
 }
 
+export function getLeagueStats(career, countryId = null, div = null) {
+  if (!career) return { topScorers: [], topAssists: [] };
+  const cid = countryId || career.countryId;
+  const d = div || career.div;
+  const lg = career.countries?.[cid]?.leagues?.[d];
+  if (!lg?.clubIds?.length) return { topScorers: [], topAssists: [] };
+
+  const scorers = [];
+  const assists = [];
+  for (const clubId of lg.clubIds) {
+    const club = career.clubs?.[clubId];
+    if (!club?.roster) continue;
+    for (const p of club.roster) {
+      const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0];
+      const apps = gs[0] || 0;
+      const g = gs[1] || 0;
+      const a = gs[2] || 0;
+      const base = {
+        id: p.id,
+        name: p.n,
+        pos: p.pos,
+        club: club.name,
+        clubShort: club.short,
+        clubId: club.id,
+        apps,
+        isMine: club.id === career.userClubId,
+      };
+      if (g > 0) scorers.push({ ...base, goals: g });
+      if (a > 0) assists.push({ ...base, assists: a });
+    }
+  }
+  scorers.sort((a, b) => b.goals - a.goals || a.apps - b.apps);
+  assists.sort((a, b) => b.assists - a.assists || a.apps - b.apps);
+  return {
+    topScorers: scorers.slice(0, 10),
+    topAssists: assists.slice(0, 10),
+  };
+}
+
 export function getGlobalStats(career) {
   if (!career) return null;
   const archive = Array.isArray(career.seasonArchive) ? career.seasonArchive : [];
@@ -503,23 +541,25 @@ export function getGlobalStats(career) {
   const totalGF = archive.reduce((s, a) => s + (a.gf || 0), 0);
 
   const topPlayers = [];
-  for (const club of Object.values(career.clubs || {})) {
-    for (const p of club.roster || []) {
-      topPlayers.push({ name: p.n, ovr: p.ovr, pos: p.pos, age: p.age, club: club.name, isMine: club.id === career.userClubId });
-    }
-  }
-  topPlayers.sort((a, b) => b.ovr - a.ovr);
-
   const topScorers = [];
+  const topAssists = [];
   for (const club of Object.values(career.clubs || {})) {
     for (const p of club.roster || []) {
-      const goals = Array.isArray(p.gs) ? (p.gs[1] || 0) : 0;
-      if (goals > 0) {
-        topScorers.push({ name: p.n, goals, apps: p.gs[0] || 0, club: club.name, isMine: club.id === career.userClubId });
+      const isMine = club.id === career.userClubId;
+      const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0];
+      const apps = gs[0] || 0;
+      topPlayers.push({ id: p.id, name: p.n, ovr: p.ovr, pos: p.pos, age: p.age, club: club.name, isMine });
+      if (gs[1] > 0) {
+        topScorers.push({ id: p.id, name: p.n, goals: gs[1], apps, club: club.name, isMine });
+      }
+      if (gs[2] > 0) {
+        topAssists.push({ id: p.id, name: p.n, assists: gs[2], apps, club: club.name, isMine });
       }
     }
   }
+  topPlayers.sort((a, b) => b.ovr - a.ovr);
   topScorers.sort((a, b) => b.goals - a.goals || a.apps - b.apps);
+  topAssists.sort((a, b) => b.assists - a.assists || a.apps - b.apps);
 
   const leaguesSnapshot = COUNTRY_ORDER.filter((cid) => career.countries?.[cid]).map((cid) => {
     const d1 = career.countries[cid].leagues[1];
@@ -545,6 +585,7 @@ export function getGlobalStats(career) {
     archive,
     topPlayers: topPlayers.slice(0, 10),
     topScorers: topScorers.slice(0, 10),
+    topAssists: topAssists.slice(0, 10),
     leaguesSnapshot,
   };
 }
