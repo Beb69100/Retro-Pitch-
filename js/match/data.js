@@ -300,6 +300,7 @@ export function createPlayerObj(name, num, ovr, role, id, side, i, naturalRole =
     stamina: 100, dribbleBoost: 0, dribbleChain: 0, dribbleResetTimer: 0,
     sprintHeld: false, stopped: false, autoRun: false, graceTimer: 0, contactTimer: 0, boxTimer: 0,
     runOffsetX: 0, runOffsetY: 0, callRunTimer: 0, oneTwoTarget: false,
+    trait: null,
     stats: {
       speed: spd, strength: str, offense: off, defense: def, gk,
       pace: spd, shooting: off, passing: off, defending: def,
@@ -321,11 +322,13 @@ export function buildCareerSquad(payload, side) {
       ...createPlayerObj(p.name, p.num, p.ovr, p.role, p.id, side, i, p.naturalRole || p.role),
       stats: p.stats,
       stamina: clamp(p.fit ?? 100, 35, 100),
+      trait: p.trait || null,
     })),
     bench: payload.bench.map((p, i) => ({
       ...createPlayerObj(p.name, p.num, p.ovr, 'SUB', p.id, side, i, p.naturalRole || (p.stats?.gk >= 50 ? 'GK' : 'MC')),
       stats: p.stats,
       stamina: clamp(p.fit ?? 100, 35, 100),
+      trait: p.trait || null,
     })),
   };
 }
