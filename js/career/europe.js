@@ -1,4 +1,4 @@
-// Gestion des Coupes d'Europe (Phase de Ligue 4 journées + Quarts, Demis, Finale)
+// Gestion des Coupes d'Europe (Phase de Ligue 4 journées + Arbre éliminatoire Quarts, Demis, Finale)
 
 export const EURO_COMPS = {
   UCL: {
@@ -8,7 +8,7 @@ export const EURO_COMPS = {
     icon: '🏆',
     winPrize: 1800000,
     trophyPrize: 8000000,
-    repWin: 6,
+    repWin: 5,
   },
   UEL: {
     id: 'UEL',
@@ -17,7 +17,7 @@ export const EURO_COMPS = {
     icon: '🥈',
     winPrize: 950000,
     trophyPrize: 4200000,
-    repWin: 4,
+    repWin: 3.5,
   },
   UECL: {
     id: 'UECL',
@@ -26,11 +26,10 @@ export const EURO_COMPS = {
     icon: '🥉',
     winPrize: 550000,
     trophyPrize: 2400000,
-    repWin: 2.5,
+    repWin: 2.0,
   },
 };
 
-// Stages 1..4 = Phase de ligue (J1 à J4), 5 = Quarts, 6 = Demi-finale, 7 = FINALE
 export const EURO_STAGE_NAMES = [
   '',
   'Phase de ligue · J1',
@@ -71,6 +70,28 @@ function sortEuroTable(table) {
   return table.sort((a, b) => (b.pts - a.pts) || ((b.gf - b.ga) - (a.gf - a.ga)) || (b.gf - a.gf));
 }
 
+function simKnockoutTie(career, aId, bId) {
+  const ra = career.clubs?.[aId]?.rep || 72;
+  const rb = career.clubs?.[bId]?.rep || 72;
+  const diff = (ra - rb) * 0.04;
+  let ga = Math.max(0, Math.round(1.3 + diff + (Math.random() - 0.45) * 2.2));
+  let gb = Math.max(0, Math.round(1.1 - diff + (Math.random() - 0.45) * 2.2));
+  let winnerId = ga > gb ? aId : (gb > ga ? bId : (Math.random() < 0.5 ? aId : bId));
+  const pen = ga === gb;
+  return { aId, bId, ga, gb, pen, winnerId };
+}
+
+function buildBracketFromTop8(top8) {
+  const ids = top8.slice(0, 8);
+  const qf = [
+    { aId: ids[0], bId: ids[7], ga: null, gb: null, pen: false, winnerId: null },
+    { aId: ids[3], bId: ids[4], ga: null, gb: null, pen: false, winnerId: null },
+    { aId: ids[1], bId: ids[6], ga: null, gb: null, pen: false, winnerId: null },
+    { aId: ids[2], bId: ids[5], ga: null, gb: null, pen: false, winnerId: null },
+  ];
+  return { qf, sf: [], final: null };
+}
+
 export function getTableZone(div, pos, totalTeams) {
   if (div === 1) {
     if (pos <= 2) return 'UCL';
@@ -88,7 +109,7 @@ export function getTableZone(div, pos, totalTeams) {
 
 export function buildEuropeanCups(career) {
   if (!career || !career.countries) {
-    return { active: false, comps: { UCL: [], UEL: [], UECL: [] }, tables: {}, userComp: null };
+    return { active: false, comps: { UCL: [], UEL: [], UECL: [] }, tables: {}, brackets: {}, userComp: null };
   }
 
   const cids = Object.keys(career.countries);
@@ -169,9 +190,11 @@ export function buildEuropeanCups(career) {
     season: career.season || 1,
     comps,
     tables,
+    brackets: { UCL: null, UEL: null, UECL: null },
     userComp,
     stage: userQualified ? 1 : 0,
     roundName: userQualified ? EURO_STAGE_NAMES[1] : '',
+    userLastStage: userQualified ? 'Phase de ligue' : '',
     opponentId: opp,
     playedOpps: opp ? [opp] : [],
     isHome: Math.random() < 0.5,
@@ -213,12 +236,78 @@ function simulateEuroLeagueRound(career, compKey, skipIds = []) {
   sortEuroTable(table);
 }
 
+function resolveBracketRound(career, bracket, stage, userId, wonTie) {
+  if (!bracket) return null;
+  if (stage === 5) {
+    // Quarts de finale
+    bracket.qf = bracket.qf.map((tie) => {
+      if (tie.winnerId) return tie;
+      if (tie.aId === userId || tie.bId === userId) {
+        const isA = tie.aId === userId;
+        return {
+          ...tie,
+          ga: isA ? (wonTie ? 2 : 1) : (wonTie ? 1 : 2),
+          gb: isA ? (wonTie ? 1 : 2) : (wonTie ? 2 : 1),
+          winnerId: wonTie ? userId : (isA ? tie.bId : tie.aId),
+        };
+      }
+      return simKnockoutTie(career, tie.aId, tie.bId);
+    });
+    bracket.sf = [
+      { aId: bracket.qf[0].winnerId, bId: bracket.qf[1].winnerId, ga: null, gb: null, pen: false, winnerId: null },
+      { aId: bracket.qf[2].winnerId, bId: bracket.qf[3].winnerId, ga: null, gb: null, pen: false, winnerId: null },
+    ];
+    const mySf = bracket.sf.find((t) => t.aId === userId || t.bId === userId);
+    return mySf ? (mySf.aId === userId ? mySf.bId : mySf.aId) : null;
+  }
+
+  if (stage === 6) {
+    // Demi-finales
+    bracket.sf = bracket.sf.map((tie) => {
+      if (tie.winnerId) return tie;
+      if (tie.aId === userId || tie.bId === userId) {
+        const isA = tie.aId === userId;
+        return {
+          ...tie,
+          ga: isA ? (wonTie ? 2 : 1) : (wonTie ? 1 : 2),
+          gb: isA ? (wonTie ? 1 : 2) : (wonTie ? 2 : 1),
+          winnerId: wonTie ? userId : (isA ? tie.bId : tie.aId),
+        };
+      }
+      return simKnockoutTie(career, tie.aId, tie.bId);
+    });
+    bracket.final = {
+      aId: bracket.sf[0].winnerId, bId: bracket.sf[1].winnerId,
+      ga: null, gb: null, pen: false, winnerId: null,
+    };
+    const f = bracket.final;
+    return (f.aId === userId || f.bId === userId) ? (f.aId === userId ? f.bId : f.aId) : null;
+  }
+
+  if (stage === 7 && bracket.final && !bracket.final.winnerId) {
+    const f = bracket.final;
+    if (f.aId === userId || f.bId === userId) {
+      const isA = f.aId === userId;
+      bracket.final = {
+        ...f,
+        ga: isA ? (wonTie ? 2 : 1) : (wonTie ? 1 : 2),
+        gb: isA ? (wonTie ? 1 : 2) : (wonTie ? 2 : 1),
+        winnerId: wonTie ? userId : (isA ? f.bId : f.aId),
+      };
+    } else {
+      bracket.final = simKnockoutTie(career, f.aId, f.bId);
+    }
+  }
+  return null;
+}
+
 export function resolveEuroMatch(career, wonTie) {
   const euro = career?.europe;
   if (!euro || !euro.active || !euro.userComp) return { note: '', prize: 0 };
   const meta = getEuroCompMeta(euro.userComp);
   const userClub = career.clubs[career.userClubId];
   euro.pendingMatch = false;
+  euro.brackets = euro.brackets || { UCL: null, UEL: null, UECL: null };
 
   // Phase de Ligue (stages 1 à 4)
   if (euro.stage <= 4) {
@@ -240,12 +329,17 @@ export function resolveEuroMatch(career, wonTie) {
       }
     }
     simulateEuroLeagueRound(career, euro.userComp, [career.userClubId, euro.opponentId]);
+    for (const k of ['UCL', 'UEL', 'UECL']) {
+      if (k !== euro.userComp) simulateEuroLeagueRound(career, k, []);
+    }
     sortEuroTable(table);
 
     const prize = wonTie ? Math.round(meta.winPrize * 0.65) : 0;
     if (prize && userClub) userClub.budget = Math.round(userClub.budget + prize);
 
     const myRank = table.findIndex((r) => r.clubId === career.userClubId) + 1;
+    euro.userLastStage = `Phase de ligue (${myRank}e/16)`;
+
     if (euro.stage < 4) {
       euro.stage += 1;
       euro.roundName = EURO_STAGE_NAMES[euro.stage];
@@ -258,12 +352,17 @@ export function resolveEuroMatch(career, wonTie) {
       return { note: `${meta.icon} Phase de ligue (${myRank}e/16) · Prochain : ${euro.roundName}${prizeTxt}`, prize };
     }
 
-    // Fin de la Phase de Ligue : Top 8 qualifié en Quarts
+    // Fin de la Phase de Ligue : construction de l'arbre éliminatoire (Top 8)
+    const top8 = table.slice(0, 8).map((r) => r.clubId);
+    const br = buildBracketFromTop8(top8);
+    euro.brackets[euro.userComp] = br;
+
     if (myRank > 0 && myRank <= 8) {
       euro.stage = 5;
       euro.roundName = EURO_STAGE_NAMES[5];
-      const top8 = table.slice(0, 8).map((r) => r.clubId);
-      euro.opponentId = pickRandomOpponent(top8, [career.userClubId]);
+      euro.userLastStage = 'Quarts de finale';
+      const myQf = br.qf.find((t) => t.aId === career.userClubId || t.bId === career.userClubId);
+      euro.opponentId = myQf ? (myQf.aId === career.userClubId ? myQf.bId : myQf.aId) : pickRandomOpponent(top8, [career.userClubId]);
       euro.isHome = Math.random() < 0.5;
       return { note: `${meta.icon} Qualifié en Quarts (${myRank}e de la Phase de ligue) !`, prize };
     }
@@ -274,10 +373,13 @@ export function resolveEuroMatch(career, wonTie) {
   // Phase éliminatoire (stages 5 = Quarts, 6 = Demis, 7 = Finale)
   let note = '';
   let prize = 0;
+  const br = euro.brackets[euro.userComp];
+  const nextOppFromBracket = resolveBracketRound(career, br, euro.stage, career.userClubId, wonTie);
 
   if (wonTie) {
     if (euro.stage >= 7) {
       euro.won = true;
+      euro.userLastStage = 'Vainqueur';
       prize = meta.trophyPrize;
       if (userClub) userClub.budget = Math.round(userClub.budget + prize);
       euro.champions[euro.userComp] = career.userClubId;
@@ -290,12 +392,14 @@ export function resolveEuroMatch(career, wonTie) {
       if (userClub) userClub.budget = Math.round(userClub.budget + prize);
       euro.stage += 1;
       euro.roundName = EURO_STAGE_NAMES[euro.stage] || 'Tour suivant';
-      euro.opponentId = pickRandomOpponent(euro.comps[euro.userComp] || [], [career.userClubId]);
+      euro.userLastStage = euro.roundName;
+      euro.opponentId = nextOppFromBracket || pickRandomOpponent(euro.comps[euro.userComp] || [], [career.userClubId]);
       euro.isHome = Math.random() < 0.5;
       note = `${meta.icon} Qualifié en ${euro.roundName} (+${(prize / 1e6).toFixed(2)} M€)`;
     }
   } else {
     euro.eliminated = true;
+    euro.userLastStage = euro.roundName || 'Phase éliminatoire';
     note = `${meta.icon} Éliminé en ${euro.roundName} de ${meta.name}.`;
   }
 
@@ -306,7 +410,24 @@ export function finalizeOtherEuroChampions(career) {
   const euro = career?.europe;
   if (!euro || !euro.comps) return;
   euro.champions = euro.champions || { UCL: null, UEL: null, UECL: null };
+  euro.brackets = euro.brackets || { UCL: null, UEL: null, UECL: null };
+
   for (const key of ['UCL', 'UEL', 'UECL']) {
+    // Complète l'arbre si besoin pour que les 3 coupes aient un tableau complet
+    const table = euro.tables?.[key];
+    if (!euro.brackets[key] && Array.isArray(table) && table.length >= 8) {
+      sortEuroTable(table);
+      euro.brackets[key] = buildBracketFromTop8(table.slice(0, 8).map((r) => r.clubId));
+    }
+    const br = euro.brackets[key];
+    if (br) {
+      if (br.qf.some((t) => !t.winnerId)) resolveBracketRound(career, br, 5, null, false);
+      if (br.sf.length === 2 && br.sf.some((t) => !t.winnerId)) resolveBracketRound(career, br, 6, null, false);
+      if (br.final && !br.final.winnerId) resolveBracketRound(career, br, 7, null, false);
+      if (br.final?.winnerId && !euro.champions[key]) {
+        euro.champions[key] = br.final.winnerId;
+      }
+    }
     if (euro.champions[key]) continue;
     const pool = (euro.comps[key] || []).filter((id) => id !== career.userClubId && career.clubs?.[id]);
     if (pool.length === 0) continue;
