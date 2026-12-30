@@ -111,6 +111,13 @@ function drawPlayerFigure(p, kit, isHome, isOwner, isSel) {
     ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.ellipse(0, 4, 12.5, 5.8, 0, 0, Math.PI * 2); ctx.stroke();
   }
+  if (p.trait?.id === 'MAESTRO' || p.trait?.id === 'ROCKET') {
+    ctx.strokeStyle = p.trait.id === 'MAESTRO'
+      ? (p.trait.tier === 'GOLD' ? 'rgba(250, 204, 21, 0.72)' : 'rgba(125, 211, 252, 0.6)')
+      : 'rgba(96, 165, 250, 0.58)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(0, 4, 16, 7.6, 0, 0, Math.PI * 2); ctx.stroke();
+  }
 
   ctx.translate(0, bob);
   if (fallenNow) ctx.rotate((p.fallDir || 1) * 1.48);
