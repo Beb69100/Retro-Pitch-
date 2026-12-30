@@ -481,7 +481,11 @@ export function startWave(isKickOff = false) {
     { x: 8, y: -16, owner: 8, shiftX: 8 },
   ];
   const s = starts[(game.wave + Math.floor(Math.random() * 2)) % starts.length];
-  const shiftX = s.shiftX || 0;
+  // Contre-attaque (0) : bloc plus bas mais défense adverse haute (espaces dans le dos)
+  // Pressing haut (2) / All-in (3) : bloc plus haut, adversaire regroupé devant sa surface
+  const stratShiftHome = game.homeStratIdx === 0 ? -5 : (game.homeStratIdx === 2 ? 5 : (game.homeStratIdx === 3 ? 9 : 0));
+  const stratShiftAway = game.homeStratIdx === 0 ? -11 : (game.homeStratIdx === 2 ? 5 : (game.homeStratIdx === 3 ? 7 : 0));
+  const shiftX = (s.shiftX || 0) + stratShiftHome;
 
   game.home.forEach((p, i) => {
     const [bx, by] = getFormationPoint(game.homeFormation, i, false);
@@ -495,7 +499,7 @@ export function startWave(isKickOff = false) {
   game.away.forEach((p, i) => {
     const [ax, ay] = getFormationPoint(game.awayFormation, i, true);
     p.hidden = false;
-    p.x = i === 0 ? HALF_L - 1.6 : clamp(-ax + (shiftX < 0 ? -4 : 0), -26, 46);
+    p.x = i === 0 ? HALF_L - 1.6 : clamp(-ax + stratShiftAway + (shiftX < 0 ? -3 : 0), -26, 46);
     p.y = i === 0 ? 0 : ay; p.vx = 0; p.vy = 0; p.speed = 0;
     p.tackleTimer = 0; p.fallTimer = 0; p.diveTimer = 0; p.diveDelay = 0; p.rushing = false;
   });
@@ -576,7 +580,8 @@ function simDefense(reason = '') {
   const gkBonus = (homeGkRating - 75) * 0.0032;
   const defBonus = homeStrat.defBonus + (game.homeFormation === '541' ? 8 : game.homeFormation === '532' ? 5 : 0);
   const probGoal = clamp(0.068 - defBonus * 0.003 - gkBonus + (attAvg - defAvg) * 0.0032 + awayStrat.lineShift * 0.0014, 0.018, 0.15);
-  game.home.forEach((p, i) => { if (i > 0) p.stamina = clamp(p.stamina - 1.8, 20, 100); });
+  const defStamDrain = game.homeStratIdx >= 2 ? 1.15 : (game.homeStratIdx === 0 ? 0.65 : 0.9);
+  game.home.forEach((p, i) => { if (i > 0) p.stamina = clamp(p.stamina - defStamDrain, 20, 100); });
 
   const roll = Math.random();
   if (roll < probGoal) {
