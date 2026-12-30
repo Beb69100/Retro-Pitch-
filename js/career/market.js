@@ -10,6 +10,17 @@ import {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const normTxt = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+export const ALL_POSITIONS = ['ALL', 'GK', 'DG', 'DC', 'DD', 'MDC', 'MC', 'MOC', 'AG', 'AD', 'BU'];
+
+export const STAT_FILTER_DEFS = [
+  { key: 'spd', idx: 0, label: 'Vitesse' },
+  { key: 'str', idx: 1, label: 'Force' },
+  { key: 'off', idx: 2, label: 'Offensif' },
+  { key: 'def', idx: 3, label: 'Défensif' },
+  { key: 'gk', idx: 4, label: 'Gardien' },
+];
 
 // =========================================================================
 // FENÊTRES DE MERCATO
@@ -43,9 +54,13 @@ export function getScoutsRemaining(career) {
   return Math.max(0, max - used);
 }
 
+export function isPlayerRevealed(player) {
+  return Boolean(player && (player.known || (player.sc || 0) >= 100));
+}
+
 export function getScoutedOvrDisplay(player, userClub) {
   if (!player) return '?';
-  if (player.known || (player.sc || 0) >= 100) return `${player.ovr}`;
+  if (isPlayerRevealed(player)) return `${player.ovr}`;
   const lvl = userClub?.infra?.scouting || 1;
   const spread = Math.max(2, 7 - lvl);
   const lo = Math.max(45, player.ovr - spread);
@@ -75,6 +90,24 @@ function findPlayerInWorld(career, playerId) {
     if (p) return { player: p, club };
   }
   return null;
+}
+
+// =========================================================================
+// SALAIRES EFFECTIFS (AVEC PART DE SALAIRE EN PRÊT)
+// =========================================================================
+export function getEffectiveWage(player) {
+  if (!player) return 0;
+  const base = player.sal || 0;
+  if (player.onLoanFrom) {
+    const share = typeof player.loanWageShare === 'number' ? clamp(player.loanWageShare, 0.25, 1) : 1;
+    return Math.round(base * share);
+  }
+  return base;
+}
+
+function recalcWages(club) {
+  if (!club?.roster) return;
+  club.weeklyWageTotal = club.roster.reduce((s, p) => s + getEffectiveWage(p), 0);
 }
 
 // =========================================================================
@@ -124,30 +157,65 @@ export function ensureFreeAgents(career) {
 }
 
 // =========================================================================
-// RECHERCHE & OPÉRATIONS MERCATO
+// RECHERCHE AVANCÉE & TRIS
 // =========================================================================
-export function searchMarketPlayers(career, { pos = 'ALL', maxPrice = 999999999, query = '' } = {}) {
-  const q = (query || '').trim().toLowerCase();
+export function getBuyPrice(player) {
+  return Math.round(((player?.val || 0) * 1.1) / 10000) * 10000;
+}
+
+export function searchMarketPlayers(career, {
+  pos = 'ALL',
+  maxPrice = 999999999,
+  maxAge = 99,
+  minOvr = 0,
+  statKey = 'NONE',
+  statMin = 0,
+  onlyKnown = false,
+  onlyLoanable = false,
+  sortBy = 'VAL_DESC',
+  query = '',
+} = {}) {
+  const q = normTxt(query.trim());
   const userClubId = career.userClubId;
+  const statDef = statKey !== 'NONE' && statMin > 0
+    ? STAT_FILTER_DEFS.find((d) => d.key === statKey) || null
+    : null;
   const results = [];
 
   for (const club of Object.values(career.clubs)) {
     if (club.id === userClubId) continue;
     for (const p of club.roster) {
       if (pos !== 'ALL' && p.pos !== pos) continue;
-      if (p.val > maxPrice) continue;
-      if (q && !p.n.toLowerCase().includes(q) && !club.name.toLowerCase().includes(q)) continue;
-      results.push({ player: p, club });
+      if (getBuyPrice(p) > maxPrice) continue;
+      if ((p.age || 25) > maxAge) continue;
+      const revealed = isPlayerRevealed(p);
+      if (onlyKnown && !revealed) continue;
+      if (minOvr > 0 && (!revealed || p.ovr < minOvr)) continue;
+      if (statDef && (!revealed || (p.st?.[statDef.idx] ?? 0) < statMin)) continue;
+      if (onlyLoanable && !getLoanEligibility(career, p, club).ok) continue;
+      if (q && !normTxt(p.n).includes(q) && !normTxt(club.name).includes(q)) continue;
+      results.push({ player: p, club, revealed });
     }
   }
-  results.sort((a, b) => b.player.val - a.player.val);
-  return results.slice(0, 40);
+
+  results.sort((a, b) => {
+    if (sortBy === 'VAL_ASC') return (a.player.val || 0) - (b.player.val || 0);
+    if (sortBy === 'OVR_DESC') {
+      if (a.revealed !== b.revealed) return a.revealed ? -1 : 1;
+      if (a.revealed && b.revealed && b.player.ovr !== a.player.ovr) return b.player.ovr - a.player.ovr;
+      return (b.player.val || 0) - (a.player.val || 0);
+    }
+    if (sortBy === 'AGE_ASC') return (a.player.age - b.player.age) || ((b.player.val || 0) - (a.player.val || 0));
+    if (sortBy === 'AGE_DESC') return (b.player.age - a.player.age) || ((b.player.val || 0) - (a.player.val || 0));
+    return (b.player.val || 0) - (a.player.val || 0);
+  });
+
+  return results.slice(0, 50);
 }
 
-function recalcWages(club) {
-  club.weeklyWageTotal = club.roster.reduce((s, p) => s + (p.sal || 0), 0);
-}
-
+// =========================================================================
+// ACHATS & PRÊTS NÉGOCIABLES
+// =========================================================================
 export function getLoanEligibility(career, player, seller) {
   const userClub = career?.clubs?.[career.userClubId];
   if (!userClub || !seller || !player) return { ok: false, reason: 'Données invalides.' };
@@ -169,6 +237,86 @@ export function getLoanEligibility(career, player, seller) {
   return { ok: true, reason: '' };
 }
 
+export function getBaseLoanFee(player) {
+  return Math.max(40000, Math.round(((player?.val || 0) * 0.14) / 10000) * 10000);
+}
+
+function calcLoanOptionPrice(player, optionMult = 1.15) {
+  return Math.max(120000, Math.round(((player?.val || 0) * optionMult) / 10000) * 10000);
+}
+
+function scoreLoanTerms(player, userOvr, { feeMult = 1.0, wageShare = 0.75, hasOption = false, optionMult = 1.15 }) {
+  const gap = (player?.ovr || 65) - userOvr;
+  let score = 62;
+  score += (feeMult - 1.0) * 75;
+  score += (wageShare - 0.75) * 80;
+  if (hasOption) score += clamp((optionMult - 1.05) * 55, -20, 18) - 4;
+  if (gap > 2) score -= (gap - 2) * 3.5;
+  else if (gap < 0) score += 6;
+  return clamp(Math.round(score), 0, 100);
+}
+
+export function evaluateLoanOffer(career, player, seller, terms = {}) {
+  const elig = getLoanEligibility(career, player, seller);
+  const userClub = career?.clubs?.[career.userClubId];
+  const feeMult = clamp(Number(terms.feeMult ?? 1.0), 0.5, 1.5);
+  const wageShare = clamp(Number(terms.wageShare ?? 0.75), 0.5, 1.0);
+  const hasOption = Boolean(terms.hasOption);
+  const optionMult = clamp(Number(terms.optionMult ?? 1.15), 0.9, 1.45);
+  const baseFee = getBaseLoanFee(player);
+  const loanFee = Math.max(30000, Math.round((baseFee * feeMult) / 10000) * 10000);
+  const weeklyWagePaid = Math.round((player?.sal || 0) * wageShare);
+  const optionPrice = hasOption ? calcLoanOptionPrice(player, optionMult) : 0;
+
+  if (!elig.ok || !userClub) {
+    return {
+      ok: false, reason: elig.reason, loanFee, wageShare, weeklyWagePaid,
+      hasOption, optionPrice, feeMult, optionMult, score: 0,
+      verdict: 'REFUSED', verdictLabel: 'Non éligible', counterTerms: null,
+    };
+  }
+
+  const userOvr = computeTeamOvr(userClub);
+  const score = scoreLoanTerms(player, userOvr, { feeMult, wageShare, hasOption, optionMult });
+  const verdict = score >= 76 ? 'VERY_LIKELY' : score >= 62 ? 'LIKELY' : score >= 46 ? 'HARD' : 'UNLIKELY';
+  const verdictLabel = verdict === 'VERY_LIKELY'
+    ? 'Très favorable'
+    : verdict === 'LIKELY'
+      ? 'Accord probable'
+      : verdict === 'HARD'
+        ? 'Négociation serrée'
+        : 'Refus probable';
+
+  let counterTerms = null;
+  if (score < 62) {
+    let cFee = feeMult;
+    let cWage = wageShare;
+    let cOpt = optionMult;
+    let cScore = score;
+    if (cWage < 0.75) { cWage = 0.75; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
+    if (cScore < 62 && cFee < 1.0) { cFee = 1.0; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
+    if (cScore < 62 && hasOption && cOpt < 1.2) { cOpt = 1.2; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
+    if (cScore < 62 && cWage < 1.0) { cWage = 1.0; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
+    if (cScore < 62 && cFee < 1.25) { cFee = 1.25; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
+    if (cScore < 62 && hasOption && cOpt < 1.35) { cOpt = 1.35; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
+    if (cScore < 62 && cFee < 1.45) { cFee = 1.45; }
+    counterTerms = {
+      feeMult: cFee,
+      wageShare: cWage,
+      hasOption,
+      optionMult: cOpt,
+      loanFee: Math.max(30000, Math.round((baseFee * cFee) / 10000) * 10000),
+      weeklyWagePaid: Math.round((player?.sal || 0) * cWage),
+      optionPrice: hasOption ? calcLoanOptionPrice(player, cOpt) : 0,
+    };
+  }
+
+  return {
+    ok: true, reason: '', loanFee, wageShare, weeklyWagePaid,
+    hasOption, optionPrice, feeMult, optionMult, score, verdict, verdictLabel, counterTerms,
+  };
+}
+
 export function buyPlayer(career, playerId, fromClubId) {
   if (!isTransferWindowOpen(career)) return { ok: false, msg: 'Le mercato est actuellement fermé.' };
   const userClub = career.clubs[career.userClubId];
@@ -184,13 +332,16 @@ export function buyPlayer(career, playerId, fromClubId) {
     return { ok: false, msg: `${seller.name} refuse de vendre son unique gardien.` };
   }
 
-  const price = Math.round((player.val * 1.1) / 10000) * 10000;
+  const price = getBuyPrice(player);
   if (userClub.budget < price) return { ok: false, msg: `Budget insuffisant (${(price / 1e6).toFixed(2)} M€ requis).` };
 
   seller.roster.splice(idx, 1);
   player.known = true;
   player.sc = 100;
   player.con = 3;
+  delete player.onLoanFrom;
+  delete player.loanWageShare;
+  delete player.loanOption;
   userClub.roster.push(player);
 
   userClub.budget -= price;
@@ -200,34 +351,79 @@ export function buyPlayer(career, playerId, fromClubId) {
   return { ok: true, msg: `${player.n} rejoint ${userClub.name} pour ${(price / 1e6).toFixed(2)} M€ !` };
 }
 
-export function loanPlayer(career, playerId, fromClubId) {
-  if (!isTransferWindowOpen(career)) return { ok: false, msg: 'Le mercato est actuellement fermé.' };
+export function loanPlayer(career, playerId, fromClubId, terms = null, opts = {}) {
+  if (!isTransferWindowOpen(career)) return { ok: false, status: 'REJECTED', msg: 'Le mercato est actuellement fermé.' };
   const userClub = career.clubs[career.userClubId];
   const seller = career.clubs[fromClubId];
-  if (!userClub || !seller) return { ok: false, msg: 'Club introuvable.' };
-  if (userClub.budget < 0) return { ok: false, msg: 'Budget dans le rouge : impossible d\'emprunter.' };
+  if (!userClub || !seller) return { ok: false, status: 'REJECTED', msg: 'Club introuvable.' };
+  if (userClub.budget < 0) return { ok: false, status: 'REJECTED', msg: 'Budget dans le rouge : impossible d\'emprunter.' };
 
   const idx = seller.roster.findIndex((p) => p.id === playerId);
-  if (idx < 0) return { ok: false, msg: 'Joueur introuvable.' };
+  if (idx < 0) return { ok: false, status: 'REJECTED', msg: 'Joueur introuvable.' };
   const player = seller.roster[idx];
 
-  const elig = getLoanEligibility(career, player, seller);
-  if (!elig.ok) return { ok: false, msg: elig.reason };
+  const effTerms = terms || { feeMult: 1.0, wageShare: 1.0, hasOption: false, optionMult: 1.15 };
+  const ev = evaluateLoanOffer(career, player, seller, effTerms);
+  if (!ev.ok) return { ok: false, status: 'REJECTED', msg: ev.reason };
 
-  const loanFee = Math.max(40000, Math.round((player.val * 0.14) / 10000) * 10000);
-  if (userClub.budget < loanFee) return { ok: false, msg: `Frais de prêt trop élevés (${(loanFee / 1e6).toFixed(2)} M€).` };
+  if (userClub.budget < ev.loanFee) {
+    return { ok: false, status: 'REJECTED', msg: `Frais de prêt trop élevés (${(ev.loanFee / 1e6).toFixed(2)} M€ requis).` };
+  }
+
+  const accepted = opts.forceAccept || ev.score >= 62 || (ev.score >= 46 && Math.random() < 0.45);
+  if (!accepted) {
+    return {
+      ok: false,
+      status: 'COUNTER',
+      msg: `${seller.name} trouve l'offre trop juste et propose une contre-offre.`,
+      counterTerms: ev.counterTerms,
+    };
+  }
 
   seller.roster.splice(idx, 1);
   player.known = true;
   player.sc = 100;
   player.onLoanFrom = fromClubId;
+  player.loanWageShare = ev.wageShare;
+  if (ev.hasOption && ev.optionPrice > 0) player.loanOption = ev.optionPrice;
+  else delete player.loanOption;
   userClub.roster.push(player);
 
-  userClub.budget -= loanFee;
-  seller.budget += loanFee;
+  userClub.budget -= ev.loanFee;
+  seller.budget += ev.loanFee;
   recalcWages(userClub);
   recalcWages(seller);
-  return { ok: true, msg: `${player.n} arrive en prêt pour ${(loanFee / 1e6).toFixed(2)} M€ !` };
+
+  const optTxt = ev.hasOption ? ` · option ${(ev.optionPrice / 1e6).toFixed(2)} M€` : '';
+  return {
+    ok: true,
+    status: 'ACCEPTED',
+    msg: `${player.n} arrive en prêt (${Math.round(ev.wageShare * 100)}% sal.${optTxt}) pour ${(ev.loanFee / 1e6).toFixed(2)} M€ !`,
+  };
+}
+
+export function exerciseLoanOption(career, playerId) {
+  const userClub = career.clubs[career.userClubId];
+  if (!userClub) return { ok: false, msg: 'Club introuvable.' };
+  const player = userClub.roster.find((p) => p.id === playerId);
+  if (!player || !player.onLoanFrom || !player.loanOption) {
+    return { ok: false, msg: 'Aucune option d\'achat sur ce joueur.' };
+  }
+  const price = player.loanOption;
+  if (userClub.budget < price) {
+    return { ok: false, msg: `Budget insuffisant (${(price / 1e6).toFixed(2)} M€ requis).` };
+  }
+  const seller = career.clubs[player.onLoanFrom];
+  userClub.budget -= price;
+  if (seller) seller.budget += price;
+
+  delete player.onLoanFrom;
+  delete player.loanWageShare;
+  delete player.loanOption;
+  player.con = 3;
+  player.mor = clamp((player.mor ?? 75) + 8, 20, 100);
+  recalcWages(userClub);
+  return { ok: true, msg: `Option d'achat levée : ${player.n} est transféré définitivement pour ${(price / 1e6).toFixed(2)} M€ !` };
 }
 
 export function signFreeAgent(career, playerId) {
@@ -247,11 +443,135 @@ export function signFreeAgent(career, playerId) {
   return { ok: true, msg: `${player.n} signe gratuitement (salaire ${(player.sal / 1000).toFixed(1)} k€/sem) !` };
 }
 
-export function sellPlayer(career, playerId) {
+// =========================================================================
+// RÉSILIATION DE CONTRAT
+// =========================================================================
+export function getReleaseCompensation(player) {
+  if (!player || player.onLoanFrom) return 0;
+  const con = player.con ?? 0;
+  if (con <= 0) return 0;
+  return Math.max(10000, Math.round(((player.sal || 2000) * 16 * con) / 10000) * 10000);
+}
+
+export function releasePlayer(career, playerId) {
+  const userClub = career.clubs[career.userClubId];
+  if (!userClub) return { ok: false, msg: 'Club introuvable.' };
+  if (userClub.roster.length <= 16) return { ok: false, msg: 'Impossible de libérer : minimum 16 joueurs requis.' };
+
+  const idx = userClub.roster.findIndex((p) => p.id === playerId);
+  if (idx < 0) return { ok: false, msg: 'Joueur introuvable.' };
+  const player = userClub.roster[idx];
+  if (player.onLoanFrom) return { ok: false, msg: 'Impossible de résilier le contrat d\'un joueur en prêt.' };
+  if (player.pos === 'GK' && userClub.roster.filter((x) => x.pos === 'GK').length <= 1) {
+    return { ok: false, msg: 'Impossible de libérer ton dernier gardien.' };
+  }
+
+  const comp = getReleaseCompensation(player);
+  if (userClub.budget < comp) {
+    return { ok: false, msg: `Budget insuffisant pour l'indemnité (${(comp / 1e6).toFixed(2)} M€ requis).` };
+  }
+
+  userClub.roster.splice(idx, 1);
+  userClub.budget -= comp;
+  if (career.focusPlayerId === playerId) career.focusPlayerId = null;
+  if (career.transferOffers) delete career.transferOffers[playerId];
+
+  player.con = 0;
+  player.known = true;
+  player.sc = 100;
+  career.freeAgents = career.freeAgents || [];
+  career.freeAgents.unshift(player);
+
+  recalcWages(userClub);
+  const compTxt = comp > 0 ? ` (indemnité ${(comp / 1e6).toFixed(2)} M€)` : ' (sans indemnité)';
+  return { ok: true, msg: `Contrat de ${player.n} résilié${compTxt}.` };
+}
+
+// =========================================================================
+// VENTE PAR OFFRES DE CLUBS MULTIPLES
+// =========================================================================
+export function getPlayerTransferOffers(career, playerId) {
+  if (!career?.transferOffers || !playerId) return [];
+  return Array.isArray(career.transferOffers[playerId]) ? career.transferOffers[playerId] : [];
+}
+
+export function requestTransferOffers(career, playerId) {
+  if (!isTransferWindowOpen(career)) return { ok: false, offers: [], msg: 'Ventes possibles uniquement pendant le mercato.' };
+  const userClub = career.clubs[career.userClubId];
+  if (!userClub) return { ok: false, offers: [], msg: 'Club introuvable.' };
+  if (userClub.roster.length <= 16) return { ok: false, offers: [], msg: 'Impossible de vendre : minimum 16 joueurs requis.' };
+
+  const player = userClub.roster.find((p) => p.id === playerId);
+  if (!player) return { ok: false, offers: [], msg: 'Joueur introuvable.' };
+  if (player.onLoanFrom) return { ok: false, offers: [], msg: 'Impossible de vendre un joueur prêté.' };
+  if (player.pos === 'GK' && userClub.roster.filter((x) => x.pos === 'GK').length <= 1) {
+    return { ok: false, offers: [], msg: 'Impossible de vendre ton dernier gardien.' };
+  }
+
+  career.transferOffers = career.transferOffers || {};
+  career.offerReqKeys = career.offerReqKeys || {};
+  const roundKey = `${career.season}_${career.roundIdx}`;
+  const existing = getPlayerTransferOffers(career, playerId);
+
+  if (career.offerReqKeys[playerId] === roundKey) {
+    if (existing.length > 0) {
+      return { ok: true, offers: existing, msg: `${existing.length} offre(s) déjà en cours pour ${player.n}.` };
+    }
+    return { ok: false, offers: [], msg: 'Aucune nouvelle offre cette semaine : réessaie à la prochaine journée.' };
+  }
+
+  const allBuyers = Object.values(career.clubs).filter((c) => c.id !== userClub.id);
+  const scored = allBuyers
+    .map((c) => {
+      const ovrDist = Math.abs((c.rep || 65) - player.ovr);
+      const canPay = (c.budget || 0) >= (player.val || 0) * 0.75;
+      return { c, score: (canPay ? 0 : 28) + ovrDist + Math.random() * 14 };
+    })
+    .sort((a, b) => a.score - b.score);
+
+  const count = (player.age || 25) >= 32 ? 2 : (player.ovr >= 78 || (player.pot || player.ovr) >= player.ovr + 6 ? randInt(3, 4) : randInt(2, 3));
+  const pickedBuyers = scored.slice(0, count).map((x) => x.c);
+  const formBonus = (player.gs?.[1] || 0) >= 5 ? 0.06 : 0;
+  const ageBonus = (player.age || 25) <= 23 ? 0.05 : ((player.age || 25) >= 31 ? -0.06 : 0);
+
+  const offers = pickedBuyers.map((buyer, i) => {
+    const baseMult = i === 0
+      ? 0.78 + Math.random() * 0.11
+      : i === pickedBuyers.length - 1
+        ? 0.99 + Math.random() * 0.13
+        : 0.89 + Math.random() * 0.10;
+    const mult = clamp(baseMult + formBonus + ageBonus, 0.72, 1.18);
+    const amount = Math.max(50000, Math.round(((player.val || 100000) * mult) / 10000) * 10000);
+    const ceilingMult = 1.10 + Math.random() * 0.14;
+    const maxAmount = Math.max(amount, Math.round((amount * ceilingMult) / 10000) * 10000);
+    return {
+      id: `off_${Date.now()}_${i}_${Math.floor(Math.random() * 9999)}`,
+      playerId,
+      buyerId: buyer.id,
+      buyerName: buyer.name,
+      buyerCountry: buyer.country,
+      buyerDiv: buyer.div,
+      amount,
+      maxAmount,
+      countered: false,
+      status: 'PENDING', // PENDING | FINAL | ACCEPTED
+    };
+  }).sort((a, b) => b.amount - a.amount);
+
+  career.transferOffers[playerId] = offers;
+  career.offerReqKeys[playerId] = roundKey;
+  return { ok: true, offers, msg: `${offers.length} offre(s) reçue(s) pour ${player.n} !` };
+}
+
+export function acceptTransferOffer(career, playerId, offerId) {
   if (!isTransferWindowOpen(career)) return { ok: false, msg: 'Ventes possibles uniquement pendant le mercato.' };
   const userClub = career.clubs[career.userClubId];
   if (!userClub) return { ok: false, msg: 'Club introuvable.' };
   if (userClub.roster.length <= 16) return { ok: false, msg: 'Impossible de vendre : minimum 16 joueurs requis.' };
+
+  const offers = getPlayerTransferOffers(career, playerId);
+  const offer = offers.find((o) => o.id === offerId);
+  if (!offer) return { ok: false, msg: 'Offre introuvable.' };
 
   const idx = userClub.roster.findIndex((p) => p.id === playerId);
   if (idx < 0) return { ok: false, msg: 'Joueur introuvable.' };
@@ -261,11 +581,65 @@ export function sellPlayer(career, playerId) {
     return { ok: false, msg: 'Impossible de vendre ton dernier gardien.' };
   }
 
-  const salePrice = Math.max(50000, Math.round((player.val * 0.85) / 10000) * 10000);
   userClub.roster.splice(idx, 1);
-  userClub.budget += salePrice;
+  userClub.budget += offer.amount;
+  if (career.focusPlayerId === playerId) career.focusPlayerId = null;
+
+  const buyer = career.clubs[offer.buyerId];
+  if (buyer) {
+    player.con = 3;
+    delete player.onLoanFrom;
+    delete player.loanWageShare;
+    delete player.loanOption;
+    buyer.roster.push(player);
+    buyer.budget = Math.max(0, (buyer.budget || 0) - offer.amount);
+    recalcWages(buyer);
+  }
   recalcWages(userClub);
-  return { ok: true, msg: `${player.n} vendu pour ${(salePrice / 1e6).toFixed(2)} M€ !` };
+  if (career.transferOffers) delete career.transferOffers[playerId];
+  return { ok: true, msg: `${player.n} vendu à ${offer.buyerName} pour ${(offer.amount / 1e6).toFixed(2)} M€ !` };
+}
+
+export function rejectTransferOffer(career, playerId, offerId) {
+  const offers = getPlayerTransferOffers(career, playerId);
+  const idx = offers.findIndex((o) => o.id === offerId);
+  if (idx < 0) return { ok: false, msg: 'Offre introuvable.' };
+  const [removed] = offers.splice(idx, 1);
+  if (offers.length === 0 && career.transferOffers) delete career.transferOffers[playerId];
+  return { ok: true, msg: `Offre de ${removed.buyerName} refusée.` };
+}
+
+export function counterTransferOffer(career, playerId, offerId, pct = 12) {
+  const offers = getPlayerTransferOffers(career, playerId);
+  const idx = offers.findIndex((o) => o.id === offerId);
+  if (idx < 0) return { ok: false, status: 'MISSING', msg: 'Offre introuvable.' };
+  const offer = offers[idx];
+  if (offer.countered) {
+    return { ok: false, status: 'FINAL', msg: `${offer.buyerName} ne bougera plus sur cette offre.` };
+  }
+  const safePct = clamp(Number(pct || 12), 5, 35);
+  const asked = Math.round((offer.amount * (1 + safePct / 100)) / 10000) * 10000;
+  offer.countered = true;
+
+  if (asked <= offer.maxAmount) {
+    offer.amount = asked;
+    offer.status = 'ACCEPTED';
+    return { ok: true, status: 'ACCEPTED', msg: `${offer.buyerName} accepte ${(asked / 1e6).toFixed(2)} M€ ! Clique Accepter pour conclure.` };
+  }
+  if (asked <= offer.maxAmount * 1.12) {
+    const mid = Math.max(offer.amount + 10000, Math.round(((offer.amount + offer.maxAmount) * 0.5) / 10000) * 10000);
+    offer.amount = mid;
+    offer.status = 'FINAL';
+    return { ok: true, status: 'FINAL', msg: `${offer.buyerName} coupe la poire en deux : offre finale ${(mid / 1e6).toFixed(2)} M€.` };
+  }
+  offers.splice(idx, 1);
+  if (offers.length === 0 && career.transferOffers) delete career.transferOffers[playerId];
+  return { ok: false, status: 'WALKED', msg: `${offer.buyerName} juge la demande trop élevée et se retire.` };
+}
+
+// Conservé pour compatibilité éventuelle
+export function sellPlayer(career, playerId) {
+  return requestTransferOffers(career, playerId);
 }
 
 // =========================================================================
@@ -360,7 +734,7 @@ export function renovateInfra(career, key) {
 }
 
 // =========================================================================
-// FINANCES HEBDOMADAIRES (RECALCULÉES EN DIRECT SUR L'EFFECTIF)
+// FINANCES HEBDOMADAIRES (RECALCULÉES EN DIRECT + PART SALARIALE PRÊTS)
 // =========================================================================
 export function computeWeeklyFinance(career, isHomeMatch = false) {
   const club = career.clubs[career.userClubId];
@@ -377,7 +751,7 @@ export function computeWeeklyFinance(career, isHomeMatch = false) {
     : 15;
   const tickets = isHomeMatch ? Math.round((club.stadiumCap || 10000) * fillRate * ticketPrice) : 0;
 
-  const wages = club.roster.reduce((s, p) => s + (p.sal || 0), 0);
+  const wages = club.roster.reduce((s, p) => s + getEffectiveWage(p), 0);
   club.weeklyWageTotal = wages;
   const upkeepItems = INFRA_DEFS.map((d) => {
     const lvl = club.infra[d.key] || 1;
