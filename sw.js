@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pitch-wave-v36';
+const CACHE_NAME = 'pitch-wave-v37';
 const ASSETS = [
   './',
   './index.html',
@@ -20,6 +20,7 @@ const ASSETS = [
   './js/career/state.js',
   './js/career/market.js',
   './js/career/staff.js',
+  './js/career/traits.js',
   './js/career/europe.js',
   './js/career/season.js',
   './js/career/ui.js',
