@@ -19,6 +19,7 @@ const ASSETS = [
   './js/career/generator.js',
   './js/career/state.js',
   './js/career/market.js',
+  './js/career/staff.js',
   './js/career/europe.js',
   './js/career/season.js',
   './js/career/ui.js',
