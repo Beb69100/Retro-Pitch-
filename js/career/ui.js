@@ -47,11 +47,11 @@ let createClubId = null;
 let view = 'SLOTS'; // SLOTS | CREATE | HUB | REPORT | OFFSEASON | SHOOTOUT | SACKED
 
 const ui = {
-  currentTab: 'HOME', // HOME | SQUAD | MARKET | TABLE | CLUB
-  homeSubTab: 'NEXT', // NEXT | CALENDAR
-  squadSubTab: 'COMPO', // COMPO | ROSTER | TRAIN | CONTRACTS
-  tableSubTab: 'LEAGUE', // LEAGUE | PLAYERS | BALLON
-  marketSubTab: 'SEARCH', // SEARCH | FREE | SELL
+  currentTab: 'HOME',
+  homeSubTab: 'NEXT',
+  squadSubTab: 'COMPO',
+  tableSubTab: 'LEAGUE',
+  marketSubTab: 'SEARCH',
   marketPos: 'ALL',
   marketQuery: '',
   noticeMsg: '',
@@ -60,6 +60,8 @@ const ui = {
   inspectClubId: null,
   menuOpen: false,
   pickSwapIdx: null,
+  _lastScrollKey: '',
+  _savedScrollTop: 0,
 };
 
 export function initCareerUI({ container, onPlayMatch, onClose }) {
@@ -113,8 +115,31 @@ const goHub = () => {
   render();
 };
 
+function getScrollKey() {
+  if (view !== 'HUB') return view;
+  const sub = ui.currentTab === 'HOME'
+    ? ui.homeSubTab
+    : ui.currentTab === 'SQUAD'
+      ? ui.squadSubTab
+      : ui.currentTab === 'MARKET'
+        ? ui.marketSubTab
+        : ui.currentTab === 'TABLE'
+          ? ui.tableSubTab
+          : ui.clubSubTab || 'OVERVIEW';
+  return `HUB_${ui.currentTab}_${sub}`;
+}
+
 async function render() {
   if (!rootEl) return;
+  const prevScrollEl = rootEl.querySelector('.cr-scroll');
+  const key = getScrollKey();
+  if (prevScrollEl && ui._lastScrollKey === key) {
+    ui._savedScrollTop = prevScrollEl.scrollTop;
+  } else {
+    ui._savedScrollTop = 0;
+  }
+  ui._lastScrollKey = key;
+
   if (view === 'SLOTS') await renderSlots();
   else if (view === 'CREATE') renderCreate();
   else if (view === 'SACKED') renderSackedView();
@@ -136,6 +161,11 @@ async function render() {
       onGoSlots: () => { view = 'SLOTS'; render(); },
     });
   } else renderHub();
+
+  const nextScrollEl = rootEl.querySelector('.cr-scroll');
+  if (nextScrollEl && ui._savedScrollTop > 0) {
+    nextScrollEl.scrollTop = ui._savedScrollTop;
+  }
 }
 
 function renderSackedView() {
@@ -341,6 +371,8 @@ function renderCreate() {
 function renderCalendarView(career, club) {
   const rounds = career.roundFixtures || [];
   const curIdx = career.roundIdx || 0;
+  const hist = Array.isArray(career.history) ? career.history : [];
+
   const rows = rounds.map((rf, idx) => {
     const pair = (rf.pairs || []).find(([h, a]) => h === club.id || a === club.id);
     if (!pair) return null;
@@ -348,7 +380,19 @@ function renderCalendarView(career, club) {
     const oppId = isHome ? pair[1] : pair[0];
     const opp = career.clubs[oppId];
     const wx = WEATHER_TYPES[rf.weather] || WEATHER_TYPES.CLEAR;
-    return { round: rf.round, isHome, oppId, opp, wx, isPast: idx < curIdx, isNext: idx === curIdx };
+    const isPast = idx < curIdx;
+    const isNext = idx === curIdx;
+    const rec = isPast ? hist.find((h) => h.s === career.season && h.r === rf.round) : null;
+    let scoreBadge = `<span class="cr-badge">${isNext ? 'Suivant' : 'À venir'}</span>`;
+    if (rec) {
+      const myG = isHome ? rec.hg : rec.ag;
+      const opG = isHome ? rec.ag : rec.hg;
+      const cls = myG > opG ? 'win' : myG < opG ? 'loss' : 'draw';
+      scoreBadge = `<span class="cr-badge ${cls}">${rec.hg} - ${rec.ag}</span>`;
+    } else if (isPast) {
+      scoreBadge = `<span class="cr-badge">Joué</span>`;
+    }
+    return { round: rf.round, isHome, oppId, opp, wx, isPast, isNext, scoreBadge };
   }).filter(Boolean);
 
   return `
@@ -358,13 +402,13 @@ function renderCalendarView(career, club) {
     </div>
     <div class="cr-stack">
       ${rows.map((r) => `
-        <div class="cr-card ${r.isNext ? 'picked' : ''}" style="${r.isPast ? 'opacity:0.62;' : ''}cursor:pointer;" data-club-id="${r.oppId}">
+        <div class="cr-card ${r.isNext ? 'picked' : ''}" style="${r.isPast ? 'opacity:0.78;' : ''}cursor:pointer;" data-club-id="${r.oppId}">
           <span class="cr-badge ${r.isNext ? 'gold' : ''}">J${r.round}</span>
           <div class="cr-grow">
             <strong>${r.isHome ? 'Dom.' : 'Ext.'} · ${esc(r.opp?.name || r.oppId)}</strong>
             <span class="cr-meta">${r.wx.icon} ${r.wx.label} · OVR ${r.opp ? computeTeamOvr(r.opp) : '?'}</span>
           </div>
-          <span class="cr-badge">${r.isPast ? 'Joué' : r.isNext ? 'Suivant' : 'À venir'}</span>
+          ${r.scoreBadge}
         </div>
       `).join('')}
     </div>
@@ -441,11 +485,13 @@ function renderHomeTab(career, club, lg, fix, unavail, seasonDone, euroMeta) {
           <div class="cr-team-col" data-club-id="${fix.homeClub.id}" style="cursor:pointer;">
             ${kitBadge(fix.homeClub, true)}
             <span class="cr-team-name">${esc(fix.homeClub.name)}</span>
+            <span class="cr-meta">OVR ${computeTeamOvr(fix.homeClub)}</span>
           </div>
           <div class="cr-vs-pill">VS</div>
           <div class="cr-team-col" data-club-id="${fix.awayClub.id}" style="cursor:pointer;">
             ${kitBadge(fix.awayClub, true)}
             <span class="cr-team-name">${esc(fix.awayClub.name)}</span>
+            <span class="cr-meta">OVR ${computeTeamOvr(fix.awayClub)}</span>
           </div>
         </div>
         ${club.adaptLeft > 0 ? `<div class="cr-hero-note">Rodage tactique : ${club.adaptLeft} match(s) restant(s)</div>` : ''}
@@ -556,11 +602,12 @@ function renderHub() {
   const club = getUserClub();
   const lg = getUserLeague();
   if (!career || !club || !lg) { view = 'SLOTS'; render(); return; }
+  rootEl._userClub = club;
 
   const fix = getNextFixture();
   const unavail = getUnavailableStarters();
   const seasonDone = isSeasonOver(career) && !career.cup?.pendingMatch && !career.europe?.pendingMatch;
-  const phaseLabel = career.phase === 'INTRO' ? 'Intro · Sans enjeu' : `Saison ${career.season}`;
+  const phaseLabel = career.phase === 'INTRO' ? 'Intro' : `S${career.season}`;
   const euroMeta = career.europe?.active ? getEuroCompMeta(career.europe.userComp) : null;
 
   let body = '';
@@ -576,7 +623,7 @@ function renderHub() {
         ${kitBadge(club)}
         <div>
           <h2>${esc(club.name)}</h2>
-          <div class="cr-head-sub">${phaseLabel} · ${COUNTRIES[career.countryId].flag} D${career.div}</div>
+          <div class="cr-head-sub">${phaseLabel} · ${COUNTRIES[career.countryId].flag} D${career.div} · OVR ${computeTeamOvr(club)}</div>
         </div>
       </div>
       <button class="cr-btn-ghost" id="crMenuBtn" title="Menu">☰ Menu</button>
