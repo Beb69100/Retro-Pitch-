@@ -163,12 +163,14 @@ export function ensureClubInfraState(club) {
   if (!club) return;
   if (!club.infra) {
     const infraLvl = club.rep >= 84 ? 4 : club.rep >= 75 ? 3 : club.rep >= 66 ? 2 : 1;
-    club.infra = { stadium: infraLvl, training: infraLvl, youth: infraLvl, scouting: infraLvl };
+    club.infra = { stadium: infraLvl, training: infraLvl, youth: infraLvl, scouting: infraLvl, medical: infraLvl };
+  } else if (typeof club.infra.medical !== 'number') {
+    club.infra.medical = club.infra.training || 1;
   }
   if (!club.infraCond) {
-    club.infraCond = { stadium: 100, training: 100, youth: 100, scouting: 100 };
+    club.infraCond = { stadium: 100, training: 100, youth: 100, scouting: 100, medical: 100 };
   } else {
-    for (const k of ['stadium', 'training', 'youth', 'scouting']) {
+    for (const k of ['stadium', 'training', 'youth', 'scouting', 'medical']) {
       if (typeof club.infraCond[k] !== 'number') club.infraCond[k] = 100;
     }
   }
