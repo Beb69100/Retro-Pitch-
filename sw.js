@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pitch-wave-v44';
+const CACHE_NAME = 'pitch-wave-v45';
 const ASSETS = [
   './',
   './index.html',
