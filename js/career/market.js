@@ -4,9 +4,10 @@ import {
   calcPlayerValue,
   calcPlayerWage,
   generatePlayerStats,
+  generatePlayerStatCaps,
   ensureClubInfraState,
 } from './generator.js';
-import { getWeeklyStaffWage } from './staff.js';
+import { getWeeklyStaffWage, getExtraScoutObs } from './staff.js';
 import { normalizeTrait } from './traits.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -46,7 +47,7 @@ export function getWindowLabel(career) {
 // =========================================================================
 export function getScoutsMaxPerWeek(club) {
   const lvl = club?.infra?.scouting || 1;
-  return 1 + lvl;
+  return 1 + lvl + getExtraScoutObs(club);
 }
 
 export function getScoutsRemaining(career) {
@@ -79,7 +80,7 @@ export function scoutPlayer(career, playerId) {
   target.player.known = true;
   target.player.sc = 100;
   career.scoutsUsedThisWeek = (career.scoutsUsedThisWeek || 0) + 1;
-  return { ok: true, msg: `${target.player.n} observé : OVR ${target.player.ovr} (Pot. ${target.player.pot}).` };
+  return { ok: true, msg: `${target.player.n} observé : OVR ${target.player.ovr}.` };
 }
 
 function findPlayerInWorld(career, playerId) {
@@ -127,6 +128,7 @@ export function ensureFreeAgents(career) {
       const ovr = randInt(58, 76);
       const pot = clamp(ovr + (age <= 22 ? randInt(4, 12) : 0), ovr, 86);
       const st = generatePlayerStats(pos, ovr);
+      const stMax = generatePlayerStatCaps(pos, st, ovr, pot);
       const val = calcPlayerValue(ovr, age, pot);
       const sal = calcPlayerWage(ovr);
       career.freeAgents.push({
@@ -139,8 +141,9 @@ export function ensureFreeAgents(career) {
         ovr,
         pot,
         st,
+        stMax,
         attrV: 2,
-        econV: 2,
+        econV: 3,
         val,
         sal,
         con: 0,
@@ -651,48 +654,56 @@ export function sellPlayer(career, playerId) {
 }
 
 // =========================================================================
-// INFRASTRUCTURES (5 BÂTIMENTS, NIVEAUX 1 À 5 + ENTRETIEN + VÉTUSTÉ)
+// INFRASTRUCTURES (6 BÂTIMENTS, NIVEAUX 1 À 5 + ENTRETIEN + VÉTUSTÉ)
 // =========================================================================
 export const INFRA_DEFS = [
   {
     key: 'stadium',
     label: 'Stade',
     desc: '+6 000 places & recettes billetterie',
-    upgradeCosts: [10000000, 24000000, 50000000, 95000000],
-    upkeepByLvl: [8000, 22000, 45000, 85000, 145000],
+    upgradeCosts: [8000000, 18000000, 38000000, 72000000],
+    upkeepByLvl: [7000, 19000, 38000, 72000, 125000],
     wearRange: [10, 17],
   },
   {
     key: 'training',
     label: 'Centre d\'entraînement',
     desc: 'Progression des attributs + rapide',
-    upgradeCosts: [1000000, 2500000, 6000000, 13000000],
-    upkeepByLvl: [5000, 12000, 25000, 48000, 82000],
+    upgradeCosts: [900000, 2200000, 5200000, 11000000],
+    upkeepByLvl: [4500, 11000, 22000, 42000, 72000],
     wearRange: [13, 21],
   },
   {
     key: 'youth',
     label: 'Centre de formation',
     desc: 'Meilleurs jeunes promus chaque été',
-    upgradeCosts: [800000, 2000000, 5000000, 11000000],
-    upkeepByLvl: [4000, 10000, 21000, 40000, 68000],
+    upgradeCosts: [750000, 1800000, 4400000, 9500000],
+    upkeepByLvl: [3500, 9000, 19000, 36000, 62000],
     wearRange: [12, 20],
   },
   {
     key: 'scouting',
     label: 'Centre de recrutement',
-    desc: 'Moins de brouillard & + d\'obs/sem',
-    upgradeCosts: [500000, 1400000, 3500000, 8000000],
-    upkeepByLvl: [3000, 8000, 16000, 30000, 52000],
+    desc: '+ d\'obs/sem & + de places recruteurs',
+    upgradeCosts: [500000, 1300000, 3200000, 7200000],
+    upkeepByLvl: [2800, 7200, 14500, 27000, 48000],
     wearRange: [11, 18],
   },
   {
     key: 'medical',
     label: 'Centre kiné',
     desc: 'Moins de blessures & + de places kinés',
-    upgradeCosts: [650000, 1700000, 4200000, 9500000],
-    upkeepByLvl: [3500, 9000, 19000, 36000, 62000],
+    upgradeCosts: [600000, 1500000, 3800000, 8500000],
+    upkeepByLvl: [3200, 8200, 17500, 33000, 56000],
     wearRange: [11, 18],
+  },
+  {
+    key: 'merch',
+    label: 'Boutique & Merchandising',
+    desc: 'Revenus hebdomadaires (maillots & produits)',
+    upgradeCosts: [700000, 1800000, 4500000, 10000000],
+    upkeepByLvl: [2800, 7000, 15000, 28000, 48000],
+    wearRange: [10, 16],
   },
 ];
 
@@ -750,22 +761,28 @@ export function renovateInfra(career, key) {
 }
 
 // =========================================================================
-// FINANCES HEBDOMADAIRES (RECALCULÉES EN DIRECT + STAFF & PRÊTS)
+// FINANCES HEBDOMADAIRES (RECALCULÉES EN DIRECT + MERCH, STAFF & PRÊTS)
 // =========================================================================
 export function computeWeeklyFinance(career, isHomeMatch = false) {
   const club = career.clubs[career.userClubId];
-  if (!club) return { tv: 0, tickets: 0, wages: 0, staffWages: 0, playerCount: 0, upkeep: 0, upkeepItems: [], net: 0 };
+  if (!club) return { tv: 0, tickets: 0, merch: 0, wages: 0, staffWages: 0, playerCount: 0, upkeep: 0, upkeepItems: [], net: 0 };
   ensureClubInfraState(club);
 
   const tv = club.div === 1
-    ? Math.round(110000 + Math.pow(Math.max(0, (club.rep || 65) - 60), 1.65) * 6800)
-    : Math.round(30000 + Math.max(0, (club.rep || 55) - 48) * 3800);
+    ? Math.round(115000 + Math.pow(Math.max(0, (club.rep || 65) - 60), 1.65) * 6800)
+    : Math.round(35000 + Math.max(0, (club.rep || 55) - 48) * 3800);
 
   const fillRate = clamp(0.58 + ((club.rep || 60) - 60) * 0.01, 0.52, 0.96);
   const ticketPrice = club.div === 1
     ? Math.round(22 + Math.max(0, (club.rep || 68) - 68) * 1.1)
     : 15;
   const tickets = isHomeMatch ? Math.round((club.stadiumCap || 10000) * fillRate * ticketPrice) : 0;
+
+  const merchLvl = clamp(club.infra.merch || 1, 1, 5);
+  const merchCond = clamp((club.infraCond?.merch ?? 100) / 100, 0.55, 1.0);
+  const merchBase = [16000, 38000, 76000, 140000, 240000][merchLvl - 1] || 16000;
+  const repMult = clamp(0.65 + ((club.rep || 65) - 55) * 0.025, 0.6, 1.75);
+  const merch = Math.round(merchBase * repMult * merchCond);
 
   const wages = club.roster.reduce((s, p) => s + getEffectiveWage(p), 0);
   club.weeklyWageTotal = wages;
@@ -775,8 +792,8 @@ export function computeWeeklyFinance(career, isHomeMatch = false) {
   });
   const upkeep = upkeepItems.reduce((sum, x) => sum + x.amount, 0);
   const staffWages = getWeeklyStaffWage(club);
-  const net = tv + tickets - wages - upkeep - staffWages;
-  return { tv, tickets, wages, staffWages, playerCount: club.roster.length, upkeep, upkeepItems, net };
+  const net = tv + tickets + merch - wages - upkeep - staffWages;
+  return { tv, tickets, merch, wages, staffWages, playerCount: club.roster.length, upkeep, upkeepItems, net };
 }
 
 export function applyWeeklyFinance(career, isHomeMatch = false) {
