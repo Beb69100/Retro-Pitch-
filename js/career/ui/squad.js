@@ -47,6 +47,16 @@ export const PITCH_LAYOUTS = {
     ['MG', 16, 48], ['MC', 38, 52], ['MC', 62, 52], ['MD', 84, 48],
     ['BU', 36, 20], ['BU', 64, 20],
   ],
+  '352': [
+    ['GK', 50, 89], ['DC', 26, 75], ['DC', 50, 77], ['DC', 74, 75],
+    ['MG', 13, 52], ['MC', 33, 53], ['MDC', 50, 60], ['MC', 67, 53], ['MD', 87, 52],
+    ['BU', 36, 20], ['BU', 64, 20],
+  ],
+  '343': [
+    ['GK', 50, 89], ['DC', 26, 75], ['DC', 50, 77], ['DC', 74, 75],
+    ['MG', 15, 52], ['MC', 39, 54], ['MC', 61, 54], ['MD', 85, 52],
+    ['AG', 19, 26], ['BU', 50, 17], ['AD', 81, 26],
+  ],
   '532': [
     ['GK', 50, 89], ['DG', 13, 66], ['DC', 31, 76], ['DC', 50, 78], ['DC', 69, 76], ['DD', 87, 66],
     ['MC', 28, 49], ['MDC', 50, 55], ['MC', 72, 49],
@@ -77,12 +87,11 @@ export const PITCH_LAYOUTS = {
 
 function isSlotMatch(pos, slotLabel) {
   if (pos === slotLabel) return true;
-  if (slotLabel === 'MG' && pos === 'AG') return true;
-  if (slotLabel === 'MD' && pos === 'AD') return true;
+  if (slotLabel === 'MG' && (pos === 'AG' || pos === 'DG')) return true;
+  if (slotLabel === 'MD' && (pos === 'AD' || pos === 'DD')) return true;
   return false;
 }
 
-// Lot 9B : Placement automatique du Meilleur XI disponible selon la formation
 async function applyBestXI(club) {
   if (!club?.roster?.length) return;
   const layout = PITCH_LAYOUTS[club.form] || PITCH_LAYOUTS['433'];
@@ -111,13 +120,12 @@ async function applyBestXI(club) {
     picked.push(pool.splice(bestIdx, 1)[0]);
   }
 
-  // Trie le banc par OVR décroissant (avec le gardien remplaçant en 12e si dispo)
   pool.sort((a, b) => ((b.pos === 'GK' ? 1 : 0) - (a.pos === 'GK' ? 1 : 0)) || ((b.ovr || 0) - (a.ovr || 0)));
   club.roster = [...picked, ...pool];
   await saveActiveCareer();
 }
 
-export function renderPitchVisual(club, { editable = false, pickSwapIdx = null, userClub = null } = {}) {
+export function renderPitchVisual(club, { editable = false, userClub = null } = {}) {
   const layout = PITCH_LAYOUTS[club.form] || PITCH_LAYOUTS['433'];
   const xi = club.roster.slice(0, 11);
   const bench = club.roster.slice(11);
@@ -146,10 +154,10 @@ export function renderPitchVisual(club, { editable = false, pickSwapIdx = null, 
         const rev = editable || isPlayerRevealed(p);
         const ovrTxt = rev ? `${p.ovr}` : getScoutedOvrDisplay(p, userClub || club);
         const attrs = editable
-          ? `data-swap="${idx}" data-label="#${p.num} ${esc(shortName)} (${p.pos} ${p.ovr})" style="left:${leftPct}%;top:${topPct}%;touch-action:none;"`
+          ? `data-swap="${idx}" data-label="#${p.num} ${esc(shortName)} (${p.pos} ${p.ovr})" style="left:${leftPct}%;top:${topPct}%;touch-action:none;user-select:none;"`
           : `data-detail="${p.id}" style="left:${leftPct}%;top:${topPct}%;"`;
         return `
-          <div class="cr-node ${editable && pickSwapIdx === idx ? 'picked' : ''}" ${attrs}>
+          <div class="cr-node" ${attrs}>
             <span class="cr-node-jersey" style="background:${bg};color:${fg};">
               ${p.num}
               <span class="cr-node-ovr">${ovrTxt}</span>
@@ -166,7 +174,7 @@ export function renderPitchVisual(club, { editable = false, pickSwapIdx = null, 
 
   const benchHtml = `
     <div class="cr-sub-head">
-      <span>Remplaçants (${bench.length}) — glisser →</span>
+      <span>Remplaçants (${bench.length}) — maintenir pour déplacer</span>
       <span>${club.roster.length} joueurs</span>
     </div>
     <div class="cr-bench-strip">
@@ -178,10 +186,10 @@ export function renderPitchVisual(club, { editable = false, pickSwapIdx = null, 
         const rev = editable || isPlayerRevealed(p);
         const ovrTxt = rev ? `${p.ovr}` : getScoutedOvrDisplay(p, userClub || club);
         const attrs = editable
-          ? `data-swap="${idx}" data-label="#${p.num} ${esc(shortName)} (${p.pos} ${p.ovr})"`
+          ? `data-swap="${idx}" data-label="#${p.num} ${esc(shortName)} (${p.pos} ${p.ovr})" style="user-select:none;"`
           : `data-detail="${p.id}"`;
         return `
-          <div class="cr-bench-card ${editable && pickSwapIdx === idx ? 'picked' : ''}" ${attrs}>
+          <div class="cr-bench-card" ${attrs}>
             <div class="cr-bench-top">
               <span class="cr-pos ${posGroup(p.pos)}" style="width:28px;font-size:9px;">${p.pos}</span>
               <span class="cr-ovr-pill ${rev ? ovrClass(p.ovr) : 'fog'}" style="min-width:24px;font-size:10px;padding:2px 4px;">${ovrTxt}</span>
@@ -264,29 +272,14 @@ function renderCompareBox(target, mate) {
   `;
 }
 
-function renderCompoSubTab(career, club, ui) {
-  const pickedPlayer = ui.pickSwapIdx !== null ? club.roster[ui.pickSwapIdx] : null;
-
+function renderCompoSubTab(career, club) {
   return `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:0 2px;">
-      <span class="cr-meta">${pickedPlayer ? `Sélectionné : <b>${esc(pickedPlayer.n)}</b>` : 'Glisse-dépose pour permuter · touche un <b>nom</b> pour sa fiche'}</span>
+      <span class="cr-meta">Glisse-dépose pour permuter · touche un <b>nom</b> pour sa fiche</span>
       <button class="cr-btn-primary xs" id="crBestXiBtn">✨ Meilleur XI</button>
     </div>
 
-    ${pickedPlayer ? `
-      <div class="cr-sel-bar">
-        <div class="cr-sel-bar-info">
-          <strong>#${pickedPlayer.num} ${esc(pickedPlayer.n)} (${pickedPlayer.pos} · ${pickedPlayer.ovr})</strong>
-          <span>Touche un autre joueur pour permuter</span>
-        </div>
-        <div class="cr-actions-inline">
-          <button class="cr-btn-ghost xs" data-detail="${pickedPlayer.id}">Fiche</button>
-          <button class="cr-btn-ghost xs" id="crCancelSwapBtn">✕</button>
-        </div>
-      </div>
-    ` : ''}
-
-    ${renderPitchVisual(club, { editable: true, pickSwapIdx: ui.pickSwapIdx, userClub: club })}
+    ${renderPitchVisual(club, { editable: true, userClub: club })}
 
     <div class="cr-panel" style="margin-top:4px;">
       <div class="cr-kv" style="margin-bottom:4px;">
@@ -422,7 +415,7 @@ function renderContractsSubTab(club) {
 export function renderSquadTab(career, club, ui) {
   const sub = ui.squadSubTab || 'COMPO';
   let inner = '';
-  if (sub === 'COMPO') inner = renderCompoSubTab(career, club, ui);
+  if (sub === 'COMPO') inner = renderCompoSubTab(career, club);
   else if (sub === 'ROSTER') inner = renderRosterSubTab(career, club);
   else if (sub === 'TRAIN') inner = renderTrainSubTab(career, club);
   else inner = renderContractsSubTab(club);
@@ -607,16 +600,14 @@ export function renderPlayerModal(career, userClub, ui) {
 
 export function bindSquadEvents(rootEl, ui, rerender) {
   rootEl.querySelectorAll('[data-sqsub]').forEach((b) => {
-    b.onclick = () => { ui.squadSubTab = b.dataset.sqsub; ui.pickSwapIdx = null; rerender(); };
+    b.onclick = () => { ui.squadSubTab = b.dataset.sqsub; rerender(); };
   });
   rootEl.querySelector('#crBestXiBtn')?.addEventListener('click', async () => {
     if (rootEl._userClub) {
       await applyBestXI(rootEl._userClub);
-      ui.pickSwapIdx = null;
       rerender();
     }
   });
-  rootEl.querySelector('#crCancelSwapBtn')?.addEventListener('click', () => { ui.pickSwapIdx = null; rerender(); });
   rootEl.querySelector('#crGoStaffBtn')?.addEventListener('click', () => {
     ui.currentTab = 'CLUB';
     ui.clubSubTab = 'STAFF';
@@ -650,8 +641,7 @@ export function bindSquadEvents(rootEl, ui, rerender) {
     };
   });
 
-  // Lot 9B : Drag-and-drop tactile natif (Pointer Events) dans les deux sens (terrain ↔ banc)
-  let suppressClick = false;
+  // Drag-and-drop tactile complet : titulaire ↔ titulaire, titulaire ↔ banc, banc ↔ banc
   rootEl.querySelectorAll('[data-swap]').forEach((el) => {
     const fromIdx = Number(el.dataset.swap);
     const isBench = fromIdx >= 11;
@@ -663,8 +653,27 @@ export function bindSquadEvents(rootEl, ui, rerender) {
       const startX = e.clientX;
       const startY = e.clientY;
       let started = false;
+      let holdTimer = null;
       let ghost = null;
       let lastHover = null;
+
+      const startDrag = (cx, cy) => {
+        if (started) return;
+        started = true;
+        clearTimeout(holdTimer);
+        el.style.opacity = '0.45';
+        ghost = document.createElement('div');
+        ghost.textContent = el.dataset.label || 'Joueur';
+        ghost.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;padding:6px 10px;border-radius:8px;background:#eab308;color:#0f172a;font-size:11px;font-weight:900;box-shadow:0 8px 20px rgba(0,0,0,0.45);transform:translate(-50%,-120%);white-space:nowrap;';
+        ghost.style.left = `${cx}px`;
+        ghost.style.top = `${cy}px`;
+        document.body.appendChild(ghost);
+      };
+
+      // Sur le banc : un maintien de 180 ms attrape la carte (permet aussi de réordonner à l'horizontale)
+      if (isBench) {
+        holdTimer = setTimeout(() => startDrag(startX, startY), 180);
+      }
 
       const onMove = (ev) => {
         const dx = ev.clientX - startX;
@@ -672,18 +681,18 @@ export function bindSquadEvents(rootEl, ui, rerender) {
         const dist = Math.hypot(dx, dy);
 
         if (!started) {
-          // Sur le banc, un geste horizontal sert à scroller le bandeau
-          if (isBench && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-            cleanup();
-            return;
+          if (isBench) {
+            if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+              clearTimeout(holdTimer);
+              cleanup();
+              return;
+            }
+            if (Math.abs(dy) > 10) startDrag(ev.clientX, ev.clientY);
+            else return;
+          } else {
+            if (dist < 6) return;
+            startDrag(ev.clientX, ev.clientY);
           }
-          if (dist < 10) return;
-          started = true;
-          el.style.opacity = '0.45';
-          ghost = document.createElement('div');
-          ghost.textContent = el.dataset.label || 'Joueur';
-          ghost.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;padding:6px 10px;border-radius:8px;background:#eab308;color:#0f172a;font-size:11px;font-weight:900;box-shadow:0 8px 20px rgba(0,0,0,0.45);transform:translate(-50%,-120%);white-space:nowrap;';
-          document.body.appendChild(ghost);
         }
 
         if (ev.cancelable) ev.preventDefault();
@@ -702,6 +711,7 @@ export function bindSquadEvents(rootEl, ui, rerender) {
       };
 
       const cleanup = () => {
+        clearTimeout(holdTimer);
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
@@ -711,16 +721,14 @@ export function bindSquadEvents(rootEl, ui, rerender) {
       };
 
       const onUp = (ev) => {
+        const wasDragging = started;
         cleanup();
-        if (started) {
-          suppressClick = true;
-          setTimeout(() => { suppressClick = false; }, 120);
+        if (wasDragging) {
           const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-swap]');
           if (hit) {
             const toIdx = Number(hit.dataset.swap);
             if (!Number.isNaN(toIdx) && toIdx !== fromIdx) {
               swapSquadPlayers(fromIdx, toIdx);
-              ui.pickSwapIdx = null;
               rerender();
             }
           }
@@ -731,14 +739,6 @@ export function bindSquadEvents(rootEl, ui, rerender) {
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     });
-
-    el.onclick = () => {
-      if (suppressClick) return;
-      if (ui.pickSwapIdx === null) ui.pickSwapIdx = fromIdx;
-      else if (ui.pickSwapIdx === fromIdx) ui.pickSwapIdx = null;
-      else { swapSquadPlayers(ui.pickSwapIdx, fromIdx); ui.pickSwapIdx = null; }
-      rerender();
-    };
   });
 }
 
