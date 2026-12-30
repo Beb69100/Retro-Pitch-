@@ -1,502 +1,591 @@
-import { COUNTRIES, COUNTRY_ORDER, WEATHER_TYPES } from '../../data/countries.js';
-import { EURO_COMPS, getTableZone } from '../europe.js';
-import { getLeagueStats } from '../season.js';
+// Gestion de l'intersaison (vacances), promotions/relégations, vétusté infras, jeunes, offres & stats globales
+import { COUNTRIES, COUNTRY_ORDER, NAME_POOLS } from '../data/countries.js';
 import {
-  getActiveCareer,
-  getUserClub,
-  startSeason1FromIntro,
-  enterOffseason,
-  confirmNextSeason,
-  takeShootoutKick,
-  simulatePendingShootout,
-} from '../state.js';
-import { esc, fmtMoney, ovrClass, kitBadge } from './helpers.js';
+  rollWeather,
+  sortTable,
+  computeTeamOvr,
+  calcPlayerValue,
+  calcPlayerWage,
+  generatePlayerStats,
+  ensureClubInfraState,
+} from './generator.js';
+import { INFRA_DEFS } from './market.js';
+import { buildEuropeanCups, finalizeOtherEuroChampions, getEuroCompMeta } from './europe.js';
 
-function ensureTableUiState(career, ui) {
-  if (!ui.tableSubTab || !['LEAGUE', 'PLAYERS', 'BALLON'].includes(ui.tableSubTab)) {
-    ui.tableSubTab = 'LEAGUE';
-  }
-  if (!ui.tableCountry || !career.countries?.[ui.tableCountry]) {
-    ui.tableCountry = career.countryId;
-  }
-  if (ui.tableDiv !== 1 && ui.tableDiv !== 2) {
-    ui.tableDiv = career.div || 1;
-  }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+const CUP_STAGE_1 = '16es de finale';
+const CUP_TRIGGER_ROUNDS = [6, 12, 18, 24, 30];
+
+export function isSeasonOver(career) {
+  if (!career || career.phase !== 'SEASON') return false;
+  const total = career.roundFixtures?.length || 0;
+  return total > 0 && (career.roundIdx || 0) >= total;
 }
 
-function renderLeagueSelector(career, ui) {
-  const isMine = ui.tableCountry === career.countryId && ui.tableDiv === career.div;
-  return `
-    <div class="cr-panel" style="margin-bottom:6px;">
-      <div class="cr-kv" style="margin-bottom:6px;">
-        <label class="cr-lbl" style="margin:0;">Championnat affiché</label>
-        ${!isMine ? `<button class="cr-btn-ghost xs" id="crTableMyLeague">Mon championnat</button>` : `<span class="cr-badge gold">Actuel</span>`}
-      </div>
-      <div class="cr-pill-row" style="margin-bottom:6px;">
-        ${COUNTRY_ORDER.map((cid) => `
-          <button class="cr-pill ${ui.tableCountry === cid ? 'active' : ''}" data-tcid="${cid}">${COUNTRIES[cid].flag} ${cid}</button>
-        `).join('')}
-      </div>
-      <div class="cr-seg">
-        <button class="${ui.tableDiv === 1 ? 'active' : ''}" data-tdiv="1">Division 1</button>
-        <button class="${ui.tableDiv === 2 ? 'active' : ''}" data-tdiv="2">Division 2</button>
-      </div>
-    </div>
-  `;
+export function findClubLocation(career, clubId) {
+  for (const cid of Object.keys(career?.countries || {})) {
+    for (const div of [1, 2]) {
+      const lg = career.countries[cid]?.leagues?.[div];
+      if (lg?.clubIds?.includes(clubId)) return { countryId: cid, div };
+    }
+  }
+  return { countryId: career.countryId, div: career.div };
 }
 
-function computeBallonDor(career, userClubId) {
-  const list = [];
-  for (const club of Object.values(career.clubs || {})) {
-    for (const p of club.roster || []) {
-      const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0, 0, 0, 0, 0];
-      const mp = gs[0] || 0;
-      const goals = gs[1] || 0;
-      const assists = gs[2] || 0;
-      const ratSum = gs[6] || 0;
-      let avgRat = 0;
-      if (mp > 0 && ratSum > 0) {
-        avgRat = ratSum / mp;
-      } else if (mp > 0) {
-        avgRat = Math.min(9.5, 6.2 + (p.ovr - 70) * 0.03 + (goals * 0.45 + assists * 0.3) / Math.max(1, mp));
-      } else {
-        continue;
+export function buildSeasonFixtures(clubIds, countryId) {
+  const list = [...clubIds];
+  if (list.length % 2 === 1) list.push(null);
+  const n = list.length;
+  const halfRounds = n - 1;
+  const firstLeg = [];
+
+  for (let r = 0; r < halfRounds; r++) {
+    const pairs = [];
+    for (let i = 0; i < n / 2; i++) {
+      const a = list[i];
+      const b = list[n - 1 - i];
+      if (a && b) pairs.push(r % 2 === 0 ? [a, b] : [b, a]);
+    }
+    firstLeg.push(pairs);
+    const fixed = list[0];
+    const rest = list.slice(1);
+    rest.unshift(rest.pop());
+    list.splice(0, list.length, fixed, ...rest);
+  }
+
+  const allPairs = [
+    ...firstLeg,
+    ...firstLeg.map((pairs) => pairs.map(([h, a]) => [a, h])),
+  ];
+  const total = allPairs.length;
+  return allPairs.map((pairs, idx) => ({
+    round: idx + 1,
+    weather: rollWeather(countryId, idx, total),
+    pairs,
+  }));
+}
+
+function makeYouthPlayer(countryId, baseOvr, forcedPos = null) {
+  const positions = ['GK', 'DC', 'DG', 'DD', 'MDC', 'MC', 'MOC', 'AG', 'AD', 'BU'];
+  const pos = forcedPos || pick(positions);
+  const pool = NAME_POOLS[countryId] || NAME_POOLS.FRA || { first: ['Leo', 'Lucas', 'Alex'], last: ['Martin', 'Silva', 'Rossi'] };
+  const age = randInt(17, 19);
+  const ovr = clamp(baseOvr + randInt(-3, 3), 50, 76);
+  const pot = clamp(ovr + randInt(7, 18), ovr + 4, 92);
+  const st = generatePlayerStats(pos, ovr);
+  const val = calcPlayerValue(ovr, age, pot);
+  return {
+    id: `y_${Date.now()}_${Math.floor(Math.random() * 999999)}`,
+    n: `${pick(pool.first)} ${pick(pool.last)}`,
+    num: randInt(25, 49),
+    pos,
+    age,
+    ret: randInt(34, 39),
+    ovr,
+    pot,
+    st,
+    attrV: 2,
+    econV: 2,
+    val,
+    sal: calcPlayerWage(ovr),
+    con: 3,
+    fit: 100,
+    mor: 82,
+    inj: 0,
+    yc: 0,
+    sus: 0,
+    known: true,
+    sc: 100,
+    gs: [0, 0, 0, 0, 0, 0, 0],
+    youth: true,
+  };
+}
+
+function initFreshTable(clubIds) {
+  return clubIds.map((clubId) => ({ clubId, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 }));
+}
+
+function returnAllLoans(career) {
+  const clubs = Object.values(career.clubs || {});
+  for (const club of clubs) {
+    for (let i = club.roster.length - 1; i >= 0; i--) {
+      const p = club.roster[i];
+      if (p.onLoanFrom && career.clubs[p.onLoanFrom]) {
+        const homeClub = career.clubs[p.onLoanFrom];
+        delete p.onLoanFrom;
+        homeClub.roster.push(p);
+        club.roster.splice(i, 1);
       }
-      const divBonus = club.div === 1 ? 0.15 : 0;
-      const score = avgRat + divBonus;
-      list.push({
-        id: p.id,
-        name: p.n,
-        pos: p.pos,
-        ovr: p.ovr,
-        club: club.short,
-        clubId: club.id,
-        flag: COUNTRIES[club.country]?.flag || '',
-        mp,
-        goals,
-        assists,
-        avgRat,
-        score,
-        isMine: club.id === userClubId,
+    }
+  }
+}
+
+function recalcAllWages(career) {
+  for (const club of Object.values(career.clubs || {})) {
+    club.weeklyWageTotal = club.roster.reduce((s, p) => s + (p.sal || 0), 0);
+  }
+}
+
+function initNationalCupForSeason(career) {
+  const c = career.countries?.[career.countryId];
+  if (!c) return { active: false, roundName: '', opponentId: null, isHome: true, eliminated: false, won: false, stage: 0 };
+  const pool = [...c.leagues[1].clubIds, ...c.leagues[2].clubIds].filter((id) => id !== career.userClubId);
+  const opp = pick(pool);
+  return {
+    active: true,
+    stage: 1,
+    roundName: CUP_STAGE_1,
+    opponentId: opp,
+    isHome: Math.random() < 0.5,
+    triggerRounds: [...CUP_TRIGGER_ROUNDS],
+    pendingMatch: false,
+    eliminated: false,
+    won: false,
+  };
+}
+
+function getLeaguePrizeMoney(div, rank) {
+  if (div === 1) {
+    if (rank === 1) return 12000000;
+    if (rank === 2) return 8500000;
+    if (rank <= 4) return 6000000;
+    if (rank <= 6) return 4000000;
+    if (rank <= 10) return 2500000;
+    return 1500000;
+  }
+  if (rank === 1) return 3500000;
+  if (rank === 2) return 2500000;
+  if (rank <= 6) return 1400000;
+  return 700000;
+}
+
+export function generateJobOffers(career) {
+  const rep = career.manager?.rep || 50;
+  const currentId = career.userClubId;
+  const all = Object.values(career.clubs || {}).filter((c) => c.id !== currentId);
+  const suitable = all.filter((c) => (c.rep || 55) <= rep + 12 && (c.rep || 55) >= Math.max(30, rep - 22));
+  const pool = suitable.length >= 3 ? suitable : all;
+  const offers = [];
+  const picked = new Set();
+
+  const foreign = pool.filter((c) => findClubLocation(career, c.id).countryId !== career.countryId);
+  if (foreign.length > 0) {
+    const fClub = foreign.sort((a, b) => Math.abs((b.rep || 50) - rep) - Math.abs((a.rep || 50) - rep))[Math.floor(Math.random() * Math.min(4, foreign.length))];
+    if (fClub) {
+      picked.add(fClub.id);
+      const loc = findClubLocation(career, fClub.id);
+      offers.push({
+        clubId: fClub.id,
+        name: fClub.name,
+        short: fClub.short,
+        countryId: loc.countryId,
+        div: loc.div,
+        rep: fClub.rep || 55,
+        budget: fClub.budget || 1000000,
+        ovr: computeTeamOvr(fClub),
+        shirt: fClub.homeKit?.shirt || '#1d4ed8',
+        num: fClub.homeKit?.num || '#ffffff',
       });
     }
   }
-  return list
-    .sort((a, b) => (b.score - a.score) || (b.goals - a.goals) || (b.ovr - a.ovr))
-    .slice(0, 20);
+
+  const shuffled = [...pool].sort(() => Math.random() - 0.5);
+  for (const c of shuffled) {
+    if (offers.length >= 3) break;
+    if (picked.has(c.id)) continue;
+    picked.add(c.id);
+    const loc = findClubLocation(career, c.id);
+    offers.push({
+      clubId: c.id,
+      name: c.name,
+      short: c.short,
+      countryId: loc.countryId,
+      div: loc.div,
+      rep: c.rep || 55,
+      budget: c.budget || 1000000,
+      ovr: computeTeamOvr(c),
+      shirt: c.homeKit?.shirt || '#1d4ed8',
+      num: c.homeKit?.num || '#ffffff',
+    });
+  }
+  return offers;
 }
 
-export function renderTableTab(career, club, _userLg, ui) {
-  ensureTableUiState(career, ui);
-  const selLg = career.countries?.[ui.tableCountry]?.leagues?.[ui.tableDiv];
-  let inner = '';
+export function prepareOffseason(career) {
+  if (!career) return null;
+  if (career.phase === 'OFFSEASON' && career.offseasonSummary) return career.offseasonSummary;
 
-  if (ui.tableSubTab === 'LEAGUE' && selLg) {
-    inner = `
-      ${renderLeagueSelector(career, ui)}
-      <div class="cr-meta" style="padding:0 2px 4px;">${COUNTRIES[ui.tableCountry]?.flag || ''} ${esc(selLg.name)} · touche un club pour voir sa compo</div>
-      <div class="cr-panel flush">
-        <div class="cr-trow head"><span>#</span><span>Club</span><span>J</span><span>DB</span><span>Pts</span></div>
-        ${selLg.table.map((r, idx) => {
-          const c = career.clubs[r.clubId];
-          const zone = getTableZone(ui.tableDiv, idx + 1, selLg.table.length);
-          const me = r.clubId === club.id;
-          return `
-            <div class="cr-trow ${me ? 'me' : ''} ${zone ? `z-${zone.toLowerCase()}` : ''}" data-club-id="${r.clubId}" style="cursor:pointer;">
-              <span class="cr-rk">${idx + 1}</span>
-              <span class="cr-tname">${esc(c?.name || r.clubId)}</span>
-              <span>${r.p}</span>
-              <span>${r.gf - r.ga >= 0 ? '+' : ''}${r.gf - r.ga}</span>
-              <strong>${r.pts}</strong>
-            </div>
-          `;
-        }).join('')}
-      </div>
-      <div class="cr-legend">
-        ${ui.tableDiv === 1
-          ? `<span><i class="dot ucl"></i>LDC</span><span><i class="dot uel"></i>EL</span><span><i class="dot uecl"></i>CONF</span><span><i class="dot rel"></i>Relég.</span>`
-          : `<span><i class="dot promo"></i>Montée D1</span>`}
-      </div>
-    `;
-  } else if (ui.tableSubTab === 'PLAYERS' && selLg) {
-    const ls = getLeagueStats(career, ui.tableCountry, ui.tableDiv);
-    inner = `
-      ${renderLeagueSelector(career, ui)}
-      <div class="cr-panel">
-        <label class="cr-lbl">Meilleurs buteurs · ${COUNTRIES[ui.tableCountry]?.flag || ''} ${esc(selLg.name)}</label>
-        ${ls.topScorers.length
-          ? ls.topScorers.map((p, idx) => `
-              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
-                <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${esc(p.clubShort)}, ${p.apps}m)</small></span>
-                <strong>${p.goals} ⚽</strong>
-              </div>
-            `).join('')
-          : `<div class="cr-meta">Aucun but enregistré cette saison.</div>`}
-      </div>
+  const userClub = career.clubs[career.userClubId];
+  const userLg = career.countries[career.countryId]?.leagues?.[career.div];
+  if (!userClub || !userLg) return null;
 
-      <div class="cr-panel">
-        <label class="cr-lbl">Meilleurs passeurs · ${COUNTRIES[ui.tableCountry]?.flag || ''} ${esc(selLg.name)}</label>
-        ${ls.topAssists.length
-          ? ls.topAssists.map((p, idx) => `
-              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
-                <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${esc(p.clubShort)}, ${p.apps}m)</small></span>
-                <strong>${p.assists} PD</strong>
-              </div>
-            `).join('')
-          : `<div class="cr-meta">Aucune passe décisive enregistrée cette saison.</div>`}
-      </div>
-    `;
+  sortTable(userLg.table);
+  const rankIdx = userLg.table.findIndex((r) => r.clubId === userClub.id);
+  const finalRank = rankIdx >= 0 ? rankIdx + 1 : userLg.table.length;
+  const userRow = rankIdx >= 0 ? userLg.table[rankIdx] : { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 };
+
+  finalizeOtherEuroChampions(career);
+  const endedEuroChamps = {};
+  if (career.europe?.champions) {
+    for (const k of ['UCL', 'UEL', 'UECL']) {
+      const cid = career.europe.champions[k];
+      if (cid && career.clubs[cid]) endedEuroChamps[k] = career.clubs[cid].name;
+    }
+  }
+
+  const prevDiv = career.div;
+  if (finalRank === 1) {
+    if (!Array.isArray(career.manager.trophies)) career.manager.trophies = [];
+    career.manager.trophies.push(`${userLg.name} (S${career.season})`);
+    career.manager.rep = Math.min(99, Math.round(((career.manager.rep || 50) + (prevDiv === 1 ? 6 : 3)) * 10) / 10);
+  }
+
+  const prizeMoney = getLeaguePrizeMoney(prevDiv, finalRank);
+  userClub.budget = Math.round((userClub.budget || 0) + prizeMoney);
+
+  const europeNext = buildEuropeanCups(career);
+  europeNext.season = (career.season || 1) + 1;
+
+  const leagueChampions = {};
+  let userMoved = '';
+  for (const cid of Object.keys(career.countries)) {
+    const cObj = career.countries[cid];
+    const d1 = cObj.leagues[1];
+    const d2 = cObj.leagues[2];
+    sortTable(d1.table);
+    sortTable(d2.table);
+
+    if (d1.table[0]?.clubId && career.clubs[d1.table[0].clubId]) {
+      leagueChampions[cid] = career.clubs[d1.table[0].clubId].name;
+    }
+
+    if (d1.clubIds.length >= 4 && d2.clubIds.length >= 4) {
+      const relegatedIds = d1.table.slice(-2).map((r) => r.clubId);
+      const promotedIds = d2.table.slice(0, 2).map((r) => r.clubId);
+
+      d1.clubIds = [...d1.clubIds.filter((id) => !relegatedIds.includes(id)), ...promotedIds];
+      d2.clubIds = [...d2.clubIds.filter((id) => !promotedIds.includes(id)), ...relegatedIds];
+
+      relegatedIds.forEach((id) => {
+        if (career.clubs[id]) career.clubs[id].div = 2;
+        if (id === userClub.id) { career.div = 2; userMoved = 'RELEGATED'; }
+      });
+      promotedIds.forEach((id) => {
+        if (career.clubs[id]) career.clubs[id].div = 1;
+        if (id === userClub.id) { career.div = 1; userMoved = 'PROMOTED'; }
+      });
+    }
+
+    d1.table = initFreshTable(d1.clubIds);
+    d2.table = initFreshTable(d2.clubIds);
+  }
+
+  returnAllLoans(career);
+
+  ensureClubInfraState(userClub);
+  const infraAlerts = [];
+  for (const d of INFRA_DEFS) {
+    const lvl = userClub.infra[d.key] || 1;
+    const [minW, maxW] = d.wearRange || [12, 20];
+    const lvlExtra = Math.max(0, lvl - 2) * 3;
+    const loss = randInt(minW, maxW) + lvlExtra;
+    const nextCond = Math.max(lvl <= 1 ? 50 : 0, (userClub.infraCond[d.key] ?? 100) - loss);
+    if (lvl >= 2 && nextCond <= 0) {
+      userClub.infra[d.key] = lvl - 1;
+      userClub.infraCond[d.key] = 75;
+      if (d.key === 'stadium') {
+        userClub.stadiumCap = Math.max(6000, (userClub.stadiumCap || 12000) - 6000);
+      }
+      infraAlerts.push(`${d.label} vétuste : rétrogradé Niv. ${lvl} → ${lvl - 1}`);
+    } else {
+      userClub.infraCond[d.key] = nextCond;
+      if (nextCond <= 35 && lvl >= 2) {
+        infraAlerts.push(`${d.label} dégradé (${nextCond}%) : rénovation conseillée`);
+      }
+    }
+  }
+
+  const retiredNames = [];
+  const youthPromoted = [];
+  const progressedNames = [];
+  const expiringContracts = [];
+  const userLoc = findClubLocation(career, userClub.id);
+
+  for (const club of Object.values(career.clubs)) {
+    const isUser = club.id === userClub.id;
+    const nextRoster = [];
+    for (const p of club.roster) {
+      p.age = (p.age || 24) + 1;
+      p.gs = [0, 0, 0, 0, 0, 0, 0];
+      p.fit = 100;
+      p.inj = 0;
+      p.sus = 0;
+      p.yc = 0;
+      if (!p.onLoanFrom && typeof p.con === 'number' && p.con > 0) {
+        p.con -= 1;
+      }
+
+      const oldOvr = p.ovr;
+      if (p.age <= 22 && p.ovr < (p.pot || p.ovr)) {
+        const gain = Math.random() < 0.35 ? 2 : 1;
+        p.ovr = Math.min(p.pot || 90, p.ovr + gain);
+      } else if (p.age <= 26 && p.ovr < (p.pot || p.ovr) && Math.random() < 0.55) {
+        p.ovr += 1;
+      } else if (p.age >= 31 && Math.random() < 0.55) {
+        p.ovr = Math.max(48, p.ovr - 1);
+      }
+      if (p.ovr !== oldOvr && Array.isArray(p.st)) {
+        const d = p.ovr - oldOvr;
+        if (p.pos === 'GK') p.st[4] = clamp(p.st[4] + d, 42, 98);
+        else {
+          for (let k = 0; k < 4; k++) p.st[k] = clamp(p.st[k] + d, 24, 98);
+        }
+        if (isUser && d > 0 && progressedNames.length < 5) {
+          progressedNames.push(`${p.n} (+${d} → ${p.ovr})`);
+        }
+      }
+
+      p.val = calcPlayerValue(p.ovr, p.age, p.pot || p.ovr);
+      p.sal = calcPlayerWage(p.ovr);
+      p.econV = 2;
+
+      if (p.age >= (p.ret || 36) && nextRoster.length + 1 >= 14) {
+        if (isUser) retiredNames.push(p.n);
+        continue;
+      }
+      if (isUser && !p.onLoanFrom && (p.con ?? 0) <= 1) {
+        expiringContracts.push(`${p.n} (${p.con === 0 ? 'expiré' : '1 an'})`);
+      }
+      nextRoster.push(p);
+    }
+    club.roster = nextRoster;
+
+    if (isUser) {
+      const yLvl = club.infra?.youth || 1;
+      const intakeCount = yLvl >= 4 ? 3 : 2;
+      const baseOvr = (club.div === 1 ? 61 : 56) + yLvl * 2;
+      for (let i = 0; i < intakeCount; i++) {
+        const yp = makeYouthPlayer(userLoc.countryId, baseOvr);
+        club.roster.push(yp);
+        youthPromoted.push(`${yp.n} (${yp.pos}, ${yp.ovr}, pot. ${yp.pot})`);
+      }
+    }
+
+    const loc = findClubLocation(career, club.id);
+    if (!club.roster.some((p) => p.pos === 'GK')) {
+      club.roster.push(makeYouthPlayer(loc.countryId, club.div === 1 ? 62 : 57, 'GK'));
+    }
+    while (club.roster.length < 16) {
+      club.roster.push(makeYouthPlayer(loc.countryId, club.div === 1 ? 60 : 55));
+    }
+  }
+  recalcAllWages(career);
+
+  if (!Array.isArray(career.seasonArchive)) career.seasonArchive = [];
+  career.seasonArchive.unshift({
+    season: career.season,
+    clubName: userClub.name,
+    leagueName: userLg.name,
+    div: prevDiv,
+    rank: finalRank,
+    pts: userRow.pts,
+    w: userRow.w,
+    d: userRow.d,
+    l: userRow.l,
+    gf: userRow.gf,
+    ga: userRow.ga,
+    moved: userMoved,
+    prizeMoney,
+    leagueChampions,
+    euroChampions: endedEuroChamps,
+  });
+  if (career.seasonArchive.length > 20) career.seasonArchive.pop();
+
+  career.manager.age = (career.manager.age || 38) + 1;
+  const managerRetired = career.manager.age >= (career.manager.retireAge || 70);
+
+  const jobOffers = generateJobOffers(career);
+  career.europe = europeNext;
+
+  const userEuroNext = europeNext.userComp ? getEuroCompMeta(europeNext.userComp) : null;
+  const summary = {
+    season: career.season,
+    clubName: userClub.name,
+    leagueName: userLg.name,
+    div: prevDiv,
+    newDiv: career.div,
+    rank: finalRank,
+    pts: userRow.pts,
+    w: userRow.w,
+    d: userRow.d,
+    l: userRow.l,
+    prizeMoney,
+    userMoved,
+    euroNextName: userEuroNext ? `${userEuroNext.icon} ${userEuroNext.name}` : null,
+    euroChampions: endedEuroChamps,
+    retiredNames,
+    youthPromoted,
+    progressedNames,
+    expiringContracts,
+    infraAlerts,
+    jobOffers,
+    managerRetired,
+  };
+
+  career.phase = 'OFFSEASON';
+  career.offseasonSummary = summary;
+  return summary;
+}
+
+export function startNextSeason(career, chosenClubId = null) {
+  if (!career) return null;
+
+  if (chosenClubId && chosenClubId !== career.userClubId && career.clubs[chosenClubId]) {
+    const loc = findClubLocation(career, chosenClubId);
+    career.userClubId = chosenClubId;
+    career.countryId = loc.countryId;
+    career.div = loc.div;
+  }
+
+  const targetLg = career.countries[career.countryId]?.leagues?.[career.div];
+  if (!targetLg) return null;
+
+  career.season = (career.season || 1) + 1;
+  career.phase = 'SEASON';
+  career.roundIdx = 0;
+  career.roundFixtures = buildSeasonFixtures(targetLg.clubIds, career.countryId);
+  career.totalRounds = career.roundFixtures.length;
+  career.pendingBreak = false;
+  career.scoutsUsedThisWeek = 0;
+  career.offseasonSummary = null;
+  career.lastMatchReport = null;
+
+  if (career.europe?.comps) {
+    let matchedComp = null;
+    for (const k of ['UCL', 'UEL', 'UECL']) {
+      if ((career.europe.comps[k] || []).includes(career.userClubId)) {
+        matchedComp = k;
+        break;
+      }
+    }
+    career.europe.userComp = matchedComp;
+    career.europe.active = Boolean(matchedComp);
+    career.europe.stage = matchedComp ? 1 : 0;
+    career.europe.roundName = matchedComp ? '8es de finale' : '';
+    career.europe.pendingMatch = false;
+    career.europe.eliminated = false;
+    career.europe.won = false;
+    if (matchedComp) {
+      const pool = (career.europe.comps[matchedComp] || []).filter((id) => id !== career.userClubId);
+      career.europe.opponentId = pick(pool) || null;
+      career.europe.isHome = Math.random() < 0.5;
+    } else {
+      career.europe.opponentId = null;
+    }
   } else {
-    const ballon = computeBallonDor(career, club.id);
-    const euro = career.europe;
-    inner = `
-      <div class="cr-panel accent-gold">
-        <label class="cr-lbl">🏅 Course au Ballon d'Or (note moyenne · Monde)</label>
-        ${ballon.length
-          ? ballon.map((p, idx) => `
-              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
-                <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">${p.flag} ${esc(p.club)} · ${p.goals}⚽ ${p.assists}PD</small></span>
-                <strong>${p.avgRat.toFixed(2)}</strong>
-              </div>
-            `).join('')
-          : `<div class="cr-meta">Joue quelques matchs pour lancer le classement du Ballon d'Or.</div>`}
-      </div>
-
-      <label class="cr-lbl" style="margin:6px 0 4px 2px;">Coupes d'Europe</label>
-      ${['UCL', 'UEL', 'UECL'].map((key) => {
-        const meta = EURO_COMPS[key];
-        const ids = euro?.comps?.[key] || [];
-        const isMine = euro?.userComp === key;
-        const champId = euro?.champions?.[key];
-        return `
-          <div class="cr-panel ${isMine ? 'accent-gold' : ''}">
-            <div class="cr-kv">
-              <strong>${meta.icon} ${meta.name}</strong>
-              ${isMine
-                ? `<span class="cr-badge gold">${euro.won ? 'Vainqueur !' : euro.eliminated ? 'Éliminé' : esc(euro.roundName)}</span>`
-                : `<span class="cr-badge">${ids.length} clubs</span>`}
-            </div>
-            ${champId && career.clubs[champId] ? `<div class="cr-meta" style="margin-top:4px;">Tenant : <b>${esc(career.clubs[champId].name)}</b></div>` : ''}
-          </div>
-        `;
-      }).join('')}
-    `;
+    career.europe = buildEuropeanCups(career);
   }
 
-  return `
-    <div class="cr-seg" style="margin-bottom:6px;">
-      <button class="${ui.tableSubTab === 'LEAGUE' ? 'active' : ''}" data-tsub="LEAGUE">Équipes</button>
-      <button class="${ui.tableSubTab === 'PLAYERS' ? 'active' : ''}" data-tsub="PLAYERS">Joueurs</button>
-      <button class="${ui.tableSubTab === 'BALLON' ? 'active' : ''}" data-tsub="BALLON">🏅 Ballon d'Or</button>
-    </div>
-    ${inner}
-  `;
+  career.cup = initNationalCupForSeason(career);
+  return career;
 }
 
-export function bindTableEvents(rootEl, ui, rerender) {
-  const career = getActiveCareer();
-  rootEl.querySelectorAll('[data-tsub]').forEach((b) => {
-    b.onclick = () => { ui.tableSubTab = b.dataset.tsub; rerender(); };
-  });
-  rootEl.querySelectorAll('[data-tcid]').forEach((b) => {
-    b.onclick = () => { ui.tableCountry = b.dataset.tcid; rerender(); };
-  });
-  rootEl.querySelectorAll('[data-tdiv]').forEach((b) => {
-    b.onclick = () => { ui.tableDiv = Number(b.dataset.tdiv); rerender(); };
-  });
-  rootEl.querySelector('#crTableMyLeague')?.addEventListener('click', () => {
-    if (!career) return;
-    ui.tableCountry = career.countryId;
-    ui.tableDiv = career.div;
-    rerender();
-  });
-  rootEl.querySelectorAll('[data-detail]').forEach((el) => {
-    el.onclick = () => {
-      ui.detailPlayerId = el.dataset.detail;
-      ui.detailNotice = '';
-      rerender();
-    };
-  });
-}
+export function getLeagueStats(career, countryId = null, div = null) {
+  if (!career) return { topScorers: [], topAssists: [] };
+  const cid = countryId || career.countryId;
+  const d = div || career.div;
+  const lg = career.countries?.[cid]?.leagues?.[d];
+  if (!lg?.clubIds?.length) return { topScorers: [], topAssists: [] };
 
-export function renderShootoutView(rootEl, { onGoReport, onGoHub, rerender }) {
-  const career = getActiveCareer();
-  const club = getUserClub();
-  const so = career?.pendingShootout;
-  if (!so || !club) {
-    if (career?.lastMatchReport) onGoReport();
-    else onGoHub();
-    return;
+  const scorers = [];
+  const assists = [];
+  for (const clubId of lg.clubIds) {
+    const club = career.clubs?.[clubId];
+    if (!club?.roster) continue;
+    for (const p of club.roster) {
+      const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0];
+      const apps = gs[0] || 0;
+      const g = gs[1] || 0;
+      const a = gs[2] || 0;
+      const base = {
+        id: p.id,
+        name: p.n,
+        pos: p.pos,
+        club: club.name,
+        clubShort: club.short,
+        clubId: club.id,
+        apps,
+        isMine: club.id === career.userClubId,
+      };
+      if (g > 0) scorers.push({ ...base, goals: g });
+      if (a > 0) assists.push({ ...base, assists: a });
+    }
   }
-
-  const isShoot = so.phase === 'SHOOT';
-  const compLabel = so.comp === 'EURO' ? 'Coupe d\'Europe' : 'Coupe Nationale';
-  const myLog = (so.log || []).filter((x) => x.side === 'MY');
-  const oppLog = (so.log || []).filter((x) => x.side === 'OPP');
-
-  rootEl.innerHTML = `
-    <div class="cr-head">
-      <div>
-        <h2>Tirs au but</h2>
-        <div class="cr-head-sub">${compLabel} · ${esc(club.name)} vs ${esc(so.oppName)}</div>
-      </div>
-      <span class="cr-badge gold">${isShoot ? '⚽ TON TIR' : '🧤 TON ARRÊT'}</span>
-    </div>
-    <div class="cr-scroll">
-      <div class="cr-match-hero report">
-        <div class="cr-hero-top">
-          <span class="cr-badge ${isShoot ? 'win' : 'draw'}">${isShoot ? 'Choisis où frapper' : 'Choisis où plonger'}</span>
-        </div>
-        <div class="cr-versus">
-          <div class="cr-team-col">
-            <span class="cr-team-name">${esc(club.short)}</span>
-            <div class="cr-so-log">${myLog.map((x) => `<span class="${x.scored ? 'ok' : 'ko'}">${x.label}</span>`).join('') || '<span class="cr-meta">—</span>'}</div>
-          </div>
-          <div class="cr-score-box">${so.myScore} - ${so.oppScore}</div>
-          <div class="cr-team-col">
-            <span class="cr-team-name">${esc(so.oppName)}</span>
-            <div class="cr-so-log">${oppLog.map((x) => `<span class="${x.scored ? 'ok' : 'ko'}">${x.label}</span>`).join('') || '<span class="cr-meta">—</span>'}</div>
-          </div>
-        </div>
-        <div class="cr-hero-note">${esc(so.lastResult || 'Choisis une direction !')}</div>
-        <div class="cr-so-dirs">
-          <button class="cr-btn-primary" data-pendir="L">← Gauche</button>
-          <button class="cr-btn-primary" data-pendir="C">↑ Centre</button>
-          <button class="cr-btn-primary" data-pendir="R">Droite →</button>
-        </div>
-      </div>
-      <div class="cr-panel">
-        <div class="cr-kv"><span>Tirs effectués</span><strong>${so.myKicks} — ${so.oppKicks}</strong></div>
-        <div class="cr-kv"><span>Ton tireur / Gardien adverse</span><span>${so.myAttOvr} / ${so.oppGkOvr}</span></div>
-        <div class="cr-kv"><span>Ton gardien / Tireur adverse</span><span>${so.myGkOvr} / ${so.oppAttOvr}</span></div>
-      </div>
-    </div>
-    <div class="cr-footer-cta">
-      <button class="cr-btn-ghost full" id="crSimShootoutBtn">Simuler la fin de la séance</button>
-    </div>
-  `;
-
-  rootEl.querySelectorAll('[data-pendir]').forEach((b) => {
-    b.onclick = async () => {
-      await takeShootoutKick(b.dataset.pendir);
-      if (!getActiveCareer()?.pendingShootout) onGoReport();
-      else rerender();
-    };
-  });
-  rootEl.querySelector('#crSimShootoutBtn')?.addEventListener('click', async () => {
-    await simulatePendingShootout();
-    onGoReport();
-  });
+  scorers.sort((a, b) => b.goals - a.goals || a.apps - b.apps);
+  assists.sort((a, b) => b.assists - a.assists || a.apps - b.apps);
+  return {
+    topScorers: scorers.slice(0, 10),
+    topAssists: assists.slice(0, 10),
+  };
 }
 
-export function renderReportView(rootEl, { onGoHub, onGoShootout, onGoOffseason }) {
-  const career = getActiveCareer();
-  const r = career?.lastMatchReport;
-  if (!r) { onGoHub(); return; }
-  const wx = WEATHER_TYPES[r.weather] || WEATHER_TYPES.CLEAR;
-  const compTxt = r.comp === 'EURO' ? 'Coupe d\'Europe' : r.comp === 'CUP' ? 'Coupe Nationale' : `Journée ${r.round}`;
-  const hasShootout = Boolean(career?.pendingShootout);
-  const outBadge = hasShootout ? 'gold' : r.outcome === 'W' ? 'win' : r.outcome === 'L' ? 'loss' : 'draw';
-  const outLabel = hasShootout ? 'TIRS AU BUT' : r.outcome === 'W' ? 'VICTOIRE' : r.outcome === 'L' ? 'DÉFAITE' : 'NUL';
+export function getGlobalStats(career) {
+  if (!career) return null;
+  const archive = Array.isArray(career.seasonArchive) ? career.seasonArchive : [];
+  const totalW = archive.reduce((s, a) => s + (a.w || 0), 0);
+  const totalD = archive.reduce((s, a) => s + (a.d || 0), 0);
+  const totalL = archive.reduce((s, a) => s + (a.l || 0), 0);
+  const totalGF = archive.reduce((s, a) => s + (a.gf || 0), 0);
 
-  rootEl.innerHTML = `
-    <div class="cr-head">
-      <div>
-        <h2>${compTxt}</h2>
-        <div class="cr-head-sub">${r.simulated ? 'Match simulé' : 'Match joué'} · Saison ${r.season}</div>
-      </div>
-      <span class="cr-badge">${wx.icon} ${wx.label}</span>
-    </div>
-    <div class="cr-scroll">
-      <div class="cr-match-hero report">
-        <div class="cr-hero-top">
-          <span class="cr-badge ${outBadge}">${outLabel}</span>
-        </div>
-        <div class="cr-versus">
-          <div class="cr-team-col">
-            <span class="cr-kit lg" style="background:${r.homeShirt || '#1d4ed8'};color:${r.homeNum || '#fff'};">${esc(r.homeShort || 'DOM')}</span>
-            <span class="cr-team-name">${esc(r.homeName)}</span>
-          </div>
-          <div class="cr-score-box">${r.hg} - ${r.ag}</div>
-          <div class="cr-team-col">
-            <span class="cr-kit lg" style="background:${r.awayShirt || '#b91c1c'};color:${r.awayNum || '#fff'};">${esc(r.awayShort || 'EXT')}</span>
-            <span class="cr-team-name">${esc(r.awayName)}</span>
-          </div>
-        </div>
-        ${r.penScore ? `<div class="cr-meta" style="margin-bottom:4px;">Tirs au but : <b>${esc(r.penScore)}</b></div>` : ''}
-        ${r.cupNote ? `<div class="cr-hero-note">${esc(r.cupNote)}</div>` : ''}
-        <div class="cr-scorers">
-          ${r.scorers?.length
-            ? r.scorers.map((s) => `<span>⚽ ${s.min}' ${esc(s.name)}${s.assist ? ` <small class="cr-meta">(${esc(s.assist)})</small>` : ''}</span>`).join('')
-            : '<span>Aucun but inscrit</span>'}
-        </div>
-      </div>
+  const topPlayers = [];
+  const topScorers = [];
+  const topAssists = [];
+  for (const club of Object.values(career.clubs || {})) {
+    for (const p of club.roster || []) {
+      const isMine = club.id === career.userClubId;
+      const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0];
+      const apps = gs[0] || 0;
+      topPlayers.push({ id: p.id, name: p.n, ovr: p.ovr, pos: p.pos, age: p.age, club: club.name, isMine });
+      if (gs[1] > 0) {
+        topScorers.push({ id: p.id, name: p.n, goals: gs[1], apps, club: club.name, isMine });
+      }
+      if (gs[2] > 0) {
+        topAssists.push({ id: p.id, name: p.n, assists: gs[2], apps, club: club.name, isMine });
+      }
+    }
+  }
+  topPlayers.sort((a, b) => b.ovr - a.ovr);
+  topScorers.sort((a, b) => b.goals - a.goals || a.apps - b.apps);
+  topAssists.sort((a, b) => b.assists - a.assists || a.apps - b.apps);
 
-      ${r.traitNotes?.length ? `
-        <div class="cr-panel accent-gold">
-          <label class="cr-lbl">Traits décisifs</label>
-          <div class="cr-note-list">${r.traitNotes.map((t) => `<div>${esc(t)}</div>`).join('')}</div>
-        </div>
-      ` : ''}
-
-      ${r.finance ? `
-        <div class="cr-panel">
-          <label class="cr-lbl">Bilan financier hebdo</label>
-          <div class="cr-kv"><span>Droits TV</span><span class="pos">+${fmtMoney(r.finance.tv)}</span></div>
-          ${r.finance.merch ? `<div class="cr-kv"><span>Merchandising</span><span class="pos">+${fmtMoney(r.finance.merch)}</span></div>` : ''}
-          <div class="cr-kv"><span>Billetterie</span><span class="pos">+${fmtMoney(r.finance.tickets)}</span></div>
-          <div class="cr-kv"><span>Masse salariale (${r.finance.playerCount || '—'} joueurs)</span><span class="neg">-${fmtMoney(r.finance.wages)}</span></div>
-          ${r.finance.staffWages ? `<div class="cr-kv"><span>Salaires staff</span><span class="neg">-${fmtMoney(r.finance.staffWages)}</span></div>` : ''}
-          <div class="cr-kv"><span>Entretien infras</span><span class="neg">-${fmtMoney(r.finance.upkeep)}</span></div>
-          <div class="cr-kv total"><span>Solde net</span><span class="${r.finance.net >= 0 ? 'pos' : 'neg'}">${r.finance.net >= 0 ? '+' : ''}${fmtMoney(r.finance.net)}</span></div>
-        </div>
-      ` : ''}
-
-      ${r.trainingNotes?.length ? `
-        <div class="cr-panel accent-green">
-          <label class="cr-lbl">Progression entraînement</label>
-          <div class="cr-note-list">${r.trainingNotes.map((t) => `<div>▲ ${esc(t)}</div>`).join('')}</div>
-        </div>
-      ` : ''}
-
-      ${r.injuries?.length ? `
-        <div class="cr-panel accent-red">
-          <label class="cr-lbl">Infirmerie</label>
-          <div class="cr-note-list">${r.injuries.map((x) => `<div>🚑 ${esc(x.name)} (${x.weeks} sem.)</div>`).join('')}</div>
-        </div>
-      ` : ''}
-
-      ${r.cards?.length ? `
-        <div class="cr-panel accent-gold">
-          <label class="cr-lbl">Discipline</label>
-          <div class="cr-note-list">${r.cards.map((x) => `<div>${x.type === 'R' ? '🟥' : '🟨'} ${esc(x.name)}</div>`).join('')}</div>
-        </div>
-      ` : ''}
-
-      ${r.otherResults?.length ? `
-        <div class="cr-panel">
-          <label class="cr-lbl">Autres scores de la journée</label>
-          <div class="cr-mini-scores">
-            ${r.otherResults.slice(0, 8).map((o) => `<span>${esc(o.homeShort)} <b>${o.hg}-${o.ag}</b> ${esc(o.awayShort)}</span>`).join('')}
-          </div>
-        </div>
-      ` : ''}
-    </div>
-
-    <div class="cr-footer-cta">
-      ${hasShootout
-        ? `<button class="cr-btn-gold full" id="crGoShootoutBtn">⚽ Jouer les tirs au but</button>`
-        : r.finishedIntro
-          ? `<button class="cr-btn-primary full" id="crGoS1Btn">🏆 Démarrer la Saison 1</button>`
-          : r.seasonFinished
-            ? `<button class="cr-btn-gold full" id="crGoOffseasonBtn">🌴 Bilan de saison & Intersaison</button>`
-            : `<button class="cr-btn-primary full" id="crContBtn">Continuer</button>`}
-    </div>
-  `;
-
-  rootEl.querySelector('#crGoShootoutBtn')?.addEventListener('click', onGoShootout);
-  rootEl.querySelector('#crContBtn')?.addEventListener('click', onGoHub);
-  rootEl.querySelector('#crGoS1Btn')?.addEventListener('click', async () => { await startSeason1FromIntro(); onGoHub(); });
-  rootEl.querySelector('#crGoOffseasonBtn')?.addEventListener('click', async () => { await enterOffseason(); onGoOffseason(); });
-}
-
-export function renderOffseasonView(rootEl, { onGoHub, onGoSlots }) {
-  const career = getActiveCareer();
-  const s = career?.offseasonSummary;
-  if (!s) { onGoHub(); return; }
-  const movedTxt = s.userMoved === 'PROMOTED'
-    ? '⬆️ PROMOTION EN D1 !'
-    : s.userMoved === 'RELEGATED'
-      ? '⬇️ Relégation en D2'
-      : `Maintien en D${s.newDiv}`;
-
-  rootEl.innerHTML = `
-    <div class="cr-head">
-      <div>
-        <h2>Intersaison · S${s.season}</h2>
-        <div class="cr-head-sub">Vacances, bilan & offres de clubs</div>
-      </div>
-      <span class="cr-badge gold">🌴</span>
-    </div>
-    <div class="cr-scroll">
-      <div class="cr-match-hero report">
-        <div class="cr-hero-top">
-          <span class="cr-badge ${s.userMoved === 'PROMOTED' ? 'win' : s.userMoved === 'RELEGATED' ? 'loss' : 'gold'}">${movedTxt}</span>
-        </div>
-        <div style="font-size:26px;font-weight:900;color:var(--cr-gold);margin:4px 0;">${s.rank}e · ${s.pts} pts</div>
-        <div class="cr-meta">${esc(s.clubName)} — ${esc(s.leagueName)} (${s.w}V · ${s.d}N · ${s.l}D)</div>
-        <div class="cr-hero-note">Prime de classement : +${fmtMoney(s.prizeMoney)}${s.euroNextName ? ` · Qualifié : ${esc(s.euroNextName)}` : ''}</div>
-      </div>
-
-      ${s.managerRetired ? `
-        <div class="cr-panel accent-gold">
-          <label class="cr-lbl">Retraite du coach</label>
-          <div class="cr-meta">Tu as atteint ton âge de retraite (${career.manager.age} ans). Tu peux repartir sur un nouveau slot ou continuer une dernière saison.</div>
-        </div>
-      ` : ''}
-
-      <div class="cr-panel">
-        <label class="cr-lbl">Mouvements d'effectif</label>
-        <div class="cr-kv"><span>Jeunes promus</span><span>${s.youthPromoted?.length || 0}</span></div>
-        ${s.youthPromoted?.length ? `<div class="cr-note-list">${s.youthPromoted.map((y) => `<div>🌱 ${esc(y)}</div>`).join('')}</div>` : ''}
-        ${s.progressedNames?.length ? `<div class="cr-note-list" style="margin-top:6px;">${s.progressedNames.map((y) => `<div>▲ ${esc(y)}</div>`).join('')}</div>` : ''}
-        ${s.retiredNames?.length ? `<div class="cr-note-list" style="margin-top:6px;">${s.retiredNames.map((y) => `<div>🏁 Retraite : ${esc(y)}</div>`).join('')}</div>` : ''}
-      </div>
-
-      ${s.infraAlerts?.length ? `
-        <div class="cr-panel accent-red">
-          <label class="cr-lbl">État des infrastructures</label>
-          <div class="cr-note-list">${s.infraAlerts.map((a) => `<div>🏚️ ${esc(a)}</div>`).join('')}</div>
-        </div>
-      ` : ''}
-
-      ${s.expiringContracts?.length ? `
-        <div class="cr-panel accent-gold">
-          <label class="cr-lbl">Contrats à prolonger</label>
-          <div class="cr-note-list">${s.expiringContracts.map((c) => `<div>📝 ${esc(c)}</div>`).join('')}</div>
-          <div class="cr-meta" style="margin-top:4px;">Ouvre l'onglet <b>Équipe → Contrats</b> pour prolonger.</div>
-        </div>
-      ` : ''}
-
-      ${s.euroChampions && Object.keys(s.euroChampions).length ? `
-        <div class="cr-panel">
-          <label class="cr-lbl">Champions d'Europe S${s.season}</label>
-          ${Object.entries(s.euroChampions).map(([k, name]) => `
-            <div class="cr-kv"><span>${EURO_COMPS[k]?.icon || '🏆'} ${EURO_COMPS[k]?.name || k}</span><strong>${esc(name)}</strong></div>
-          `).join('')}
-        </div>
-      ` : ''}
-
-      <label class="cr-lbl" style="margin:4px 0 6px 2px;">Offres pour la Saison ${s.season + 1}</label>
-      <div class="cr-stack">
-        ${(s.jobOffers || []).map((o) => `
-          <div class="cr-card">
-            ${kitBadge(o)}
-            <div class="cr-grow">
-              <strong>${esc(o.name)}</strong>
-              <span class="cr-meta">${COUNTRIES[o.countryId]?.flag || ''} D${o.div} · OVR ${o.ovr} · Budget ${fmtMoney(o.budget)}</span>
-            </div>
-            <button class="cr-btn-ghost sm" data-accept="${o.clubId}">Signer</button>
-          </div>
-        `).join('')}
-      </div>
-    </div>
-
-    <div class="cr-footer-cta cr-row-2">
-      <button class="cr-btn-primary" id="crStayBtn">Rester à ${esc(s.clubName)}</button>
-      ${s.managerRetired ? `<button class="cr-btn-ghost" id="crRetireExitBtn">← Slots</button>` : ''}
-    </div>
-  `;
-
-  rootEl.querySelector('#crStayBtn')?.addEventListener('click', async () => {
-    await confirmNextSeason(null);
-    onGoHub();
-  });
-  rootEl.querySelectorAll('[data-accept]').forEach((b) => {
-    b.onclick = async () => {
-      await confirmNextSeason(b.dataset.accept);
-      onGoHub();
+  const leaguesSnapshot = COUNTRY_ORDER.filter((cid) => career.countries?.[cid]).map((cid) => {
+    const d1 = career.countries[cid].leagues[1];
+    sortTable(d1.table);
+    const leaderId = d1.table[0]?.clubId;
+    const leader = leaderId ? career.clubs[leaderId] : null;
+    return {
+      cid,
+      flag: COUNTRIES[cid]?.flag || '',
+      name: d1.name,
+      leaderName: leader?.name || '—',
+      leaderPts: d1.table[0]?.pts || 0,
     };
   });
-  rootEl.querySelector('#crRetireExitBtn')?.addEventListener('click', onGoSlots);
+
+  return {
+    seasonsPlayed: archive.length,
+    totalW,
+    totalD,
+    totalL,
+    totalGF,
+    trophies: career.manager?.trophies || [],
+    archive,
+    topPlayers: topPlayers.slice(0, 10),
+    topScorers: topScorers.slice(0, 10),
+    topAssists: topAssists.slice(0, 10),
+    leaguesSnapshot,
+  };
 }
