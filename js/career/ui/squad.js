@@ -13,6 +13,7 @@ import {
   getScoutsRemaining,
   getScoutedOvrDisplay,
   isTransferWindowOpen,
+  isPlayerRevealed,
   getLoanEligibility,
   getBaseLoanFee,
   getReleaseCompensation,
@@ -35,7 +36,7 @@ const TRAIN_CARDS = [
   { key: 'REST', icon: '🔋', label: 'Repos', desc: '+16% forme · +2% moral' },
 ];
 
-const PITCH_LAYOUTS = {
+export const PITCH_LAYOUTS = {
   '433': [
     ['GK', 50, 89], ['DG', 17, 73], ['DC', 38, 75], ['DC', 62, 75], ['DD', 83, 73],
     ['MC', 26, 51], ['MDC', 50, 57], ['MC', 74, 51],
@@ -81,59 +82,18 @@ function isSlotMatch(pos, slotLabel) {
   return false;
 }
 
-function findPlayerAnywhere(career, userClub, playerId) {
-  const mine = userClub?.roster?.find((x) => x.id === playerId);
-  if (mine) return { player: mine, club: userClub, isMine: true, isFree: false };
-
-  if (Array.isArray(career?.freeAgents)) {
-    const fa = career.freeAgents.find((x) => x.id === playerId);
-    if (fa) return { player: fa, club: null, isMine: false, isFree: true };
-  }
-
-  for (const c of Object.values(career?.clubs || {})) {
-    if (c.id === userClub?.id) continue;
-    const found = c.roster?.find((x) => x.id === playerId);
-    if (found) return { player: found, club: c, isMine: false, isFree: false };
-  }
-  return null;
-}
-
-function renderCompoSubTab(career, club, ui) {
+/**
+ * Rendu réutilisable du terrain (11 titulaires) + banc horizontal.
+ * Utilisé pour son propre club (avec swap / drag & drop) et pour l'inspection des autres clubs.
+ */
+export function renderPitchVisual(club, { editable = false, pickSwapIdx = null, userClub = null } = {}) {
   const layout = PITCH_LAYOUTS[club.form] || PITCH_LAYOUTS['433'];
   const xi = club.roster.slice(0, 11);
   const bench = club.roster.slice(11);
-  const pickedPlayer = ui.pickSwapIdx !== null ? club.roster[ui.pickSwapIdx] : null;
   const shirt = club.homeKit?.shirt || '#1d4ed8';
   const numCol = club.homeKit?.num || '#ffffff';
 
-  return `
-    <div class="cr-panel">
-      <div class="cr-kv" style="margin-bottom:4px;">
-        <label class="cr-lbl" style="margin:0;">Formation (${club.adaptLeft > 0 ? `rodage ${club.adaptLeft}m` : 'maîtrisée'})</label>
-        <span class="cr-badge gold">OVR XI : ${computeTeamOvr(club)}</span>
-      </div>
-      <div class="cr-pill-row">
-        ${FORMATIONS_LIST.map((f) => `<button class="cr-pill ${club.form === f.id ? 'active' : ''}" data-form="${f.id}">${f.label}</button>`).join('')}
-      </div>
-      <label class="cr-lbl" style="margin-top:8px;">Stratégie</label>
-      <div class="cr-pill-row">
-        ${STRATEGIES_LIST.map((s, idx) => `<button class="cr-pill ${club.stratIdx === idx ? 'active' : ''}" data-strat="${idx}">${s.label}</button>`).join('')}
-      </div>
-    </div>
-
-    ${pickedPlayer ? `
-      <div class="cr-sel-bar">
-        <div class="cr-sel-bar-info">
-          <strong>#${pickedPlayer.num} ${esc(pickedPlayer.n)} (${pickedPlayer.pos} · ${pickedPlayer.ovr})</strong>
-          <span>Touche un autre joueur (terrain ou banc) pour permuter</span>
-        </div>
-        <div class="cr-actions-inline">
-          <button class="cr-btn-ghost xs" data-detail="${pickedPlayer.id}">Fiche</button>
-          <button class="cr-btn-ghost xs" id="crCancelSwapBtn">✕</button>
-        </div>
-      </div>
-    ` : `<div class="cr-meta" style="padding:0 2px;">Touche 2 joueurs pour permuter · fais défiler le banc horizontalement.</div>`}
-
+  const pitchHtml = `
     <div class="cr-pitch">
       <div class="cr-pitch-line-mid"></div>
       <div class="cr-pitch-circle"></div>
@@ -152,21 +112,28 @@ function renderCompoSubTab(career, club, ui) {
         const flag = p.inj > 0 ? '🚑' : p.sus > 0 ? '🟥' : '';
         const mismatch = !isSlotMatch(p.pos, slotLabel);
         const roleTxt = mismatch ? `${slotLabel} (${p.pos})` : slotLabel;
+        const rev = editable || isPlayerRevealed(p);
+        const ovrTxt = rev ? `${p.ovr}` : getScoutedOvrDisplay(p, userClub || club);
+        const attrs = editable
+          ? `data-swap="${idx}" draggable="true"`
+          : `data-detail="${p.id}"`;
         return `
-          <button type="button" class="cr-node ${ui.pickSwapIdx === idx ? 'picked' : ''}" data-swap="${idx}" style="left:${leftPct}%;top:${topPct}%;">
+          <div class="cr-node ${editable && pickSwapIdx === idx ? 'picked' : ''}" ${attrs} style="left:${leftPct}%;top:${topPct}%;">
             <span class="cr-node-jersey" style="background:${bg};color:${fg};">
               ${p.num}
-              <span class="cr-node-ovr">${p.ovr}</span>
+              <span class="cr-node-ovr">${ovrTxt}</span>
               ${flag ? `<span class="cr-node-flag">${flag}</span>` : ''}
             </span>
-            <span class="cr-node-name">${esc(shortName)}</span>
+            <span class="cr-node-name" data-detail="${p.id}" title="Voir la fiche">${esc(shortName)}</span>
             <span class="cr-node-role ${mismatch ? 'warn' : ''}">${roleTxt}</span>
-            <span class="cr-node-fit"><i class="${fitCol}" style="width:${fit}%;"></i></span>
-          </button>
+            ${editable ? `<span class="cr-node-fit"><i class="${fitCol}" style="width:${fit}%;"></i></span>` : ''}
+          </div>
         `;
       }).join('')}
     </div>
+  `;
 
+  const benchHtml = `
     <div class="cr-sub-head">
       <span>Remplaçants (${bench.length}) — glisser →</span>
       <span>${club.roster.length} joueurs</span>
@@ -177,25 +144,84 @@ function renderCompoSubTab(career, club, ui) {
         const fit = p.fit ?? 100;
         const fitCol = fit >= 78 ? 'good' : fit >= 58 ? 'warn' : 'low';
         const shortName = p.n.split(' ').slice(-1)[0];
+        const rev = editable || isPlayerRevealed(p);
+        const ovrTxt = rev ? `${p.ovr}` : getScoutedOvrDisplay(p, userClub || club);
+        const attrs = editable
+          ? `data-swap="${idx}" draggable="true"`
+          : `data-detail="${p.id}"`;
         return `
-          <div class="cr-bench-card ${ui.pickSwapIdx === idx ? 'picked' : ''}" data-swap="${idx}">
+          <div class="cr-bench-card ${editable && pickSwapIdx === idx ? 'picked' : ''}" ${attrs}>
             <div class="cr-bench-top">
               <span class="cr-pos ${posGroup(p.pos)}" style="width:28px;font-size:9px;">${p.pos}</span>
-              <span class="cr-ovr-pill ${ovrClass(p.ovr)}" style="min-width:24px;font-size:10px;padding:2px 4px;">${p.ovr}</span>
+              <span class="cr-ovr-pill ${rev ? ovrClass(p.ovr) : 'fog'}" style="min-width:24px;font-size:10px;padding:2px 4px;">${ovrTxt}</span>
             </div>
-            <div class="cr-bench-name">#${p.num} ${esc(shortName)}</div>
-            <div class="cr-fit" style="width:100%;"><i class="${fitCol}" style="width:${fit}%;"></i></div>
-            <div class="cr-meta" style="font-size:9px;">${p.inj > 0 ? `🚑 ${p.inj}s` : p.sus > 0 ? '🟥 susp.' : `${fit}% · ${p.age}a`}</div>
+            <div class="cr-bench-name" data-detail="${p.id}" title="Voir la fiche">#${p.num} ${esc(shortName)}</div>
+            ${editable ? `<div class="cr-fit" style="width:100%;"><i class="${fitCol}" style="width:${fit}%;"></i></div>` : ''}
+            <div class="cr-meta" style="font-size:9px;">${p.inj > 0 ? `🚑 ${p.inj}s` : p.sus > 0 ? '🟥 susp.' : `${editable ? `${fit}% · ` : ''}${p.age}a`}</div>
           </div>
         `;
       }).join('')}
+    </div>
+  `;
+
+  return `${pitchHtml}${benchHtml}`;
+}
+
+function findPlayerAnywhere(career, userClub, playerId) {
+  const mine = userClub?.roster?.find((x) => x.id === playerId);
+  if (mine) return { player: mine, club: userClub, isMine: true, isFree: false };
+
+  if (Array.isArray(career?.freeAgents)) {
+    const fa = career.freeAgents.find((x) => x.id === playerId);
+    if (fa) return { player: fa, club: null, isMine: false, isFree: true };
+  }
+
+  for (const c of Object.values(career?.clubs || {})) {
+    if (c.id === userClub?.id) continue;
+    const found = c.roster?.find((x) => x.id === playerId);
+    if (found) return { player: found, club: c, isMine: false, isFree: false };
+  }
+  return null;
+}
+
+function renderCompoSubTab(career, club, ui) {
+  const pickedPlayer = ui.pickSwapIdx !== null ? club.roster[ui.pickSwapIdx] : null;
+
+  return `
+    ${pickedPlayer ? `
+      <div class="cr-sel-bar">
+        <div class="cr-sel-bar-info">
+          <strong>#${pickedPlayer.num} ${esc(pickedPlayer.n)} (${pickedPlayer.pos} · ${pickedPlayer.ovr})</strong>
+          <span>Touche un autre joueur pour permuter</span>
+        </div>
+        <div class="cr-actions-inline">
+          <button class="cr-btn-ghost xs" data-detail="${pickedPlayer.id}">Fiche</button>
+          <button class="cr-btn-ghost xs" id="crCancelSwapBtn">✕</button>
+        </div>
+      </div>
+    ` : `<div class="cr-meta" style="padding:0 2px;">Glisse-dépose (ou touche 2 joueurs) pour permuter · touche un <b>nom</b> pour ouvrir sa fiche.</div>`}
+
+    ${renderPitchVisual(club, { editable: true, pickSwapIdx: ui.pickSwapIdx, userClub: club })}
+
+    <div class="cr-panel" style="margin-top:4px;">
+      <div class="cr-kv" style="margin-bottom:4px;">
+        <label class="cr-lbl" style="margin:0;">Formation (${club.adaptLeft > 0 ? `rodage ${club.adaptLeft}m` : 'maîtrisée'})</label>
+        <span class="cr-badge gold">OVR XI : ${computeTeamOvr(club)}</span>
+      </div>
+      <div class="cr-pill-row">
+        ${FORMATIONS_LIST.map((f) => `<button class="cr-pill ${club.form === f.id ? 'active' : ''}" data-form="${f.id}">${f.label}</button>`).join('')}
+      </div>
+      <label class="cr-lbl" style="margin-top:8px;">Stratégie</label>
+      <div class="cr-pill-row">
+        ${STRATEGIES_LIST.map((s, idx) => `<button class="cr-pill ${club.stratIdx === idx ? 'active' : ''}" data-strat="${idx}">${s.label}</button>`).join('')}
+      </div>
     </div>
   `;
 }
 
 function renderRosterSubTab(career, club) {
   return `
-    <div class="cr-meta" style="padding:0 2px;">Gestion contrats, salaires & liste des transferts · ★ = focus · 🏷️ = à vendre</div>
+    <div class="cr-meta" style="padding:0 2px;">Touche un joueur pour sa fiche · ★ = focus · 🏷️ = sur liste des transferts</div>
     <div class="cr-stack">
       ${club.roster.map((p, idx) => {
         const isFocus = career.focusPlayerId === p.id;
@@ -300,7 +326,7 @@ function renderContractsSubTab(club) {
               <strong>#${p.num} ${esc(p.n)} <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span></strong>
               <span class="cr-meta">${fmtMoney(p.sal)}/sem · ${p.onLoanFrom ? 'En prêt' : `${con} an${con > 1 ? 's' : ''} restant${con > 1 ? 's' : ''}`}</span>
             </div>
-            ${low ? `<span class="cr-badge loss">À prolonger</span>` : `<button class="cr-btn-ghost xs" data-detail="${p.id}">Gérer</button>`}
+            ${low ? `<span class="cr-badge loss">À prolonger</span>` : `<span class="cr-badge">${con}a</span>`}
           </div>
         `;
       }).join('')}
@@ -456,7 +482,7 @@ export function renderPlayerModal(career, userClub, ui) {
               }).join('')}
             </div>
           ` : `
-            <div class="cr-fog-box">🔒 Attributs détaillés masqués. Envoie un recruteur observer <b>${esc(p.n)}</b>.</div>
+            <div class="cr-fog-box">🔒 Attributs détaillés masqués. Utilise un crédit d'observation pour révéler <b>${esc(p.n)}</b>.</div>
           `}
         </div>
 
@@ -525,9 +551,38 @@ export function bindSquadEvents(rootEl, ui, rerender) {
       rerender();
     };
   });
+
+  // Glisser-déposer (Drag & Drop) + clic classique pour permuter 2 joueurs
+  let dragFromIdx = null;
   rootEl.querySelectorAll('[data-swap]').forEach((el) => {
+    const idx = Number(el.dataset.swap);
+    el.ondragstart = (e) => {
+      dragFromIdx = idx;
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(idx));
+      }
+      el.classList.add('picked');
+    };
+    el.ondragend = () => {
+      dragFromIdx = null;
+      el.classList.remove('picked');
+    };
+    el.ondragover = (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    };
+    el.ondrop = (e) => {
+      e.preventDefault();
+      const from = dragFromIdx !== null ? dragFromIdx : Number(e.dataTransfer?.getData('text/plain'));
+      if (!Number.isNaN(from) && from !== idx) {
+        swapSquadPlayers(from, idx);
+        ui.pickSwapIdx = null;
+        rerender();
+      }
+      dragFromIdx = null;
+    };
     el.onclick = () => {
-      const idx = Number(el.dataset.swap);
       if (ui.pickSwapIdx === null) ui.pickSwapIdx = idx;
       else if (ui.pickSwapIdx === idx) ui.pickSwapIdx = null;
       else { swapSquadPlayers(ui.pickSwapIdx, idx); ui.pickSwapIdx = null; }
@@ -606,7 +661,7 @@ export function bindPlayerModalEvents(rootEl, career, ui, rerender) {
   rootEl.querySelectorAll('[data-mloan-open]').forEach((b) => {
     b.onclick = () => {
       ui.detailPlayerId = null; ui.detailNotice = ''; ui.inspectClubId = null;
-      ui.currentTab = 'MARKET'; ui.marketSubTab = 'SEARCH';
+      ui.currentTab = 'MARKET'; ui.marketSubTab = 'BUY';
       ui.loanNego = { playerId: b.dataset.mloanOpen, fromClubId: b.dataset.from, feeMult: 1.0, wageShare: 0.75, hasOption: false, optionMult: 1.2, counterTerms: null, notice: '' };
       rerender();
     };
