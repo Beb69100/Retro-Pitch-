@@ -6,6 +6,9 @@ import {
   upgradeInfra,
   renovateInfra,
   computeWeeklyFinance,
+  getScoutBankCap,
+  getScoutWeeklyGain,
+  getScoutsRemaining,
 } from '../market.js';
 import {
   COACH_ROLES,
@@ -15,22 +18,71 @@ import {
   getMaxPhysios,
   getMaxScouts,
   getCoachWage,
+  getStaffTrainCost,
+  trainCoach,
+  trainPhysio,
+  trainScout,
   ensureStaffMarket,
-  refreshStaffMarket,
   hireStaffCandidate,
   fireCoach,
   firePhysio,
   fireScout,
   getStaffEffects,
   getWeeklyStaffWage,
-  getExtraScoutObs,
 } from '../staff.js';
 import { esc, fmtMoney } from './helpers.js';
+
+function renderTransfersBySeason(transfers) {
+  if (!transfers.length) {
+    return `<div class="cr-meta">Aucun mouvement enregistré pour l'instant.</div>`;
+  }
+  const bySeason = new Map();
+  for (const t of transfers) {
+    const s = t.season || 1;
+    if (!bySeason.has(s)) bySeason.set(s, []);
+    bySeason.get(s).push(t);
+  }
+  const seasons = [...bySeason.keys()].sort((a, b) => b - a);
+  return seasons.map((s) => {
+    const list = bySeason.get(s);
+    let spent = 0;
+    let earned = 0;
+    for (const t of list) {
+      const amt = Number(t.amount || 0);
+      if (t.type === 'IN' || t.type === 'LOAN_IN') spent += Math.max(0, amt);
+      else if (t.type === 'OUT' || t.type === 'LOAN_OUT') {
+        if (amt >= 0) earned += amt;
+        else spent += Math.abs(amt); // indemnité de résiliation
+      }
+    }
+    const net = earned - spent;
+    return `
+      <div class="cr-panel" style="margin-top:6px;">
+        <div class="cr-kv" style="margin-bottom:4px;">
+          <label class="cr-lbl" style="margin:0;">Saison ${s} (${list.length} mouv.)</label>
+          <span class="cr-badge ${net >= 0 ? 'win' : 'loss'}">Solde ${net >= 0 ? '+' : ''}${fmtMoney(net)}</span>
+        </div>
+        <div class="cr-kv" style="font-size:11px;margin-bottom:6px;">
+          <span>Achats : <b class="neg">-${fmtMoney(spent)}</b></span>
+          <span>Ventes : <b class="pos">+${fmtMoney(earned)}</b></span>
+        </div>
+        <div class="cr-note-list">
+          ${list.map((t) => {
+            const icon = t.type === 'IN' ? '🟢' : t.type === 'OUT' ? '🔴' : t.type === 'LOAN_IN' ? '🔵' : '🟡';
+            const lbl = t.type === 'IN' ? 'Achat' : t.type === 'OUT' ? 'Vente' : t.type === 'LOAN_IN' ? 'Prêt (in)' : 'Prêt (out)';
+            return `<div>${icon} ${lbl} <b>${esc(t.playerName)}</b> (${t.pos} ${t.ovr}) · ${esc(t.otherClub)} · ${fmtMoney(Math.abs(t.amount || 0))}</div>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
 
 export function renderClubTab(career, club, fix, ui) {
   ensureClubStaff(club);
   if (!ui.clubSubTab) ui.clubSubTab = 'OVERVIEW';
   if (!ui.staffFilter) ui.staffFilter = 'ALL';
+  if (!ui.historySubTab) ui.historySubTab = 'CLUB';
 
   const fin = computeWeeklyFinance(career, Boolean(fix?.isHome));
   const staffWage = fin.staffWages ?? getWeeklyStaffWage(club);
@@ -41,6 +93,9 @@ export function renderClubTab(career, club, fix, ui) {
   const scouts = club.staff.scouts || [];
   const riskReductionPct = Math.round((1 - staffFx.injuryRiskMult) * 100);
   const expiringCount = club.roster.filter((p) => !p.onLoanFrom && (p.con ?? 2) <= 1).length;
+  const scoutBank = getScoutsRemaining(career);
+  const scoutCap = getScoutBankCap(club);
+  const scoutGain = getScoutWeeklyGain(club);
 
   let body = '';
 
@@ -62,6 +117,7 @@ export function renderClubTab(career, club, fix, ui) {
         <label class="cr-lbl">Infos du club & Palmarès</label>
         <div class="cr-kv"><span>Coach</span><strong>${esc(career.manager.name)} (${career.manager.age} ans)</strong></div>
         <div class="cr-kv"><span>Stade</span><strong>${(club.stadiumCap || 10000).toLocaleString('fr-FR')} places</strong></div>
+        <div class="cr-kv"><span>Banque observation</span><strong>👁️ ${scoutBank}/${scoutCap} (+${scoutGain}/sem.)</strong></div>
         <div class="cr-kv"><span>Contrats ≤ 1 an</span><strong class="${expiringCount > 0 ? 'neg' : ''}">${expiringCount} joueur(s)</strong></div>
         <div class="cr-kv"><span>Trophées</span><strong>${career.manager.trophies?.length || 0}</strong></div>
         ${career.manager.trophies?.length ? `<div class="cr-note-list" style="margin-top:6px;">${career.manager.trophies.map((t) => `<div>🏆 ${esc(t)}</div>`).join('')}</div>` : ''}
@@ -106,53 +162,70 @@ export function renderClubTab(career, club, fix, ui) {
 
     body = `
       <div class="cr-panel">
-        <label class="cr-lbl">Impact de ton staff</label>
+        <label class="cr-lbl">Impact du staff & Banque d'observation</label>
         <div class="cr-kv"><span>Coût staff / sem.</span><strong class="neg">-${fmtMoney(staffWage)}</strong></div>
         <div class="cr-kv"><span>Risque blessure / Récup. forme</span><strong class="pos">-${riskReductionPct}% · +${staffFx.extraFitRecovery}%</strong></div>
-        <div class="cr-kv"><span>Bonus observations mercato</span><strong class="pos">+${getExtraScoutObs(club)} / sem.</strong></div>
+        <div class="cr-kv"><span>Banque observation mercato</span><strong class="pos">👁️ ${scoutBank}/${scoutCap} (+${scoutGain}/sem.)</strong></div>
+        <div class="cr-meta" style="margin-top:4px;">Tes crédits s'accumulent automatiquement chaque semaine pour scanner des joueurs au mercato (note exacte, stats + plafonds et Trait).</div>
       </div>
 
-      <label class="cr-lbl" style="margin:4px 0 4px 2px;">Mon staff en poste</label>
+      <label class="cr-lbl" style="margin:4px 0 4px 2px;">Mon staff en poste (formations disponibles)</label>
       <div class="cr-stack">
         ${COACH_ROLES.map((r) => {
           const lvl = club.staff.coaches[r.key] || 0;
           const name = club.staff.coachNames?.[r.key] || '';
           const wage = lvl > 0 ? getCoachWage(r.key, lvl) : 0;
+          const trainCost = lvl > 0 ? getStaffTrainCost('COACH', r.key, lvl) : null;
           return `
             <div class="cr-card">
               <div class="cr-grow">
                 <strong>${esc(r.label)} ${lvl > 0 ? `<span class="cr-badge gold">N${lvl}/5</span>` : `<span class="cr-badge">Poste libre</span>`}</strong>
                 <span class="cr-meta">${lvl > 0 ? `${esc(name || 'Titulaire')} · ${fmtMoney(wage)}/sem` : esc(r.desc)}</span>
               </div>
-              ${lvl > 0 ? `<button class="cr-btn-danger xs" data-firecoach="${r.key}" title="Licencier">✕</button>` : ''}
+              <div class="cr-actions-inline">
+                ${trainCost ? `<button class="cr-btn-primary xs" data-traincoach="${r.key}" title="Payer une formation (+1 niv.)">🎓 ${fmtMoney(trainCost)}</button>` : ''}
+                ${lvl > 0 ? `<button class="cr-btn-danger xs" data-firecoach="${r.key}" title="Licencier">✕</button>` : ''}
+              </div>
             </div>
           `;
         }).join('')}
 
-        ${physios.map((p, idx) => `
-          <div class="cr-card">
-            <div class="cr-grow">
-              <strong>Kiné · ${esc(p.name)} <span class="cr-badge gold">N${p.lvl}/5</span></strong>
-              <span class="cr-meta">Place ${idx + 1}/${maxPhysios} · ${fmtMoney(PHYSIO_DEF.weeklyWages[p.lvl - 1] || 0)}/sem</span>
+        ${physios.map((p, idx) => {
+          const trainCost = getStaffTrainCost('PHYSIO', null, p.lvl);
+          return `
+            <div class="cr-card">
+              <div class="cr-grow">
+                <strong>Kiné · ${esc(p.name)} <span class="cr-badge gold">N${p.lvl}/5</span></strong>
+                <span class="cr-meta">Place ${idx + 1}/${maxPhysios} · ${fmtMoney(PHYSIO_DEF.weeklyWages[p.lvl - 1] || 0)}/sem</span>
+              </div>
+              <div class="cr-actions-inline">
+                ${trainCost ? `<button class="cr-btn-primary xs" data-trainphysio="${idx}" title="Payer une formation">🎓 ${fmtMoney(trainCost)}</button>` : ''}
+                <button class="cr-btn-danger xs" data-firephysio="${idx}">✕</button>
+              </div>
             </div>
-            <button class="cr-btn-danger xs" data-firephysio="${idx}">✕</button>
-          </div>
-        `).join('')}
+          `;
+        }).join('')}
 
-        ${scouts.map((s, idx) => `
-          <div class="cr-card">
-            <div class="cr-grow">
-              <strong>Recruteur · ${esc(s.name)} <span class="cr-badge gold">N${s.lvl}/5</span></strong>
-              <span class="cr-meta">Place ${idx + 1}/${maxScouts} · +${SCOUT_DEF.obsBonusByLvl[s.lvl - 1] || 1} obs/sem · ${fmtMoney(SCOUT_DEF.weeklyWages[s.lvl - 1] || 0)}/sem</span>
+        ${scouts.map((s, idx) => {
+          const trainCost = getStaffTrainCost('SCOUT', null, s.lvl);
+          return `
+            <div class="cr-card">
+              <div class="cr-grow">
+                <strong>Recruteur · ${esc(s.name)} <span class="cr-badge gold">N${s.lvl}/5</span></strong>
+                <span class="cr-meta">Place ${idx + 1}/${maxScouts} · +${SCOUT_DEF.obsBonusByLvl[s.lvl - 1] || 1} créd./sem · ${fmtMoney(SCOUT_DEF.weeklyWages[s.lvl - 1] || 0)}/sem</span>
+              </div>
+              <div class="cr-actions-inline">
+                ${trainCost ? `<button class="cr-btn-primary xs" data-trainscout="${idx}" title="Payer une formation">🎓 ${fmtMoney(trainCost)}</button>` : ''}
+                <button class="cr-btn-danger xs" data-firescout="${idx}">✕</button>
+              </div>
             </div>
-            <button class="cr-btn-danger xs" data-firescout="${idx}">✕</button>
-          </div>
-        `).join('')}
+          `;
+        }).join('')}
       </div>
 
       <div class="cr-kv" style="margin:10px 2px 4px;">
         <label class="cr-lbl" style="margin:0;">Candidats disponibles (${filteredMarket.length})</label>
-        <button class="cr-btn-ghost xs" id="crRefreshStaffBtn">↻ Actualiser</button>
+        <span class="cr-meta">Renouvelé tous les 4 matchs</span>
       </div>
       <div class="cr-pill-row" style="margin-bottom:6px;">
         ${[['ALL', 'Tous'], ['COACH', 'Préparateurs'], ['PHYSIO', `Kinés (${physios.length}/${maxPhysios})`], ['SCOUT', `Recruteurs (${scouts.length}/${maxScouts})`]].map(([k, lbl]) => `
@@ -168,39 +241,60 @@ export function renderClubTab(career, club, fix, ui) {
             </div>
             <button class="cr-btn-primary xs" data-hirecand="${c.id}">Recruter ${fmtMoney(c.cost)}</button>
           </div>
-        `).join('') : `<div class="cr-panel"><div class="cr-meta">Aucun candidat dans cette catégorie.</div></div>`}
+        `).join('') : `<div class="cr-panel"><div class="cr-meta">Aucun candidat dans cette catégorie pour le moment.</div></div>`}
       </div>
     `;
   } else {
     const archive = Array.isArray(career.seasonArchive) ? career.seasonArchive : [];
     const transfers = Array.isArray(career.clubTransfers) ? career.clubTransfers : [];
-    body = `
-      <div class="cr-panel">
-        <label class="cr-lbl">Historique des saisons (${archive.length})</label>
-        ${archive.length ? `
-          <div class="cr-stack" style="margin-top:4px;">
-            ${archive.map((a) => `
-              <div class="cr-kv" style="border-bottom:1px solid rgba(255,255,255,0.06);padding:5px 0;">
-                <span><b>S${a.season}</b> · ${esc(a.clubName)} (D${a.div})</span>
-                <span><b>${a.rank}e</b> · ${a.pts} pts · ${esc(a.euroPerf || '—')}</span>
-              </div>
-            `).join('')}
-          </div>
-        ` : `<div class="cr-meta">Termine ta première saison pour alimenter l'historique du club.</div>`}
-      </div>
+    const hSub = ui.historySubTab;
 
-      <div class="cr-panel">
-        <label class="cr-lbl">Historique des transferts (${transfers.length})</label>
-        ${transfers.length ? `
-          <div class="cr-note-list">
-            ${transfers.slice(0, 25).map((t) => {
-              const icon = t.type === 'IN' ? '🟢' : t.type === 'OUT' ? '🔴' : t.type === 'LOAN_IN' ? '🔵' : '🟡';
-              const lbl = t.type === 'IN' ? 'Achat' : t.type === 'OUT' ? 'Vente' : t.type === 'LOAN_IN' ? 'Prêt (in)' : 'Prêt (out)';
-              return `<div>${icon} <b>S${t.season}</b> · ${lbl} <b>${esc(t.playerName)}</b> (${t.pos} ${t.ovr}) · ${esc(t.otherClub)} · ${fmtMoney(Math.abs(t.amount || 0))}</div>`;
-            }).join('')}
-          </div>
-        ` : `<div class="cr-meta">Aucun mouvement enregistré pour l'instant.</div>`}
+    body = `
+      <div class="cr-seg" style="margin-bottom:6px;">
+        <button class="${hSub === 'CLUB' ? 'active' : ''}" data-histsub="CLUB">Club</button>
+        <button class="${hSub === 'COACH' ? 'active' : ''}" data-histsub="COACH">Coach</button>
+        <button class="${hSub === 'TRANSFERS' ? 'active' : ''}" data-histsub="TRANSFERS">Transferts</button>
       </div>
+      ${hSub === 'CLUB' ? `
+        <div class="cr-panel">
+          <label class="cr-lbl">Saisons de ${esc(club.name)} (${archive.filter((a) => a.clubName === club.name).length})</label>
+          ${archive.length ? `
+            <div class="cr-stack" style="margin-top:4px;">
+              ${archive.map((a) => `
+                <div class="cr-kv" style="border-bottom:1px solid rgba(255,255,255,0.06);padding:5px 0;">
+                  <span><b>S${a.season}</b> · ${esc(a.clubName)} (D${a.div})</span>
+                  <span><b>${a.rank}e</b> (${a.pts} pts) · ${esc(a.euroPerf || '—')}</span>
+                </div>
+              `).join('')}
+            </div>
+          ` : `<div class="cr-meta">Termine ta première saison pour alimenter l'historique.</div>`}
+        </div>
+      ` : hSub === 'COACH' ? `
+        <div class="cr-panel accent-gold">
+          <label class="cr-lbl">Carrière de ${esc(career.manager.name)}</label>
+          <div class="cr-kv"><span>Âge / Réputation</span><strong>${career.manager.age} ans · Rép. ${career.manager.rep || 50}/99</strong></div>
+          <div class="cr-kv"><span>Saisons complètes</span><strong>${archive.length}</strong></div>
+          <div class="cr-kv"><span>Trophées remportés</span><strong>${career.manager.trophies?.length || 0}</strong></div>
+        </div>
+        <div class="cr-panel">
+          <label class="cr-lbl">Parcours saison par saison</label>
+          ${archive.length ? `
+            <div class="cr-stack" style="margin-top:4px;">
+              ${archive.map((a) => `
+                <div class="cr-kv" style="border-bottom:1px solid rgba(255,255,255,0.06);padding:5px 0;">
+                  <div>
+                    <div><b>S${a.season}</b> · ${esc(a.clubName)} <small class="cr-meta">(D${a.div})</small></div>
+                    <div class="cr-meta">${a.w}V · ${a.d}N · ${a.l}D · Europe : ${esc(a.euroPerf || '—')}</div>
+                  </div>
+                  <span class="cr-badge ${a.rank === 1 ? 'gold' : ''}">${a.rank}e</span>
+                </div>
+              `).join('')}
+            </div>
+          ` : `<div class="cr-meta">Aucune saison archivée pour le moment.</div>`}
+        </div>
+      ` : `
+        ${renderTransfersBySeason(transfers)}
+      `}
     `;
   }
 
@@ -220,16 +314,23 @@ export function bindClubEvents(rootEl, career, club, ui, rerender) {
   rootEl.querySelectorAll('[data-csub]').forEach((b) => {
     b.onclick = () => { ui.clubSubTab = b.dataset.csub; ui.noticeMsg = ''; rerender(); };
   });
+  rootEl.querySelectorAll('[data-histsub]').forEach((b) => {
+    b.onclick = () => { ui.historySubTab = b.dataset.histsub; rerender(); };
+  });
   rootEl.querySelectorAll('[data-stfilter]').forEach((b) => {
     b.onclick = () => { ui.staffFilter = b.dataset.stfilter; rerender(); };
   });
-  rootEl.querySelector('#crRefreshStaffBtn')?.addEventListener('click', async () => {
-    ui.noticeMsg = refreshStaffMarket(career).msg;
-    await saveActiveCareer();
-    rerender();
-  });
   rootEl.querySelectorAll('[data-hirecand]').forEach((b) => {
     b.onclick = async () => { ui.noticeMsg = hireStaffCandidate(career, b.dataset.hirecand).msg; await saveActiveCareer(); rerender(); };
+  });
+  rootEl.querySelectorAll('[data-traincoach]').forEach((b) => {
+    b.onclick = async () => { ui.noticeMsg = trainCoach(career, b.dataset.traincoach).msg; await saveActiveCareer(); rerender(); };
+  });
+  rootEl.querySelectorAll('[data-trainphysio]').forEach((b) => {
+    b.onclick = async () => { ui.noticeMsg = trainPhysio(career, Number(b.dataset.trainphysio)).msg; await saveActiveCareer(); rerender(); };
+  });
+  rootEl.querySelectorAll('[data-trainscout]').forEach((b) => {
+    b.onclick = async () => { ui.noticeMsg = trainScout(career, Number(b.dataset.trainscout)).msg; await saveActiveCareer(); rerender(); };
   });
   rootEl.querySelectorAll('[data-upinfra]').forEach((b) => {
     b.onclick = async () => { ui.noticeMsg = upgradeInfra(career, b.dataset.upinfra).msg; await saveActiveCareer(); rerender(); };
