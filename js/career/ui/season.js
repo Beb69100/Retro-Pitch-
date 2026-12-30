@@ -2,6 +2,7 @@ import { COUNTRIES, COUNTRY_ORDER, WEATHER_TYPES } from '../../data/countries.js
 import { computeTeamOvr } from '../generator.js';
 import { EURO_COMPS, getTableZone } from '../europe.js';
 import { getLeagueStats } from '../season.js';
+import { getInternationalHistory } from '../international.js';
 import {
   getActiveCareer,
   getUserClub,
@@ -14,7 +15,7 @@ import {
 import { esc, fmtMoney, kitBadge } from './helpers.js';
 
 function ensureTableUiState(career, ui) {
-  if (!ui.tableSubTab || !['LEAGUE', 'PLAYERS', 'EUROPE', 'BALLON'].includes(ui.tableSubTab)) {
+  if (!ui.tableSubTab || !['LEAGUE', 'PLAYERS', 'EUROPE', 'NATIONS', 'BALLON'].includes(ui.tableSubTab)) {
     ui.tableSubTab = 'LEAGUE';
   }
   if (!ui.tableCountry || !career.countries?.[ui.tableCountry]) {
@@ -274,6 +275,32 @@ export function renderTableTab(career, club, _userLg, ui) {
           : `<div class="cr-meta">Aucune note enregistrée.</div>`}
       </div>
     `;
+  } else if (ui.tableSubTab === 'NATIONS') {
+    const intl = getInternationalHistory(career);
+    const fmtTie = (t) => `
+      <div class="cr-kv" style="font-size:12px;">
+        <span>${t.aFlag} ${esc(t.aName)}</span>
+        <b>${t.ga}-${t.gb}${t.pen ? ' (tab)' : ''}</b>
+        <span>${esc(t.bName)} ${t.bFlag}</span>
+      </div>
+    `;
+    inner = `
+      <div class="cr-panel accent-gold">
+        <label class="cr-lbl">🌍 Compétitions Internationales</label>
+        <div class="cr-meta">L'Euro se joue tous les étés pairs (S2, S6…) et la Coupe du Monde tous les 4 ans (S4, S8…).</div>
+      </div>
+      ${intl.length ? intl.map((t) => `
+        <div class="cr-panel">
+          <div class="cr-kv" style="margin-bottom:4px;">
+            <strong>${t.icon} ${esc(t.name)} (S${t.season})</strong>
+            <span class="cr-badge gold">${t.winnerFlag} ${esc(t.winnerName)}</span>
+          </div>
+          <div class="cr-meta" style="margin-bottom:6px;">Finale : ${t.winnerFlag} ${esc(t.winnerName)} ${t.finalScore} ${t.runnerUpFlag} ${esc(t.runnerUpName)} · Buteur : ${esc(t.topScorer)}</div>
+          ${t.bracket?.sf?.length ? `<div class="cr-meta" style="margin:4px 0 2px;">Demi-finales</div>${t.bracket.sf.map(fmtTie).join('')}` : ''}
+          ${t.bracket?.final ? `<div class="cr-meta" style="margin:4px 0 2px;">Finale</div>${fmtTie(t.bracket.final)}` : ''}
+        </div>
+      `).join('') : `<div class="cr-panel"><div class="cr-meta">Aucun tournoi d'été disputé pour l'instant (premier Euro à la fin de la Saison 2).</div></div>`}
+    `;
   } else {
     const ballon = computeBallonDor(career, club.id);
     inner = `
@@ -294,9 +321,10 @@ export function renderTableTab(career, club, _userLg, ui) {
   return `
     <div class="cr-seg" style="margin-bottom:6px;">
       <button class="${ui.tableSubTab === 'LEAGUE' ? 'active' : ''}" data-tsub="LEAGUE">Ligues</button>
-      <button class="${ui.tableSubTab === 'PLAYERS' ? 'active' : ''}" data-tsub="PLAYERS">Joueurs</button>
+      <button class="${ui.tableSubTab === 'PLAYERS' ? 'active' : ''}" data-tsub="PLAYERS">Stats</button>
       <button class="${ui.tableSubTab === 'EUROPE' ? 'active' : ''}" data-tsub="EUROPE">Europe</button>
-      <button class="${ui.tableSubTab === 'BALLON' ? 'active' : ''}" data-tsub="BALLON">🏅 Or</button>
+      <button class="${ui.tableSubTab === 'NATIONS' ? 'active' : ''}" data-tsub="NATIONS">🌍</button>
+      <button class="${ui.tableSubTab === 'BALLON' ? 'active' : ''}" data-tsub="BALLON">🏅</button>
     </div>
     ${inner}
   `;
@@ -525,6 +553,15 @@ export function renderOffseasonView(rootEl, { onGoHub, onGoSlots }) {
         <div class="cr-meta">${esc(s.clubName)} — ${esc(s.leagueName)} (${s.w}V · ${s.d}N · ${s.l}D)</div>
         <div class="cr-hero-note">Prime de classement : +${fmtMoney(s.prizeMoney)}${s.euroNextName ? ` · Qualifié : ${esc(s.euroNextName)}` : ''}</div>
       </div>
+
+      ${s.summerTournament ? `
+        <div class="cr-panel accent-gold">
+          <label class="cr-lbl">${s.summerTournament.icon} ${esc(s.summerTournament.name)} (Été S${s.season})</label>
+          <div class="cr-kv"><span>Vainqueur</span><strong>🏆 ${s.summerTournament.winnerFlag} ${esc(s.summerTournament.winnerName)}</strong></div>
+          <div class="cr-kv"><span>Finale</span><span>${s.summerTournament.winnerFlag} ${esc(s.summerTournament.winnerName)} <b>${s.summerTournament.finalScore}</b> ${s.summerTournament.runnerUpFlag} ${esc(s.summerTournament.runnerUpName)}</span></div>
+          <div class="cr-kv"><span>Meilleur buteur</span><span>${esc(s.summerTournament.topScorer)}</span></div>
+        </div>
+      ` : ''}
 
       ${s.managerRetired ? `
         <div class="cr-panel accent-gold">
