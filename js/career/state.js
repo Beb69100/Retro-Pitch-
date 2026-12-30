@@ -34,6 +34,7 @@ import {
   runAiTransferTick,
   rollIncomingOfferForUser,
 } from './world.js';
+import { simulateInternationalBreak } from './international.js';
 
 let activeCareer = null;
 let activeSlot = 1;
@@ -101,6 +102,8 @@ function ensureCareerFields(career, runWorldMigration = false) {
   if (!career) return;
   if (typeof career.focusPlayerId === 'undefined') career.focusPlayerId = null;
   if (typeof career.pendingBreak === 'undefined') career.pendingBreak = false;
+  if (typeof career.lastBreakReport === 'undefined') career.lastBreakReport = null;
+  if (!Array.isArray(career.internationalHistory)) career.internationalHistory = [];
   if (typeof career.scoutsUsedThisWeek === 'undefined') career.scoutsUsedThisWeek = 0;
   if (typeof career.pendingShootout === 'undefined') career.pendingShootout = null;
   if (!Array.isArray(career.seasonArchive)) career.seasonArchive = [];
@@ -382,25 +385,15 @@ function applyWeeklyTraining(career) {
 
 export async function resolveInternationalBreak(doTacticalCamp = false) {
   if (!activeCareer || !activeCareer.pendingBreak) return null;
-  const club = getUserClub();
-  let internationals = 0;
-  club.roster.forEach((p) => {
-    ensurePlayerFields(p);
-    if (p.inj > 0) p.inj = Math.max(0, p.inj - 1);
-    if (p.ovr >= 78 && p.inj === 0) {
-      internationals++;
-      p.fit = clamp(p.fit - 8, 60, 100);
-      p.mor = clamp(p.mor + 4, 20, 100);
-    } else {
-      p.fit = clamp(p.fit + 18, 45, 100);
-    }
-  });
-  if (doTacticalCamp && club.adaptLeft > 0) {
-    club.adaptLeft = 0;
-  }
-  activeCareer.pendingBreak = false;
+  const report = simulateInternationalBreak(activeCareer, doTacticalCamp);
   await saveActiveCareer();
-  return { internationals, campDone: doTacticalCamp };
+  return report;
+}
+
+export async function dismissBreakReport() {
+  if (!activeCareer) return;
+  activeCareer.lastBreakReport = null;
+  await saveActiveCareer();
 }
 
 function applyTableScore(league, homeId, awayId, hg, ag) {
@@ -586,7 +579,6 @@ function isShootoutOver(so) {
 }
 
 function applyOutcomeMoraleAndRep(career, userClub, outcome) {
-  // Lot 9A : progression réaliste de la réputation (plus de 99/99 en 2 saisons)
   const repDelta = outcome === 'W' ? 0.35 : (outcome === 'D' ? 0.05 : -0.45);
   career.manager.rep = clamp(Math.round(((career.manager.rep || 50) + repDelta) * 10) / 10, 5, 99);
   userClub.roster.forEach((p, idx) => {
@@ -796,6 +788,7 @@ export async function recordCareerMatchResult({
     boardSacked: Boolean(boardStatus?.sacked),
   };
   activeCareer.lastMatchReport = report;
+  activeCareer.lastBreakReport = null;
   activeCareer.history.unshift({
     s: activeCareer.season, r: comp === 'CUP' ? 'C' : (comp === 'EURO' ? 'E' : report.round),
     h: hClub?.short || 'DOM', a: aClub?.short || 'EXT', hg, ag,
@@ -865,6 +858,7 @@ export async function startSeason1FromIntro() {
   }
   advanceToSeason1(activeCareer);
   activeCareer.pendingBreak = false;
+  activeCareer.lastBreakReport = null;
   activeCareer.pendingShootout = null;
   activeCareer.scoutsUsedThisWeek = 0;
   activeCareer.incomingOffers = [];
@@ -888,6 +882,7 @@ export async function confirmNextSeason(chosenClubId = null) {
   if (!activeCareer) return null;
   startNextSeason(activeCareer, chosenClubId);
   activeCareer.pendingShootout = null;
+  activeCareer.lastBreakReport = null;
   activeCareer.incomingOffers = [];
   activeCareer.sackedOffers = null;
   activeCareer.board = null;
