@@ -83,9 +83,7 @@ function renderClubProgressionCharts(career, club) {
   return `
     <div class="cr-panel">
       <label class="cr-lbl">📈 Progression OVR (${esc(club.name)})</label>
-      ${buildSparklineSvg(ovrPts.slice(-6), '#facc15', (v) => `${v}`)}
-      <label class="cr-lbl" style="margin-top:8px;">💰 Évolution trésorerie</label>
-      ${buildSparklineSvg(budPts.slice(-6), '#4ade80', (v) => `${(v / 1e6).toFixed(1)}M`)}
+      ${buildSparklineSvg(ovrPts.slice(-6), '#facc15', (v) => `${v}`)} <label class="cr-lbl" style="margin-top:8px;">💰 Évolution trésorerie</label> ${buildSparklineSvg(budPts.slice(-6), '#4ade80', (v) => `${(v / 1e6).toFixed(1)}M`)}
     </div>
   `;
 }
@@ -128,7 +126,7 @@ function renderTransfersBySeason(transfers) {
           ${list.map((t) => {
             const icon = t.type === 'IN' ? '🟢' : t.type === 'OUT' ? '🔴' : t.type === 'LOAN_IN' ? '🔵' : '🟡';
             const lbl = t.type === 'IN' ? 'Achat' : t.type === 'OUT' ? 'Vente' : t.type === 'LOAN_IN' ? 'Prêt (in)' : 'Prêt (out)';
-            return `<div>${icon} ${lbl} <b>${esc(t.playerName)}</b> (${t.pos} ${t.ovr}) · ${esc(t.otherClub)} · ${fmtMoney(Math.abs(t.amount || 0))}</div>`;
+            return `<div>${icon} ${lbl} <b>${esc(t.playerName)}</b> (${t.pos}${t.ovr}) · ${esc(t.otherClub)} ·${fmtMoney(Math.abs(t.amount || 0))}</div>`;
           }).join('')}
         </div>
       </div>
@@ -140,7 +138,7 @@ export function renderClubTab(career, club, fix, ui) {
   ensureClubStaff(club);
   if (!ui.clubSubTab) ui.clubSubTab = 'OVERVIEW';
   if (!ui.staffFilter) ui.staffFilter = 'ALL';
-  if (!ui.historySubTab) ui.historySubTab = 'CLUB';
+  if (!ui.historySubTab || !['CLUB', 'TRANSFERS'].includes(ui.historySubTab)) ui.historySubTab = 'CLUB';
 
   const fin = computeWeeklyFinance(career, Boolean(fix?.isHome));
   const staffWage = fin.staffWages ?? getWeeklyStaffWage(club);
@@ -172,13 +170,10 @@ export function renderClubTab(career, club, fix, ui) {
       </div>
 
       <div class="cr-panel">
-        <label class="cr-lbl">Infos du club & Palmarès</label>
-        <div class="cr-kv"><span>Coach</span><strong>${esc(career.manager.name)} (${career.manager.age} ans)</strong></div>
+        <label class="cr-lbl">Infos du club</label>
         <div class="cr-kv"><span>Stade</span><strong>${(club.stadiumCap || 10000).toLocaleString('fr-FR')} places</strong></div>
         <div class="cr-kv"><span>Banque observation</span><strong>👁️ ${scoutBank}/${scoutCap} (+${scoutGain}/sem.)</strong></div>
         <div class="cr-kv"><span>Contrats ≤ 1 an</span><strong class="${expiringCount > 0 ? 'neg' : ''}">${expiringCount} joueur(s)</strong></div>
-        <div class="cr-kv"><span>Trophées</span><strong>${career.manager.trophies?.length || 0}</strong></div>
-        ${career.manager.trophies?.length ? `<div class="cr-note-list" style="margin-top:6px;">${career.manager.trophies.map((t) => `<div>🏆 ${esc(t)}</div>`).join('')}</div>` : ''}
       </div>
 
       <div class="cr-panel">
@@ -237,7 +232,7 @@ export function renderClubTab(career, club, fix, ui) {
           return `
             <div class="cr-card">
               <div class="cr-grow">
-                <strong>${esc(r.label)} ${lvl > 0 ? `<span class="cr-badge gold">N${lvl}/5</span>` : `<span class="cr-badge">Poste libre</span>`}</strong>
+                <strong>${esc(r.label)}${lvl > 0 ? `<span class="cr-badge gold">N${lvl}/5</span>` : `<span class="cr-badge">Poste libre</span>`}</strong>
                 <span class="cr-meta">${lvl > 0 ? `${esc(name || 'Titulaire')} · ${fmtMoney(wage)}/sem` : esc(r.desc)}</span>
               </div>
               <div class="cr-actions-inline">
@@ -254,7 +249,7 @@ export function renderClubTab(career, club, fix, ui) {
             <div class="cr-card">
               <div class="cr-grow">
                 <strong>Kiné · ${esc(p.name)} <span class="cr-badge gold">N${p.lvl}/5</span></strong>
-                <span class="cr-meta">Place ${idx + 1}/${maxPhysios} · ${fmtMoney(PHYSIO_DEF.weeklyWages[p.lvl - 1] || 0)}/sem</span>
+                <span class="cr-meta">Place ${idx + 1}/${maxPhysios} ·${fmtMoney(PHYSIO_DEF.weeklyWages[p.lvl - 1] || 0)}/sem</span>
               </div>
               <div class="cr-actions-inline">
                 ${trainCost ? `<button class="cr-btn-primary xs" data-trainphysio="${idx}" title="Payer une formation">🎓 ${fmtMoney(trainCost)}</button>` : ''}
@@ -270,7 +265,7 @@ export function renderClubTab(career, club, fix, ui) {
             <div class="cr-card">
               <div class="cr-grow">
                 <strong>Recruteur · ${esc(s.name)} <span class="cr-badge gold">N${s.lvl}/5</span></strong>
-                <span class="cr-meta">Place ${idx + 1}/${maxScouts} · +${SCOUT_DEF.obsBonusByLvl[s.lvl - 1] || 1} créd./sem · ${fmtMoney(SCOUT_DEF.weeklyWages[s.lvl - 1] || 0)}/sem</span>
+                <span class="cr-meta">Place ${idx + 1}/${maxScouts} · +${SCOUT_DEF.obsBonusByLvl[s.lvl - 1] \vert{}\vert{} 1} créd./sem · ${fmtMoney(SCOUT_DEF.weeklyWages[s.lvl - 1] || 0)}/sem</span>
               </div>
               <div class="cr-actions-inline">
                 ${trainCost ? `<button class="cr-btn-primary xs" data-trainscout="${idx}" title="Payer une formation">🎓 ${fmtMoney(trainCost)}</button>` : ''}
@@ -303,54 +298,28 @@ export function renderClubTab(career, club, fix, ui) {
       </div>
     `;
   } else {
-    const archive = Array.isArray(career.seasonArchive) ? career.seasonArchive : [];
+    const clubArchive = (Array.isArray(career.seasonArchive) ? career.seasonArchive : []).filter((a) => a.clubName === club.name);
     const transfers = Array.isArray(career.clubTransfers) ? career.clubTransfers : [];
     const hSub = ui.historySubTab;
 
     body = `
       <div class="cr-seg" style="margin-bottom:6px;">
         <button class="${hSub === 'CLUB' ? 'active' : ''}" data-histsub="CLUB">Club</button>
-        <button class="${hSub === 'COACH' ? 'active' : ''}" data-histsub="COACH">Coach</button>
         <button class="${hSub === 'TRANSFERS' ? 'active' : ''}" data-histsub="TRANSFERS">Transferts</button>
       </div>
       ${hSub === 'CLUB' ? `
         ${renderClubProgressionCharts(career, club)}
         <div class="cr-panel">
-          <label class="cr-lbl">Saisons de ${esc(club.name)} (${archive.filter((a) => a.clubName === club.name).length})</label>
-          ${archive.length ? `
+          <label class="cr-lbl">Saisons de ${esc(club.name)} (${clubArchive.length})</label>${clubArchive.length ? `
             <div class="cr-stack" style="margin-top:4px;">
-              ${archive.map((a) => `
+              ${clubArchive.map((a) => `
                 <div class="cr-kv" style="border-bottom:1px solid rgba(255,255,255,0.06);padding:5px 0;">
-                  <span><b>S${a.season}</b> · ${esc(a.clubName)} (D${a.div})</span>
-                  <span><b>${a.rank}e</b> (${a.pts} pts) · ${esc(a.euroPerf || '—')}</span>
+                  <span><b>S${a.season}</b> · D${a.div} (${a.w}V ${a.d}N${a.l}D)</span>
+                  <span><b>${a.rank}e</b> (${a.pts} pts) ·${esc(a.euroPerf || '—')}</span>
                 </div>
               `).join('')}
             </div>
-          ` : `<div class="cr-meta">Termine ta première saison pour alimenter l'historique.</div>`}
-        </div>
-      ` : hSub === 'COACH' ? `
-        <div class="cr-panel accent-gold">
-          <label class="cr-lbl">Carrière de ${esc(career.manager.name)}</label>
-          <div class="cr-kv"><span>Âge / Réputation</span><strong>${career.manager.age} ans · Rép. ${career.manager.rep || 50}/99</strong></div>
-          <div class="cr-kv"><span>Saisons complètes</span><strong>${archive.length}</strong></div>
-          <div class="cr-kv"><span>Trophées remportés</span><strong>${career.manager.trophies?.length || 0}</strong></div>
-        </div>
-        <div class="cr-panel">
-          <label class="cr-lbl">Parcours saison par saison</label>
-          ${archive.length ? `
-            <div class="cr-stack" style="margin-top:4px;">
-              ${archive.map((a) => `
-                <div class="cr-kv" style="border-bottom:1px solid rgba(255,255,255,0.06);padding:5px 0;">
-                  <div>
-                    <div><b>S${a.season}</b> · ${esc(a.clubName)} <small class="cr-meta">(D${a.div})</small></div>
-                    <div class="cr-meta">${a.w}V · ${a.d}N · ${a.l}D · Europe : ${esc(a.euroPerf || '—')}</div>
-                    <div class="cr-meta">Achats : -${fmtMoney(a.spent || 0)} · Ventes : +${fmtMoney(a.earned || 0)}</div>
-                  </div>
-                  <span class="cr-badge ${a.rank === 1 ? 'gold' : ''}">${a.rank}e</span>
-                </div>
-              `).join('')}
-            </div>
-          ` : `<div class="cr-meta">Aucune saison archivée pour le moment.</div>`}
+          ` : `<div class="cr-meta">Termine ta première saison avec ${esc(club.name)} pour alimenter son historique.</div>`}
         </div>
       ` : `
         ${renderTransfersBySeason(transfers)}
