@@ -7,6 +7,7 @@ import {
   ensureClubInfraState,
 } from './generator.js';
 import { getWeeklyStaffWage } from './staff.js';
+import { normalizeTrait } from './traits.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -173,6 +174,7 @@ export function searchMarketPlayers(career, {
   statMin = 0,
   onlyKnown = false,
   onlyLoanable = false,
+  trait = 'ALL'
   sortBy = 'VAL_DESC',
   query = '',
 } = {}) {
@@ -194,6 +196,12 @@ export function searchMarketPlayers(career, {
       if (minOvr > 0 && (!revealed || p.ovr < minOvr)) continue;
       if (statDef && (!revealed || (p.st?.[statDef.idx] ?? 0) < statMin)) continue;
       if (onlyLoanable && !getLoanEligibility(career, p, club).ok) continue;
+      if (trait !== 'ALL') {
+      if (!revealed) continue;
+      const pTrait = normalizeTrait(p.trait);
+      if (trait === 'ANY' && !pTrait) continue;
+      if (trait !== 'ANY' && pTrait?.id !== trait) continue;
+    }
       if (q && !normTxt(p.n).includes(q) && !normTxt(club.name).includes(q)) continue;
       results.push({ player: p, club, revealed });
     }
