@@ -13,10 +13,13 @@ import {
   getScoutedOvrDisplay,
   isTransferWindowOpen,
   getLoanEligibility,
+  getBaseLoanFee,
+  getReleaseCompensation,
   scoutPlayer,
   buyPlayer,
-  loanPlayer,
   signFreeAgent,
+  releasePlayer,
+  exerciseLoanOption,
 } from '../market.js';
 import { TRAIN_LABELS, esc, fmtMoney, posGroup, ovrClass, statTone } from './helpers.js';
 
@@ -29,7 +32,6 @@ const TRAIN_DESCS = {
   REST: 'Récupération prioritaire · +16% forme, +2% moral.',
 };
 
-// Coordonnées visuelles (%) [left, top] alignées sur les 11 postes de chaque formation
 const PITCH_LAYOUTS = {
   '433': [
     ['GK', 50, 89], ['DG', 17, 73], ['DC', 38, 75], ['DC', 62, 75], ['DD', 83, 73],
@@ -306,19 +308,36 @@ export function renderPlayerModal(career, userClub, ui) {
     const isFocus = career.focusPlayerId === p.id;
     const renewCost = getRenewalCost(p);
     const canRenew = !p.onLoanFrom && con < 5;
+    const releaseComp = getReleaseCompensation(p);
+    const confirmingRelease = ui.confirmReleaseId === p.id;
+
     footerHtml = `
+      ${p.onLoanFrom && p.loanOption ? `
+        <button class="cr-btn-gold full" id="crExerciseOptBtn">Lever l'option d'achat (${fmtMoney(p.loanOption)})</button>
+      ` : ''}
       <div class="cr-row-2">
         <button class="cr-btn-ghost" id="crDetailFocusBtn">${isFocus ? '★ Retirer focus' : '☆ Focus entr.'}</button>
         <button class="cr-btn-primary" id="crRenewBtn" ${canRenew ? '' : 'disabled'}>
           ${p.onLoanFrom ? 'En prêt' : con >= 5 ? 'Max (5 ans)' : `Prolonger (${fmtMoney(renewCost)})`}
         </button>
       </div>
+      ${!p.onLoanFrom ? (confirmingRelease ? `
+        <div class="cr-danger-box">
+          <div class="cr-meta">Résilier <b>${esc(p.n)}</b> ? Indemnité : <b class="neg">${fmtMoney(releaseComp)}</b>. Il rejoindra les joueurs libres.</div>
+          <div class="cr-row-2">
+            <button class="cr-btn-ghost sm" id="crReleaseCancel">Annuler</button>
+            <button class="cr-btn-danger sm" id="crReleaseConfirm">Confirmer</button>
+          </div>
+        </div>
+      ` : `
+        <button class="cr-btn-danger full sm" id="crReleaseAsk">Résilier le contrat (${fmtMoney(releaseComp)})</button>
+      `) : ''}
     `;
   } else {
     const open = isTransferWindowOpen(career);
     const scoutsLeft = getScoutsRemaining(career);
     const buyPrice = Math.round(((p.val || 0) * 1.1) / 10000) * 10000;
-    const loanFee = Math.max(40000, Math.round(((p.val || 0) * 0.14) / 10000) * 10000);
+    const loanFee = getBaseLoanFee(p);
     const loanElig = (!isFree && ownerClub) ? getLoanEligibility(career, p, ownerClub) : { ok: false };
     const btns = [];
     if (!revealed) {
@@ -329,7 +348,7 @@ export function renderPlayerModal(career, userClub, ui) {
     } else if (open && ownerClub) {
       btns.push(`<button class="cr-btn-primary" data-mbuy="${p.id}" data-from="${ownerClub.id}">Acheter (${fmtMoney(buyPrice)})</button>`);
       if (loanElig.ok) {
-        btns.push(`<button class="cr-btn-ghost" data-mloan="${p.id}" data-from="${ownerClub.id}">Prêt (${fmtMoney(loanFee)})</button>`);
+        btns.push(`<button class="cr-btn-ghost" data-mloan-open="${p.id}" data-from="${ownerClub.id}">Prêt (~${fmtMoney(loanFee)})</button>`);
       }
     }
     footerHtml = btns.length ? `<div class="${btns.length === 2 ? 'cr-row-2' : 'cr-stack'}">${btns.join('')}</div>` : '';
@@ -359,7 +378,7 @@ export function renderPlayerModal(career, userClub, ui) {
           <div class="cr-kpis">
             <div class="cr-kpi"><span>Forme</span><strong>${fit}%</strong></div>
             <div class="cr-kpi"><span>Moral</span><strong class="${mor >= 75 ? 'pos' : mor <= 45 ? 'neg' : ''}">${mor}%</strong></div>
-            <div class="cr-kpi"><span>Contrat</span><strong class="${!p.onLoanFrom && con <= 1 ? 'neg' : ''}">${p.onLoanFrom ? 'Prêt' : `${con} an${con > 1 ? 's' : ''}`}</strong></div>
+            <div class="cr-kpi"><span>Contrat</span><strong class="${!p.onLoanFrom && con <= 1 ? 'neg' : ''}">${p.onLoanFrom ? `Prêt ${Math.round((p.loanWageShare ?? 1) * 100)}%` : `${con} an${con > 1 ? 's' : ''}`}</strong></div>
           </div>
         ` : `
           <div class="cr-kpis">
@@ -436,6 +455,7 @@ export function bindSquadEvents(rootEl, ui, rerender) {
       e.stopPropagation();
       ui.detailPlayerId = b.dataset.detail;
       ui.detailNotice = '';
+      ui.confirmReleaseId = null;
       rerender();
     };
   });
@@ -454,12 +474,13 @@ export function bindPlayerModalEvents(rootEl, career, ui, rerender) {
   const backdrop = rootEl.querySelector('#crModalBackdrop');
   if (backdrop) {
     backdrop.onclick = (e) => {
-      if (e.target === backdrop) { ui.detailPlayerId = null; ui.detailNotice = ''; rerender(); }
+      if (e.target === backdrop) { ui.detailPlayerId = null; ui.detailNotice = ''; ui.confirmReleaseId = null; rerender(); }
     };
   }
   rootEl.querySelector('#crDetailClose')?.addEventListener('click', () => {
     ui.detailPlayerId = null;
     ui.detailNotice = '';
+    ui.confirmReleaseId = null;
     rerender();
   });
   rootEl.querySelector('#crDetailFocusBtn')?.addEventListener('click', () => {
@@ -471,6 +492,36 @@ export function bindPlayerModalEvents(rootEl, career, ui, rerender) {
     if (!ui.detailPlayerId) return;
     const res = await renewPlayerContract(ui.detailPlayerId, 2);
     ui.detailNotice = res.msg;
+    rerender();
+  });
+  rootEl.querySelector('#crExerciseOptBtn')?.addEventListener('click', async () => {
+    if (!ui.detailPlayerId) return;
+    const res = exerciseLoanOption(career, ui.detailPlayerId);
+    ui.detailNotice = res.msg;
+    ui.noticeMsg = res.msg;
+    await saveActiveCareer();
+    rerender();
+  });
+  rootEl.querySelector('#crReleaseAsk')?.addEventListener('click', () => {
+    ui.confirmReleaseId = ui.detailPlayerId;
+    rerender();
+  });
+  rootEl.querySelector('#crReleaseCancel')?.addEventListener('click', () => {
+    ui.confirmReleaseId = null;
+    rerender();
+  });
+  rootEl.querySelector('#crReleaseConfirm')?.addEventListener('click', async () => {
+    if (!ui.detailPlayerId) return;
+    const res = releasePlayer(career, ui.detailPlayerId);
+    ui.confirmReleaseId = null;
+    if (res.ok) {
+      ui.noticeMsg = res.msg;
+      ui.detailPlayerId = null;
+      ui.detailNotice = '';
+    } else {
+      ui.detailNotice = res.msg;
+    }
+    await saveActiveCareer();
     rerender();
   });
   rootEl.querySelectorAll('[data-mscout]').forEach((b) => {
@@ -489,12 +540,24 @@ export function bindPlayerModalEvents(rootEl, career, ui, rerender) {
       rerender();
     };
   });
-  rootEl.querySelectorAll('[data-mloan]').forEach((b) => {
-    b.onclick = async () => {
-      const res = loanPlayer(career, b.dataset.mloan, b.dataset.from);
-      ui.detailNotice = res.msg;
-      ui.noticeMsg = res.msg;
-      await saveActiveCareer();
+  rootEl.querySelectorAll('[data-mloan-open]').forEach((b) => {
+    b.onclick = () => {
+      const pid = b.dataset.mloanOpen;
+      const fromId = b.dataset.from;
+      ui.detailPlayerId = null;
+      ui.detailNotice = '';
+      ui.currentTab = 'MARKET';
+      ui.marketSubTab = 'SEARCH';
+      ui.loanNego = {
+        playerId: pid,
+        fromClubId: fromId,
+        feeMult: 1.0,
+        wageShare: 0.75,
+        hasOption: false,
+        optionMult: 1.2,
+        counterTerms: null,
+        notice: '',
+      };
       rerender();
     };
   });
