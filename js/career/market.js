@@ -555,7 +555,7 @@ export function requestTransferOffers(career, playerId) {
       amount,
       maxAmount,
       countered: false,
-      status: 'PENDING', // PENDING | FINAL | ACCEPTED
+      status: 'PENDING',
     };
   }).sort((a, b) => b.amount - a.amount);
 
@@ -638,13 +638,12 @@ export function counterTransferOffer(career, playerId, offerId, pct = 12) {
   return { ok: false, status: 'WALKED', msg: `${offer.buyerName} juge la demande trop élevée et se retire.` };
 }
 
-// Conservé pour compatibilité éventuelle
 export function sellPlayer(career, playerId) {
   return requestTransferOffers(career, playerId);
 }
 
 // =========================================================================
-// INFRASTRUCTURES (4 BÂTIMENTS, NIVEAUX 1 À 5 + ENTRETIEN + VÉTUSTÉ)
+// INFRASTRUCTURES (5 BÂTIMENTS, NIVEAUX 1 À 5 + ENTRETIEN + VÉTUSTÉ)
 // =========================================================================
 export const INFRA_DEFS = [
   {
@@ -677,6 +676,14 @@ export const INFRA_DEFS = [
     desc: 'Moins de brouillard & + d\'obs/sem',
     upgradeCosts: [500000, 1400000, 3500000, 8000000],
     upkeepByLvl: [3000, 8000, 16000, 30000, 52000],
+    wearRange: [11, 18],
+  },
+  {
+    key: 'medical',
+    label: 'Centre kiné',
+    desc: 'Moins de blessures & + de places kinés',
+    upgradeCosts: [650000, 1700000, 4200000, 9500000],
+    upkeepByLvl: [3500, 9000, 19000, 36000, 62000],
     wearRange: [11, 18],
   },
 ];
@@ -735,11 +742,11 @@ export function renovateInfra(career, key) {
 }
 
 // =========================================================================
-// FINANCES HEBDOMADAIRES (RECALCULÉES EN DIRECT + PART SALARIALE PRÊTS)
+// FINANCES HEBDOMADAIRES (RECALCULÉES EN DIRECT + STAFF & PRÊTS)
 // =========================================================================
 export function computeWeeklyFinance(career, isHomeMatch = false) {
   const club = career.clubs[career.userClubId];
-  if (!club) return { tv: 0, tickets: 0, wages: 0, playerCount: 0, upkeep: 0, upkeepItems: [], net: 0 };
+  if (!club) return { tv: 0, tickets: 0, wages: 0, staffWages: 0, playerCount: 0, upkeep: 0, upkeepItems: [], net: 0 };
   ensureClubInfraState(club);
 
   const tv = club.div === 1
@@ -759,8 +766,9 @@ export function computeWeeklyFinance(career, isHomeMatch = false) {
     return { key: d.key, label: d.label, lvl, amount: getInfraUpkeep(d.key, lvl) };
   });
   const upkeep = upkeepItems.reduce((sum, x) => sum + x.amount, 0);
-  const net = tv + tickets - wages - upkeep;
-  return { tv, tickets, wages, playerCount: club.roster.length, upkeep, upkeepItems, net };
+  const staffWages = getWeeklyStaffWage(club);
+  const net = tv + tickets - wages - upkeep - staffWages;
+  return { tv, tickets, wages, staffWages, playerCount: club.roster.length, upkeep, upkeepItems, net };
 }
 
 export function applyWeeklyFinance(career, isHomeMatch = false) {
