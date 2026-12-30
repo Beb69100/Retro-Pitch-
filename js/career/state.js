@@ -26,7 +26,7 @@ import {
   getGlobalStats,
 } from './season.js';
 import { ensureClubStaff, getStaffEffects, getCoachProgBonus } from './staff.js';
-import { ensurePlayerTrait, normalizeTrait } from './traits.js';
+import { ensurePlayerTrait, normalizeTrait, maybeUnlockOrUpgradeTrait, buildTraitMatchNotes } from './traits.js';
 
 let activeCareer = null;
 let activeSlot = 1;
@@ -335,6 +335,8 @@ function applyWeeklyTraining(career) {
     const morMult = p.mor >= 80 ? 1.15 : (p.mor <= 45 ? 0.8 : 1.0);
     const baseChance = (p.age <= 23 ? 0.22 : p.age <= 27 ? 0.10 : 0.03) * infraBonus * morMult * (isFocus ? 2.2 : 1);
     if (p.ovr < p.pot && Math.random() < baseChance) {
+      const traitNote = maybeUnlockOrUpgradeTrait(p, { isFocus, trainPlan: plan, morale: p.mor ?? 75 });
+  if (traitNote && (idx < 16 || isFocus)) notes.push(traitNote);
       let statIdx = 2;
       if (p.pos === 'GK') statIdx = 4;
       else if (plan === 'FITNESS') statIdx = Math.random() < 0.6 ? 0 : 1; // Vitesse ou Force
@@ -793,6 +795,7 @@ export async function recordCareerMatchResult({
   }
 
   const trainingNotes = applyWeeklyTraining(activeCareer);
+  const traitNotes = buildTraitMatchNotes(userClub, { scorers, playerStats, outcome, isHome, simulated });
   const finance = applyWeeklyFinance(activeCareer, isHome);
   const finishedIntro = activeCareer.phase === 'INTRO' && activeCareer.roundIdx >= activeCareer.roundFixtures.length;
   const seasonFinished = !shootoutPending && isSeasonOver(activeCareer) && !activeCareer.cup?.pendingMatch && !activeCareer.europe?.pendingMatch;
