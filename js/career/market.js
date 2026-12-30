@@ -25,9 +25,17 @@ export const STAT_FILTER_DEFS = [
   { key: 'gk', idx: 4, label: 'Gardien' },
 ];
 
-// =========================================================================
-// FENÊTRES DE MERCATO
-// =========================================================================
+function logClubTransfer(career, entry) {
+  if (!career) return;
+  if (!Array.isArray(career.clubTransfers)) career.clubTransfers = [];
+  career.clubTransfers.unshift({
+    season: career.season || 1,
+    round: (career.roundIdx || 0) + 1,
+    ...entry,
+  });
+  if (career.clubTransfers.length > 60) career.clubTransfers.length = 60;
+}
+
 export function isTransferWindowOpen(career) {
   if (!career || career.phase === 'INTRO') return false;
   const r = career.roundIdx || 0;
@@ -42,9 +50,6 @@ export function getWindowLabel(career) {
   return 'Mercato fermé (Joueurs libres uniquement)';
 }
 
-// =========================================================================
-// SCOUTING & BROUILLARD
-// =========================================================================
 export function getScoutsMaxPerWeek(club) {
   const lvl = club?.infra?.scouting || 1;
   return 1 + lvl + getExtraScoutObs(club);
@@ -95,9 +100,6 @@ function findPlayerInWorld(career, playerId) {
   return null;
 }
 
-// =========================================================================
-// SALAIRES EFFECTIFS (AVEC PART DE SALAIRE EN PRÊT)
-// =========================================================================
 export function getEffectiveWage(player) {
   if (!player) return 0;
   const base = player.sal || 0;
@@ -113,9 +115,6 @@ function recalcWages(club) {
   club.weeklyWageTotal = club.roster.reduce((s, p) => s + getEffectiveWage(p), 0);
 }
 
-// =========================================================================
-// JOUEURS LIBRES (SANS CONTRAT)
-// =========================================================================
 export function ensureFreeAgents(career) {
   if (!career.freeAgents || career.freeAgents.length < 6) {
     career.freeAgents = career.freeAgents || [];
@@ -135,51 +134,24 @@ export function ensureFreeAgents(career) {
         id: `fa_${Date.now()}_${Math.floor(Math.random() * 99999)}`,
         n: `${pick(pool.first)} ${pick(pool.last)}`,
         num: randInt(12, 49),
-        pos,
-        age,
-        ret: randInt(34, 39),
-        ovr,
-        pot,
-        st,
-        stMax,
-        attrV: 2,
-        econV: 3,
-        val,
-        sal,
-        con: 0,
-        fit: 92,
-        mor: 75,
-        inj: 0,
-        yc: 0,
-        sus: 0,
-        known: false,
-        sc: 0,
-        gs: [0, 0, 0, 0, 0, 0, 0],
+        pos, age, ret: randInt(34, 39), ovr, pot, st, stMax,
+        attrV: 2, econV: 3, val, sal, con: 0, fit: 92, mor: 75,
+        inj: 0, yc: 0, sus: 0, known: false, sc: 0,
+        gs: [0, 0, 0, 0, 0, 0, 0], hist: [],
       });
     }
   }
   return career.freeAgents;
 }
 
-// =========================================================================
-// RECHERCHE AVANCÉE & TRIS
-// =========================================================================
 export function getBuyPrice(player) {
   return Math.round(((player?.val || 0) * 1.1) / 10000) * 10000;
 }
 
 export function searchMarketPlayers(career, {
-  pos = 'ALL',
-  maxPrice = 999999999,
-  maxAge = 99,
-  minOvr = 0,
-  statKey = 'NONE',
-  statMin = 0,
-  onlyKnown = false,
-  onlyLoanable = false,
-  trait = 'ALL',
-  sortBy = 'VAL_DESC',
-  query = '',
+  pos = 'ALL', maxPrice = 999999999, maxAge = 99, minOvr = 0,
+  statKey = 'NONE', statMin = 0, onlyKnown = false, onlyLoanable = false,
+  trait = 'ALL', sortBy = 'VAL_DESC', query = '',
 } = {}) {
   const q = normTxt(query.trim());
   const userClubId = career.userClubId;
@@ -225,9 +197,6 @@ export function searchMarketPlayers(career, {
   return results.slice(0, 50);
 }
 
-// =========================================================================
-// ACHATS & PRÊTS NÉGOCIABLES
-// =========================================================================
 export function getLoanEligibility(career, player, seller) {
   const userClub = career?.clubs?.[career.userClubId];
   if (!userClub || !seller || !player) return { ok: false, reason: 'Données invalides.' };
@@ -244,7 +213,7 @@ export function getLoanEligibility(career, player, seller) {
     return { ok: false, reason: `${player.n} est un titulaire/cadre de ${seller.name} : prêt refusé.` };
   }
   if (player.ovr > userOvr + 6) {
-    return { ok: false, reason: `${player.n} vise un club d'un niveau plus proche (écart de note trop grand).` };
+    return { ok: false, reason: `${player.n} vise un club d'un niveau plus proche.` };
   }
   return { ok: true, reason: '' };
 }
@@ -291,32 +260,18 @@ export function evaluateLoanOffer(career, player, seller, terms = {}) {
   const userOvr = computeTeamOvr(userClub);
   const score = scoreLoanTerms(player, userOvr, { feeMult, wageShare, hasOption, optionMult });
   const verdict = score >= 76 ? 'VERY_LIKELY' : score >= 62 ? 'LIKELY' : score >= 46 ? 'HARD' : 'UNLIKELY';
-  const verdictLabel = verdict === 'VERY_LIKELY'
-    ? 'Très favorable'
-    : verdict === 'LIKELY'
-      ? 'Accord probable'
-      : verdict === 'HARD'
-        ? 'Négociation serrée'
-        : 'Refus probable';
+  const verdictLabel = verdict === 'VERY_LIKELY' ? 'Très favorable' : verdict === 'LIKELY' ? 'Accord probable' : verdict === 'HARD' ? 'Négociation serrée' : 'Refus probable';
 
   let counterTerms = null;
   if (score < 62) {
-    let cFee = feeMult;
-    let cWage = wageShare;
-    let cOpt = optionMult;
-    let cScore = score;
+    let cFee = feeMult, cWage = wageShare, cOpt = optionMult, cScore = score;
     if (cWage < 0.75) { cWage = 0.75; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
     if (cScore < 62 && cFee < 1.0) { cFee = 1.0; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
     if (cScore < 62 && hasOption && cOpt < 1.2) { cOpt = 1.2; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
     if (cScore < 62 && cWage < 1.0) { cWage = 1.0; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
-    if (cScore < 62 && cFee < 1.25) { cFee = 1.25; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
-    if (cScore < 62 && hasOption && cOpt < 1.35) { cOpt = 1.35; cScore = scoreLoanTerms(player, userOvr, { feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt }); }
-    if (cScore < 62 && cFee < 1.45) { cFee = 1.45; }
+    if (cScore < 62 && cFee < 1.25) cFee = 1.25;
     counterTerms = {
-      feeMult: cFee,
-      wageShare: cWage,
-      hasOption,
-      optionMult: cOpt,
+      feeMult: cFee, wageShare: cWage, hasOption, optionMult: cOpt,
       loanFee: Math.max(30000, Math.round((baseFee * cFee) / 10000) * 10000),
       weeklyWagePaid: Math.round((player?.sal || 0) * cWage),
       optionPrice: hasOption ? calcLoanOptionPrice(player, cOpt) : 0,
@@ -348,18 +303,15 @@ export function buyPlayer(career, playerId, fromClubId) {
   if (userClub.budget < price) return { ok: false, msg: `Budget insuffisant (${(price / 1e6).toFixed(2)} M€ requis).` };
 
   seller.roster.splice(idx, 1);
-  player.known = true;
-  player.sc = 100;
-  player.con = 3;
-  delete player.onLoanFrom;
-  delete player.loanWageShare;
-  delete player.loanOption;
+  player.known = true; player.sc = 100; player.con = 3;
+  delete player.onLoanFrom; delete player.loanWageShare; delete player.loanOption; delete player.transferListed;
   userClub.roster.push(player);
 
   userClub.budget -= price;
   seller.budget += price;
   recalcWages(userClub);
   recalcWages(seller);
+  logClubTransfer(career, { type: 'IN', playerName: player.n, pos: player.pos, ovr: player.ovr, otherClub: seller.name, amount: price });
   return { ok: true, msg: `${player.n} rejoint ${userClub.name} pour ${(price / 1e6).toFixed(2)} M€ !` };
 }
 
@@ -377,26 +329,16 @@ export function loanPlayer(career, playerId, fromClubId, terms = null, opts = {}
   const effTerms = terms || { feeMult: 1.0, wageShare: 1.0, hasOption: false, optionMult: 1.15 };
   const ev = evaluateLoanOffer(career, player, seller, effTerms);
   if (!ev.ok) return { ok: false, status: 'REJECTED', msg: ev.reason };
-
-  if (userClub.budget < ev.loanFee) {
-    return { ok: false, status: 'REJECTED', msg: `Frais de prêt trop élevés (${(ev.loanFee / 1e6).toFixed(2)} M€ requis).` };
-  }
+  if (userClub.budget < ev.loanFee) return { ok: false, status: 'REJECTED', msg: `Frais de prêt trop élevés (${(ev.loanFee / 1e6).toFixed(2)} M€ requis).` };
 
   const accepted = opts.forceAccept || ev.score >= 62 || (ev.score >= 46 && Math.random() < 0.45);
   if (!accepted) {
-    return {
-      ok: false,
-      status: 'COUNTER',
-      msg: `${seller.name} trouve l'offre trop juste et propose une contre-offre.`,
-      counterTerms: ev.counterTerms,
-    };
+    return { ok: false, status: 'COUNTER', msg: `${seller.name} trouve l'offre trop juste et propose une contre-offre.`, counterTerms: ev.counterTerms };
   }
 
   seller.roster.splice(idx, 1);
-  player.known = true;
-  player.sc = 100;
-  player.onLoanFrom = fromClubId;
-  player.loanWageShare = ev.wageShare;
+  player.known = true; player.sc = 100;
+  player.onLoanFrom = fromClubId; player.loanWageShare = ev.wageShare;
   if (ev.hasOption && ev.optionPrice > 0) player.loanOption = ev.optionPrice;
   else delete player.loanOption;
   userClub.roster.push(player);
@@ -405,36 +347,66 @@ export function loanPlayer(career, playerId, fromClubId, terms = null, opts = {}
   seller.budget += ev.loanFee;
   recalcWages(userClub);
   recalcWages(seller);
+  logClubTransfer(career, { type: 'LOAN_IN', playerName: player.n, pos: player.pos, ovr: player.ovr, otherClub: seller.name, amount: ev.loanFee });
+  return { ok: true, status: 'ACCEPTED', msg: `${player.n} arrive en prêt pour ${(ev.loanFee / 1e6).toFixed(2)} M€ !` };
+}
 
-  const optTxt = ev.hasOption ? ` · option ${(ev.optionPrice / 1e6).toFixed(2)} M€` : '';
-  return {
-    ok: true,
-    status: 'ACCEPTED',
-    msg: `${player.n} arrive en prêt (${Math.round(ev.wageShare * 100)}% sal.${optTxt}) pour ${(ev.loanFee / 1e6).toFixed(2)} M€ !`,
-  };
+// Lot 7C : Prêt sortant (envoyer un de ses joueurs en prêt pour la saison)
+export function loanOutPlayer(career, playerId) {
+  if (!isTransferWindowOpen(career)) return { ok: false, msg: 'Les prêts sortants se font pendant le mercato.' };
+  const userClub = career?.clubs?.[career.userClubId];
+  if (!userClub) return { ok: false, msg: 'Club introuvable.' };
+  if (userClub.roster.length <= 16) return { ok: false, msg: 'Impossible de prêter : minimum 16 joueurs requis.' };
+
+  const idx = userClub.roster.findIndex((p) => p.id === playerId);
+  if (idx < 0) return { ok: false, msg: 'Joueur introuvable.' };
+  const player = userClub.roster[idx];
+  if (player.onLoanFrom) return { ok: false, msg: 'Ce joueur est déjà en prêt chez toi.' };
+  if (player.pos === 'GK' && userClub.roster.filter((x) => x.pos === 'GK').length <= 1) {
+    return { ok: false, msg: 'Impossible de prêter ton dernier gardien.' };
+  }
+
+  const targets = Object.values(career.clubs || {})
+    .filter((c) => c.id !== userClub.id && (c.roster?.length || 0) < 25)
+    .map((c) => ({ c, score: Math.abs((c.rep || 65) - (player.ovr - 2)) + Math.random() * 8 }))
+    .sort((a, b) => a.score - b.score);
+
+  const dest = targets[0]?.c;
+  if (!dest) return { ok: false, msg: 'Aucun club intéressé par un prêt actuellement.' };
+
+  const fee = Math.max(20000, Math.round(((player.val || 80000) * 0.08) / 10000) * 10000);
+  userClub.roster.splice(idx, 1);
+  if (career.focusPlayerId === player.id) career.focusPlayerId = null;
+
+  player.onLoanFrom = userClub.id;
+  player.loanWageShare = 0.8;
+  delete player.transferListed;
+  dest.roster.push(player);
+
+  userClub.budget += fee;
+  dest.budget = Math.max(0, (dest.budget || 0) - fee);
+  recalcWages(userClub);
+  recalcWages(dest);
+  logClubTransfer(career, { type: 'LOAN_OUT', playerName: player.n, pos: player.pos, ovr: player.ovr, otherClub: dest.name, amount: fee });
+  return { ok: true, msg: `${player.n} prêté à ${dest.name} jusqu'à fin de saison (+${(fee / 1e6).toFixed(2)} M€) !` };
 }
 
 export function exerciseLoanOption(career, playerId) {
   const userClub = career.clubs[career.userClubId];
   if (!userClub) return { ok: false, msg: 'Club introuvable.' };
   const player = userClub.roster.find((p) => p.id === playerId);
-  if (!player || !player.onLoanFrom || !player.loanOption) {
-    return { ok: false, msg: 'Aucune option d\'achat sur ce joueur.' };
-  }
+  if (!player || !player.onLoanFrom || !player.loanOption) return { ok: false, msg: 'Aucune option d\'achat sur ce joueur.' };
   const price = player.loanOption;
-  if (userClub.budget < price) {
-    return { ok: false, msg: `Budget insuffisant (${(price / 1e6).toFixed(2)} M€ requis).` };
-  }
+  if (userClub.budget < price) return { ok: false, msg: `Budget insuffisant (${(price / 1e6).toFixed(2)} M€ requis).` };
   const seller = career.clubs[player.onLoanFrom];
   userClub.budget -= price;
   if (seller) seller.budget += price;
 
-  delete player.onLoanFrom;
-  delete player.loanWageShare;
-  delete player.loanOption;
+  delete player.onLoanFrom; delete player.loanWageShare; delete player.loanOption;
   player.con = 3;
   player.mor = clamp((player.mor ?? 75) + 8, 20, 100);
   recalcWages(userClub);
+  logClubTransfer(career, { type: 'IN', playerName: player.n, pos: player.pos, ovr: player.ovr, otherClub: seller?.name || 'Option', amount: price });
   return { ok: true, msg: `Option d'achat levée : ${player.n} est transféré définitivement pour ${(price / 1e6).toFixed(2)} M€ !` };
 }
 
@@ -446,18 +418,14 @@ export function signFreeAgent(career, playerId) {
   const idx = list.findIndex((p) => p.id === playerId);
   if (idx < 0) return { ok: false, msg: 'Joueur libre introuvable.' };
   const player = list.splice(idx, 1)[0];
-  player.known = true;
-  player.sc = 100;
-  player.con = 2;
+  player.known = true; player.sc = 100; player.con = 2;
   userClub.roster.push(player);
   if (career.focusPlayerId === playerId) career.focusPlayerId = null;
   recalcWages(userClub);
+  logClubTransfer(career, { type: 'IN', playerName: player.n, pos: player.pos, ovr: player.ovr, otherClub: 'Libre', amount: 0 });
   return { ok: true, msg: `${player.n} signe gratuitement (salaire ${(player.sal / 1000).toFixed(1)} k€/sem) !` };
 }
 
-// =========================================================================
-// RÉSILIATION DE CONTRAT
-// =========================================================================
 export function getReleaseCompensation(player) {
   if (!player || player.onLoanFrom) return 0;
   const con = player.con ?? 0;
@@ -469,7 +437,6 @@ export function releasePlayer(career, playerId) {
   const userClub = career.clubs[career.userClubId];
   if (!userClub) return { ok: false, msg: 'Club introuvable.' };
   if (userClub.roster.length <= 16) return { ok: false, msg: 'Impossible de libérer : minimum 16 joueurs requis.' };
-
   const idx = userClub.roster.findIndex((p) => p.id === playerId);
   if (idx < 0) return { ok: false, msg: 'Joueur introuvable.' };
   const player = userClub.roster[idx];
@@ -477,31 +444,21 @@ export function releasePlayer(career, playerId) {
   if (player.pos === 'GK' && userClub.roster.filter((x) => x.pos === 'GK').length <= 1) {
     return { ok: false, msg: 'Impossible de libérer ton dernier gardien.' };
   }
-
   const comp = getReleaseCompensation(player);
-  if (userClub.budget < comp) {
-    return { ok: false, msg: `Budget insuffisant pour l'indemnité (${(comp / 1e6).toFixed(2)} M€ requis).` };
-  }
+  if (userClub.budget < comp) return { ok: false, msg: `Budget insuffisant (${(comp / 1e6).toFixed(2)} M€ requis).` };
 
   userClub.roster.splice(idx, 1);
   userClub.budget -= comp;
   if (career.focusPlayerId === playerId) career.focusPlayerId = null;
   if (career.transferOffers) delete career.transferOffers[playerId];
-
-  player.con = 0;
-  player.known = true;
-  player.sc = 100;
+  player.con = 0; player.known = true; player.sc = 100;
   career.freeAgents = career.freeAgents || [];
   career.freeAgents.unshift(player);
-
   recalcWages(userClub);
-  const compTxt = comp > 0 ? ` (indemnité ${(comp / 1e6).toFixed(2)} M€)` : ' (sans indemnité)';
-  return { ok: true, msg: `Contrat de ${player.n} résilié${compTxt}.` };
+  logClubTransfer(career, { type: 'OUT', playerName: player.n, pos: player.pos, ovr: player.ovr, otherClub: 'Résilié', amount: -comp });
+  return { ok: true, msg: `Contrat de ${player.n} résilié.` };
 }
 
-// =========================================================================
-// VENTE PAR OFFRES DE CLUBS MULTIPLES
-// =========================================================================
 export function getPlayerTransferOffers(career, playerId) {
   if (!career?.transferOffers || !playerId) return [];
   return Array.isArray(career.transferOffers[playerId]) ? career.transferOffers[playerId] : [];
@@ -512,7 +469,6 @@ export function requestTransferOffers(career, playerId) {
   const userClub = career.clubs[career.userClubId];
   if (!userClub) return { ok: false, offers: [], msg: 'Club introuvable.' };
   if (userClub.roster.length <= 16) return { ok: false, offers: [], msg: 'Impossible de vendre : minimum 16 joueurs requis.' };
-
   const player = userClub.roster.find((p) => p.id === playerId);
   if (!player) return { ok: false, offers: [], msg: 'Joueur introuvable.' };
   if (player.onLoanFrom) return { ok: false, offers: [], msg: 'Impossible de vendre un joueur prêté.' };
@@ -526,47 +482,25 @@ export function requestTransferOffers(career, playerId) {
   const existing = getPlayerTransferOffers(career, playerId);
 
   if (career.offerReqKeys[playerId] === roundKey) {
-    if (existing.length > 0) {
-      return { ok: true, offers: existing, msg: `${existing.length} offre(s) déjà en cours pour ${player.n}.` };
-    }
-    return { ok: false, offers: [], msg: 'Aucune nouvelle offre cette semaine : réessaie à la prochaine journée.' };
+    if (existing.length > 0) return { ok: true, offers: existing, msg: `${existing.length} offre(s) déjà en cours.` };
+    return { ok: false, offers: [], msg: 'Aucune nouvelle offre cette semaine.' };
   }
 
   const allBuyers = Object.values(career.clubs).filter((c) => c.id !== userClub.id);
   const scored = allBuyers
-    .map((c) => {
-      const ovrDist = Math.abs((c.rep || 65) - player.ovr);
-      const canPay = (c.budget || 0) >= (player.val || 0) * 0.75;
-      return { c, score: (canPay ? 0 : 28) + ovrDist + Math.random() * 14 };
-    })
+    .map((c) => ({ c, score: ((c.budget || 0) >= (player.val || 0) * 0.75 ? 0 : 28) + Math.abs((c.rep || 65) - player.ovr) + Math.random() * 14 }))
     .sort((a, b) => a.score - b.score);
 
-  const count = (player.age || 25) >= 32 ? 2 : (player.ovr >= 78 || (player.pot || player.ovr) >= player.ovr + 6 ? randInt(3, 4) : randInt(2, 3));
+  const count = (player.age || 25) >= 32 ? 2 : (player.transferListed ? 4 : randInt(2, 3));
   const pickedBuyers = scored.slice(0, count).map((x) => x.c);
-  const formBonus = (player.gs?.[1] || 0) >= 5 ? 0.06 : 0;
-  const ageBonus = (player.age || 25) <= 23 ? 0.05 : ((player.age || 25) >= 31 ? -0.06 : 0);
-
   const offers = pickedBuyers.map((buyer, i) => {
-    const baseMult = i === 0
-      ? 0.78 + Math.random() * 0.11
-      : i === pickedBuyers.length - 1
-        ? 0.99 + Math.random() * 0.13
-        : 0.89 + Math.random() * 0.10;
-    const mult = clamp(baseMult + formBonus + ageBonus, 0.72, 1.18);
+    const mult = clamp(0.84 + i * 0.08 + Math.random() * 0.1, 0.74, 1.18);
     const amount = Math.max(50000, Math.round(((player.val || 100000) * mult) / 10000) * 10000);
-    const ceilingMult = 1.10 + Math.random() * 0.14;
-    const maxAmount = Math.max(amount, Math.round((amount * ceilingMult) / 10000) * 10000);
+    const maxAmount = Math.max(amount, Math.round((amount * (1.1 + Math.random() * 0.14)) / 10000) * 10000);
     return {
       id: `off_${Date.now()}_${i}_${Math.floor(Math.random() * 9999)}`,
-      playerId,
-      buyerId: buyer.id,
-      buyerName: buyer.name,
-      buyerCountry: buyer.country,
-      buyerDiv: buyer.div,
-      amount,
-      maxAmount,
-      countered: false,
-      status: 'PENDING',
+      playerId, buyerId: buyer.id, buyerName: buyer.name, buyerCountry: buyer.country, buyerDiv: buyer.div,
+      amount, maxAmount, countered: false, status: 'PENDING',
     };
   }).sort((a, b) => b.amount - a.amount);
 
@@ -578,20 +512,13 @@ export function requestTransferOffers(career, playerId) {
 export function acceptTransferOffer(career, playerId, offerId) {
   if (!isTransferWindowOpen(career)) return { ok: false, msg: 'Ventes possibles uniquement pendant le mercato.' };
   const userClub = career.clubs[career.userClubId];
-  if (!userClub) return { ok: false, msg: 'Club introuvable.' };
-  if (userClub.roster.length <= 16) return { ok: false, msg: 'Impossible de vendre : minimum 16 joueurs requis.' };
-
+  if (!userClub || userClub.roster.length <= 16) return { ok: false, msg: 'Impossible de vendre : minimum 16 joueurs requis.' };
   const offers = getPlayerTransferOffers(career, playerId);
   const offer = offers.find((o) => o.id === offerId);
   if (!offer) return { ok: false, msg: 'Offre introuvable.' };
-
   const idx = userClub.roster.findIndex((p) => p.id === playerId);
   if (idx < 0) return { ok: false, msg: 'Joueur introuvable.' };
   const player = userClub.roster[idx];
-  if (player.onLoanFrom) return { ok: false, msg: 'Impossible de vendre un joueur prêté.' };
-  if (player.pos === 'GK' && userClub.roster.filter((x) => x.pos === 'GK').length <= 1) {
-    return { ok: false, msg: 'Impossible de vendre ton dernier gardien.' };
-  }
 
   userClub.roster.splice(idx, 1);
   userClub.budget += offer.amount;
@@ -600,15 +527,14 @@ export function acceptTransferOffer(career, playerId, offerId) {
   const buyer = career.clubs[offer.buyerId];
   if (buyer) {
     player.con = 3;
-    delete player.onLoanFrom;
-    delete player.loanWageShare;
-    delete player.loanOption;
+    delete player.onLoanFrom; delete player.loanWageShare; delete player.loanOption; delete player.transferListed;
     buyer.roster.push(player);
     buyer.budget = Math.max(0, (buyer.budget || 0) - offer.amount);
     recalcWages(buyer);
   }
   recalcWages(userClub);
   if (career.transferOffers) delete career.transferOffers[playerId];
+  logClubTransfer(career, { type: 'OUT', playerName: player.n, pos: player.pos, ovr: player.ovr, otherClub: offer.buyerName, amount: offer.amount });
   return { ok: true, msg: `${player.n} vendu à ${offer.buyerName} pour ${(offer.amount / 1e6).toFixed(2)} M€ !` };
 }
 
@@ -626,85 +552,33 @@ export function counterTransferOffer(career, playerId, offerId, pct = 12) {
   const idx = offers.findIndex((o) => o.id === offerId);
   if (idx < 0) return { ok: false, status: 'MISSING', msg: 'Offre introuvable.' };
   const offer = offers[idx];
-  if (offer.countered) {
-    return { ok: false, status: 'FINAL', msg: `${offer.buyerName} ne bougera plus sur cette offre.` };
-  }
-  const safePct = clamp(Number(pct || 12), 5, 35);
-  const asked = Math.round((offer.amount * (1 + safePct / 100)) / 10000) * 10000;
+  if (offer.countered) return { ok: false, status: 'FINAL', msg: `${offer.buyerName} ne bougera plus.` };
+  const asked = Math.round((offer.amount * (1 + clamp(Number(pct || 12), 5, 35) / 100)) / 10000) * 10000;
   offer.countered = true;
 
   if (asked <= offer.maxAmount) {
-    offer.amount = asked;
-    offer.status = 'ACCEPTED';
-    return { ok: true, status: 'ACCEPTED', msg: `${offer.buyerName} accepte ${(asked / 1e6).toFixed(2)} M€ ! Clique Accepter pour conclure.` };
+    offer.amount = asked; offer.status = 'ACCEPTED';
+    return { ok: true, status: 'ACCEPTED', msg: `${offer.buyerName} accepte ${(asked / 1e6).toFixed(2)} M€ !` };
   }
   if (asked <= offer.maxAmount * 1.12) {
     const mid = Math.max(offer.amount + 10000, Math.round(((offer.amount + offer.maxAmount) * 0.5) / 10000) * 10000);
-    offer.amount = mid;
-    offer.status = 'FINAL';
-    return { ok: true, status: 'FINAL', msg: `${offer.buyerName} coupe la poire en deux : offre finale ${(mid / 1e6).toFixed(2)} M€.` };
+    offer.amount = mid; offer.status = 'FINAL';
+    return { ok: true, status: 'FINAL', msg: `Offre finale de ${offer.buyerName} : ${(mid / 1e6).toFixed(2)} M€.` };
   }
   offers.splice(idx, 1);
   if (offers.length === 0 && career.transferOffers) delete career.transferOffers[playerId];
-  return { ok: false, status: 'WALKED', msg: `${offer.buyerName} juge la demande trop élevée et se retire.` };
+  return { ok: false, status: 'WALKED', msg: `${offer.buyerName} se retire des négociations.` };
 }
 
-export function sellPlayer(career, playerId) {
-  return requestTransferOffers(career, playerId);
-}
+export function sellPlayer(career, playerId) { return requestTransferOffers(career, playerId); }
 
-// =========================================================================
-// INFRASTRUCTURES (6 BÂTIMENTS, NIVEAUX 1 À 5 + ENTRETIEN + VÉTUSTÉ)
-// =========================================================================
 export const INFRA_DEFS = [
-  {
-    key: 'stadium',
-    label: 'Stade',
-    desc: '+6 000 places & recettes billetterie',
-    upgradeCosts: [8000000, 18000000, 38000000, 72000000],
-    upkeepByLvl: [7000, 19000, 38000, 72000, 125000],
-    wearRange: [10, 17],
-  },
-  {
-    key: 'training',
-    label: 'Centre d\'entraînement',
-    desc: 'Progression des attributs + rapide',
-    upgradeCosts: [900000, 2200000, 5200000, 11000000],
-    upkeepByLvl: [4500, 11000, 22000, 42000, 72000],
-    wearRange: [13, 21],
-  },
-  {
-    key: 'youth',
-    label: 'Centre de formation',
-    desc: 'Meilleurs jeunes promus chaque été',
-    upgradeCosts: [750000, 1800000, 4400000, 9500000],
-    upkeepByLvl: [3500, 9000, 19000, 36000, 62000],
-    wearRange: [12, 20],
-  },
-  {
-    key: 'scouting',
-    label: 'Centre de recrutement',
-    desc: '+ d\'obs/sem & + de places recruteurs',
-    upgradeCosts: [500000, 1300000, 3200000, 7200000],
-    upkeepByLvl: [2800, 7200, 14500, 27000, 48000],
-    wearRange: [11, 18],
-  },
-  {
-    key: 'medical',
-    label: 'Centre kiné',
-    desc: 'Moins de blessures & + de places kinés',
-    upgradeCosts: [600000, 1500000, 3800000, 8500000],
-    upkeepByLvl: [3200, 8200, 17500, 33000, 56000],
-    wearRange: [11, 18],
-  },
-  {
-    key: 'merch',
-    label: 'Boutique & Merchandising',
-    desc: 'Revenus hebdomadaires (maillots & produits)',
-    upgradeCosts: [700000, 1800000, 4500000, 10000000],
-    upkeepByLvl: [2800, 7000, 15000, 28000, 48000],
-    wearRange: [10, 16],
-  },
+  { key: 'stadium', label: 'Stade', desc: '+6 000 places & recettes billetterie', upgradeCosts: [8000000, 18000000, 38000000, 72000000], upkeepByLvl: [7000, 19000, 38000, 72000, 125000], wearRange: [10, 17] },
+  { key: 'training', label: 'Centre d\'entraînement', desc: 'Progression des attributs + rapide', upgradeCosts: [900000, 2200000, 5200000, 11000000], upkeepByLvl: [4500, 11000, 22000, 42000, 72000], wearRange: [13, 21] },
+  { key: 'youth', label: 'Centre de formation', desc: 'Meilleurs jeunes promus chaque été', upgradeCosts: [750000, 1800000, 4400000, 9500000], upkeepByLvl: [3500, 9000, 19000, 36000, 62000], wearRange: [12, 20] },
+  { key: 'scouting', label: 'Centre de recrutement', desc: '+ d\'obs/sem & + de places recruteurs', upgradeCosts: [500000, 1300000, 3200000, 7200000], upkeepByLvl: [2800, 7200, 14500, 27000, 48000], wearRange: [11, 18] },
+  { key: 'medical', label: 'Centre kiné', desc: 'Moins de blessures & + de places kinés', upgradeCosts: [600000, 1500000, 3800000, 8500000], upkeepByLvl: [3200, 8200, 17500, 33000, 56000], wearRange: [11, 18] },
+  { key: 'merch', label: 'Boutique & Merchandising', desc: 'Revenus hebdomadaires (maillots & produits)', upgradeCosts: [700000, 1800000, 4500000, 10000000], upkeepByLvl: [2800, 7000, 15000, 28000, 48000], wearRange: [10, 16] },
 ];
 
 export function getInfraUpgradeCost(key, currentLvl) {
@@ -715,18 +589,14 @@ export function getInfraUpgradeCost(key, currentLvl) {
 
 export function getInfraUpkeep(key, lvl) {
   const def = INFRA_DEFS.find((d) => d.key === key);
-  if (!def) return 0;
-  return def.upkeepByLvl[clamp((lvl || 1) - 1, 0, 4)] || 0;
+  return def ? (def.upkeepByLvl[clamp((lvl || 1) - 1, 0, 4)] || 0) : 0;
 }
 
 export function getInfraRenovateCost(key, currentLvl, cond) {
   const def = INFRA_DEFS.find((d) => d.key === key);
   if (!def || (cond ?? 100) >= 85) return null;
-  const ref = currentLvl <= 1
-    ? def.upgradeCosts[0] * 0.28
-    : def.upgradeCosts[clamp(currentLvl - 2, 0, 3)];
-  const missing = clamp((100 - (cond ?? 100)) / 100, 0.1, 1.0);
-  return Math.max(40000, Math.round((ref * 0.24 * missing) / 10000) * 10000);
+  const ref = currentLvl <= 1 ? def.upgradeCosts[0] * 0.28 : def.upgradeCosts[clamp(currentLvl - 2, 0, 3)];
+  return Math.max(40000, Math.round((ref * 0.24 * clamp((100 - (cond ?? 100)) / 100, 0.1, 1.0)) / 10000) * 10000);
 }
 
 export function upgradeInfra(career, key) {
@@ -737,59 +607,49 @@ export function upgradeInfra(career, key) {
   if (cur >= 5) return { ok: false, msg: 'Niveau maximum atteint (5/5).' };
   const cost = getInfraUpgradeCost(key, cur);
   if (club.budget < cost) return { ok: false, msg: `Budget insuffisant (${(cost / 1e6).toFixed(2)} M€ requis).` };
-
   club.budget -= cost;
   club.infra[key] = cur + 1;
   club.infraCond[key] = 100;
   if (key === 'stadium') club.stadiumCap = (club.stadiumCap || 10000) + 6000;
-  return { ok: true, msg: `Amélioration terminée : niveau ${cur + 1}/5 (état 100%) !` };
+  return { ok: true, msg: `Amélioration terminée : niveau ${cur + 1}/5 !` };
 }
 
 export function renovateInfra(career, key) {
   const club = career.clubs[career.userClubId];
   if (!club) return { ok: false, msg: 'Club introuvable.' };
   ensureClubInfraState(club);
-  const lvl = club.infra[key] || 1;
-  const cond = club.infraCond[key] ?? 100;
-  const cost = getInfraRenovateCost(key, lvl, cond);
+  const cost = getInfraRenovateCost(key, club.infra[key] || 1, club.infraCond[key] ?? 100);
   if (!cost) return { ok: false, msg: 'Infrastructure déjà en bon état.' };
   if (club.budget < cost) return { ok: false, msg: `Budget insuffisant (${(cost / 1e6).toFixed(2)} M€ requis).` };
-
   club.budget -= cost;
   club.infraCond[key] = 100;
   return { ok: true, msg: 'Rénovation terminée : état remis à 100% !' };
 }
 
-// =========================================================================
-// FINANCES HEBDOMADAIRES (RECALCULÉES EN DIRECT + MERCH, STAFF & PRÊTS)
-// =========================================================================
+// Lot 7C : Revenus dynamiques indexés sur la progression réelle de l'OVR du club
 export function computeWeeklyFinance(career, isHomeMatch = false) {
   const club = career.clubs[career.userClubId];
   if (!club) return { tv: 0, tickets: 0, merch: 0, wages: 0, staffWages: 0, playerCount: 0, upkeep: 0, upkeepItems: [], net: 0 };
   ensureClubInfraState(club);
 
+  const effRep = Math.max(club.rep || 60, computeTeamOvr(club));
   const tv = club.div === 1
-    ? Math.round(115000 + Math.pow(Math.max(0, (club.rep || 65) - 60), 1.65) * 6800)
-    : Math.round(35000 + Math.max(0, (club.rep || 55) - 48) * 3800);
+    ? Math.round(125000 + Math.pow(Math.max(0, effRep - 58), 1.68) * 7400)
+    : Math.round(40000 + Math.max(0, effRep - 48) * 4400);
 
-  const fillRate = clamp(0.58 + ((club.rep || 60) - 60) * 0.01, 0.52, 0.96);
-  const ticketPrice = club.div === 1
-    ? Math.round(22 + Math.max(0, (club.rep || 68) - 68) * 1.1)
-    : 15;
+  const fillRate = clamp(0.58 + (effRep - 60) * 0.01, 0.52, 0.96);
+  const ticketPrice = club.div === 1 ? Math.round(22 + Math.max(0, effRep - 66) * 1.15) : 16;
   const tickets = isHomeMatch ? Math.round((club.stadiumCap || 10000) * fillRate * ticketPrice) : 0;
 
   const merchLvl = clamp(club.infra.merch || 1, 1, 5);
   const merchCond = clamp((club.infraCond?.merch ?? 100) / 100, 0.55, 1.0);
-  const merchBase = [16000, 38000, 76000, 140000, 240000][merchLvl - 1] || 16000;
-  const repMult = clamp(0.65 + ((club.rep || 65) - 55) * 0.025, 0.6, 1.75);
+  const merchBase = [18000, 42000, 82000, 150000, 260000][merchLvl - 1] || 18000;
+  const repMult = clamp(0.65 + (effRep - 55) * 0.028, 0.6, 1.9);
   const merch = Math.round(merchBase * repMult * merchCond);
 
   const wages = club.roster.reduce((s, p) => s + getEffectiveWage(p), 0);
   club.weeklyWageTotal = wages;
-  const upkeepItems = INFRA_DEFS.map((d) => {
-    const lvl = club.infra[d.key] || 1;
-    return { key: d.key, label: d.label, lvl, amount: getInfraUpkeep(d.key, lvl) };
-  });
+  const upkeepItems = INFRA_DEFS.map((d) => ({ key: d.key, label: d.label, lvl: club.infra[d.key] || 1, amount: getInfraUpkeep(d.key, club.infra[d.key] || 1) }));
   const upkeep = upkeepItems.reduce((sum, x) => sum + x.amount, 0);
   const staffWages = getWeeklyStaffWage(club);
   const net = tv + tickets + merch - wages - upkeep - staffWages;
