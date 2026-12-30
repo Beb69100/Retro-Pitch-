@@ -1,4 +1,5 @@
 import { COUNTRIES, COUNTRY_ORDER, WEATHER_TYPES } from '../../data/countries.js';
+import { computeTeamOvr } from '../generator.js';
 import { EURO_COMPS, getTableZone } from '../europe.js';
 import { getLeagueStats } from '../season.js';
 import {
@@ -10,7 +11,7 @@ import {
   takeShootoutKick,
   simulatePendingShootout,
 } from '../state.js';
-import { esc, fmtMoney, ovrClass, kitBadge } from './helpers.js';
+import { esc, fmtMoney, kitBadge } from './helpers.js';
 
 function ensureTableUiState(career, ui) {
   if (!ui.tableSubTab || !['LEAGUE', 'PLAYERS', 'BALLON'].includes(ui.tableSubTab)) {
@@ -55,35 +56,17 @@ function computeBallonDor(career, userClubId) {
       const assists = gs[2] || 0;
       const ratSum = gs[6] || 0;
       let avgRat = 0;
-      if (mp > 0 && ratSum > 0) {
-        avgRat = ratSum / mp;
-      } else if (mp > 0) {
-        avgRat = Math.min(9.5, 6.2 + (p.ovr - 70) * 0.03 + (goals * 0.45 + assists * 0.3) / Math.max(1, mp));
-      } else {
-        continue;
-      }
-      const divBonus = club.div === 1 ? 0.15 : 0;
-      const score = avgRat + divBonus;
+      if (mp > 0 && ratSum > 0) avgRat = ratSum / mp;
+      else if (mp > 0) avgRat = Math.min(9.5, 6.2 + (p.ovr - 70) * 0.03 + (goals * 0.45 + assists * 0.3) / Math.max(1, mp));
+      else continue;
+      const score = avgRat + (club.div === 1 ? 0.15 : 0);
       list.push({
-        id: p.id,
-        name: p.n,
-        pos: p.pos,
-        ovr: p.ovr,
-        club: club.short,
-        clubId: club.id,
-        flag: COUNTRIES[club.country]?.flag || '',
-        mp,
-        goals,
-        assists,
-        avgRat,
-        score,
-        isMine: club.id === userClubId,
+        id: p.id, name: p.n, pos: p.pos, ovr: p.ovr, club: club.short, clubId: club.id,
+        flag: COUNTRIES[club.country]?.flag || '', mp, goals, assists, avgRat, score, isMine: club.id === userClubId,
       });
     }
   }
-  return list
-    .sort((a, b) => (b.score - a.score) || (b.goals - a.goals) || (b.ovr - a.ovr))
-    .slice(0, 20);
+  return list.sort((a, b) => (b.score - a.score) || (b.goals - a.goals) || (b.ovr - a.ovr)).slice(0, 20);
 }
 
 export function renderTableTab(career, club, _userLg, ui) {
@@ -96,7 +79,7 @@ export function renderTableTab(career, club, _userLg, ui) {
       ${renderLeagueSelector(career, ui)}
       <div class="cr-meta" style="padding:0 2px 4px;">${COUNTRIES[ui.tableCountry]?.flag || ''} ${esc(selLg.name)} · touche un club pour voir sa compo</div>
       <div class="cr-panel flush">
-        <div class="cr-trow head"><span>#</span><span>Club</span><span>J</span><span>DB</span><span>Pts</span></div>
+        <div class="cr-trow head"><span>#</span><span>Club</span><span>OVR</span><span>J</span><span>DB</span><span>Pts</span></div>
         ${selLg.table.map((r, idx) => {
           const c = career.clubs[r.clubId];
           const zone = getTableZone(ui.tableDiv, idx + 1, selLg.table.length);
@@ -105,6 +88,7 @@ export function renderTableTab(career, club, _userLg, ui) {
             <div class="cr-trow ${me ? 'me' : ''} ${zone ? `z-${zone.toLowerCase()}` : ''}" data-club-id="${r.clubId}" style="cursor:pointer;">
               <span class="cr-rk">${idx + 1}</span>
               <span class="cr-tname">${esc(c?.name || r.clubId)}</span>
+              <span class="cr-meta" style="font-weight:800;">${c ? computeTeamOvr(c) : '—'}</span>
               <span>${r.p}</span>
               <span>${r.gf - r.ga >= 0 ? '+' : ''}${r.gf - r.ga}</span>
               <strong>${r.pts}</strong>
@@ -195,27 +179,15 @@ export function renderTableTab(career, club, _userLg, ui) {
 
 export function bindTableEvents(rootEl, ui, rerender) {
   const career = getActiveCareer();
-  rootEl.querySelectorAll('[data-tsub]').forEach((b) => {
-    b.onclick = () => { ui.tableSubTab = b.dataset.tsub; rerender(); };
-  });
-  rootEl.querySelectorAll('[data-tcid]').forEach((b) => {
-    b.onclick = () => { ui.tableCountry = b.dataset.tcid; rerender(); };
-  });
-  rootEl.querySelectorAll('[data-tdiv]').forEach((b) => {
-    b.onclick = () => { ui.tableDiv = Number(b.dataset.tdiv); rerender(); };
-  });
+  rootEl.querySelectorAll('[data-tsub]').forEach((b) => { b.onclick = () => { ui.tableSubTab = b.dataset.tsub; rerender(); }; });
+  rootEl.querySelectorAll('[data-tcid]').forEach((b) => { b.onclick = () => { ui.tableCountry = b.dataset.tcid; rerender(); }; });
+  rootEl.querySelectorAll('[data-tdiv]').forEach((b) => { b.onclick = () => { ui.tableDiv = Number(b.dataset.tdiv); rerender(); }; });
   rootEl.querySelector('#crTableMyLeague')?.addEventListener('click', () => {
     if (!career) return;
-    ui.tableCountry = career.countryId;
-    ui.tableDiv = career.div;
-    rerender();
+    ui.tableCountry = career.countryId; ui.tableDiv = career.div; rerender();
   });
   rootEl.querySelectorAll('[data-detail]').forEach((el) => {
-    el.onclick = () => {
-      ui.detailPlayerId = el.dataset.detail;
-      ui.detailNotice = '';
-      rerender();
-    };
+    el.onclick = () => { ui.detailPlayerId = el.dataset.detail; ui.detailNotice = ''; rerender(); };
   });
 }
 
