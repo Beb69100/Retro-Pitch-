@@ -25,6 +25,8 @@ import {
   startNextSeason,
   getGlobalStats,
 } from './season.js';
+import { ensureClubStaff, getStaffEffects, getCoachProgBonus } from './staff.js';
+import { ensurePlayerTrait, normalizeTrait } from './traits.js';
 
 let activeCareer = null;
 let activeSlot = 1;
