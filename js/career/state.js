@@ -87,6 +87,7 @@ function ensurePlayerFields(p) {
   if (typeof p.con !== 'number') p.con = 2;
   if (typeof p.fit !== 'number') p.fit = 100;
   migratePlayerV2(p);
+  ensurePlayerTrait(p);
 }
 
 function ensureCareerFields(career, runWorldMigration = false) {
@@ -893,6 +894,7 @@ export function toEngineTeamPayload(club) {
     ovr: p.ovr,
     role: isBench ? 'SUB' : p.pos,
     naturalRole: p.pos,
+    trait: normalizeTrait(p.trait),
     fit: p.fit ?? 100,
     stats: {
       speed: p.st[0],
