@@ -61,6 +61,7 @@ const ui = {
   inspectClubId: null,
   inspectClubSubTab: 'COMPO',
   menuOpen: false,
+  coachModalOpen: false,
   pickSwapIdx: null,
   _lastScrollKey: '',
   _savedScrollTop: 0,
@@ -80,6 +81,7 @@ export async function openCareerScreen() {
   ui.detailNotice = '';
   ui.inspectClubId = null;
   ui.menuOpen = false;
+  ui.coachModalOpen = false;
   ui.noticeMsg = '';
   await render();
 }
@@ -101,6 +103,7 @@ export async function returnToCareerFromMatch(report) {
   ui.detailNotice = '';
   ui.inspectClubId = null;
   ui.menuOpen = false;
+  ui.coachModalOpen = false;
   ui.noticeMsg = '';
   await render();
 }
@@ -114,6 +117,7 @@ const goHub = () => {
     ui.currentTab = 'HOME';
   }
   ui.menuOpen = false;
+  ui.coachModalOpen = false;
   render();
 };
 
@@ -598,6 +602,61 @@ function renderClubInspectModal(career, userClub) {
   `;
 }
 
+function renderCoachHistoryModal(career) {
+  if (!ui.coachModalOpen) return '';
+  const archive = Array.isArray(career.seasonArchive) ? career.seasonArchive : [];
+  const trophies = Array.isArray(career.manager?.trophies) ? career.manager.trophies : [];
+  const totalSpent = archive.reduce((s, a) => s + (a.spent || 0), 0);
+  const totalEarned = archive.reduce((s, a) => s + (a.earned || 0), 0);
+
+  return `
+    <div class="cr-modal-bg top" id="crCoachBg">
+      <div class="cr-modal">
+        <div class="cr-head" style="padding-bottom:8px;">
+          <div>
+            <h2 style="font-size:16px;">👤 ${esc(career.manager?.name || 'Coach')}</h2>
+            <div class="cr-head-sub">${career.manager?.age || 38} ans · Réputation ${career.manager?.rep || 50}/99</div>
+          </div>
+          <span class="cr-badge gold">${trophies.length} 🏆</span>
+        </div>
+
+        <div class="cr-kpis">
+          <div class="cr-kpi"><span>Saisons</span><strong>${archive.length}</strong></div>
+          <div class="cr-kpi"><span>Achats</span><strong class="neg">-${fmtMoney(totalSpent)}</strong></div>
+          <div class="cr-kpi"><span>Ventes</span><strong class="pos">+${fmtMoney(totalEarned)}</strong></div>
+        </div>
+
+        ${trophies.length ? `
+          <div class="cr-panel accent-gold">
+            <label class="cr-lbl">Palmarès</label>
+            <div class="cr-note-list">${trophies.map((t) => `<div>🏆 ${esc(t)}</div>`).join('')}</div>
+          </div>
+        ` : ''}
+
+        <div class="cr-panel">
+          <label class="cr-lbl">Parcours saison par saison</label>
+          ${archive.length ? `
+            <div class="cr-stack" style="margin-top:4px;">
+              ${archive.map((a) => `
+                <div class="cr-kv" style="border-bottom:1px solid rgba(255,255,255,0.06);padding:6px 0;">
+                  <div>
+                    <div><b>S${a.season}</b> · ${esc(a.clubName)} <small class="cr-meta">(D${a.div})</small></div>
+                    <div class="cr-meta">${a.w}V · ${a.d}N · ${a.l}D · Europe : ${esc(a.euroPerf || '—')}</div>
+                    <div class="cr-meta">Achats : -${fmtMoney(a.spent || 0)} · Ventes : +${fmtMoney(a.earned || 0)}</div>
+                  </div>
+                  <span class="cr-badge ${a.rank === 1 ? 'gold' : ''}">${a.rank}e</span>
+                </div>
+              `).join('')}
+            </div>
+          ` : `<div class="cr-meta">Aucune saison archivée pour le moment.</div>`}
+        </div>
+
+        <button class="cr-btn-ghost full" id="crCoachClose" style="margin-top:6px;">Fermer</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderCareerMenuModal(club) {
   if (!ui.menuOpen) return '';
   return `
@@ -610,6 +669,7 @@ function renderCareerMenuModal(club) {
           </div>
         </div>
         <div class="cr-stack">
+          <button class="cr-btn-gold full" id="crMenuCoach">👤 Carrière du Coach</button>
           <button class="cr-btn-primary full" id="crMenuResume">Continuer la carrière</button>
           <button class="cr-btn-ghost full" id="crMenuSlots">Changer de sauvegarde (Slots)</button>
           <button class="cr-btn-danger full" id="crMenuHome">Quitter vers l'accueil</button>
@@ -660,21 +720,27 @@ function renderHub() {
     </nav>
     ${renderClubInspectModal(career, club)}
     ${renderPlayerModal(career, club, ui)}
+    ${renderCoachHistoryModal(career)}
     ${renderCareerMenuModal(club)}
   `;
 
   rootEl.querySelector('#crMenuBtn')?.addEventListener('click', () => { ui.menuOpen = true; render(); });
   const menuBg = rootEl.querySelector('#crMenuBg');
   if (menuBg) menuBg.onclick = (e) => { if (e.target === menuBg) { ui.menuOpen = false; render(); } };
+  rootEl.querySelector('#crMenuCoach')?.addEventListener('click', () => { ui.menuOpen = false; ui.coachModalOpen = true; render(); });
   rootEl.querySelector('#crMenuResume')?.addEventListener('click', () => { ui.menuOpen = false; render(); });
   rootEl.querySelector('#crMenuSlots')?.addEventListener('click', () => {
-    ui.menuOpen = false; view = 'SLOTS'; ui.detailPlayerId = null; ui.inspectClubId = null; ui.noticeMsg = ''; render();
+    ui.menuOpen = false; view = 'SLOTS'; ui.detailPlayerId = null; ui.inspectClubId = null; ui.coachModalOpen = false; ui.noticeMsg = ''; render();
   });
   rootEl.querySelector('#crMenuHome')?.addEventListener('click', () => { ui.menuOpen = false; closeCareerScreen(); });
 
+  const coachBg = rootEl.querySelector('#crCoachBg');
+  if (coachBg) coachBg.onclick = (e) => { if (e.target === coachBg) { ui.coachModalOpen = false; render(); } };
+  rootEl.querySelector('#crCoachClose')?.addEventListener('click', () => { ui.coachModalOpen = false; render(); });
+
   rootEl.querySelectorAll('[data-tab]').forEach((b) => {
     b.onclick = () => {
-      ui.currentTab = b.dataset.tab; ui.pickSwapIdx = null; ui.detailPlayerId = null; ui.inspectClubId = null; ui.noticeMsg = ''; render();
+      ui.currentTab = b.dataset.tab; ui.pickSwapIdx = null; ui.detailPlayerId = null; ui.inspectClubId = null; ui.coachModalOpen = false; ui.noticeMsg = ''; render();
     };
   });
 
