@@ -83,7 +83,9 @@ function renderClubProgressionCharts(career, club) {
   return `
     <div class="cr-panel">
       <label class="cr-lbl">📈 Progression OVR (${esc(club.name)})</label>
-      ${buildSparklineSvg(ovrPts.slice(-6), '#facc15', (v) => `${v}`)} <label class="cr-lbl" style="margin-top:8px;">💰 Évolution trésorerie</label> ${buildSparklineSvg(budPts.slice(-6), '#4ade80', (v) => `${(v / 1e6).toFixed(1)}M`)}
+      ${buildSparklineSvg(ovrPts.slice(-6), '#facc15', (v) => `${v}`)}
+      <label class="cr-lbl" style="margin-top:8px;">💰 Évolution trésorerie</label>
+      ${buildSparklineSvg(budPts.slice(-6), '#4ade80', (v) => `${(v / 1e6).toFixed(1)}M`)}
     </div>
   `;
 }
@@ -126,7 +128,7 @@ function renderTransfersBySeason(transfers) {
           ${list.map((t) => {
             const icon = t.type === 'IN' ? '🟢' : t.type === 'OUT' ? '🔴' : t.type === 'LOAN_IN' ? '🔵' : '🟡';
             const lbl = t.type === 'IN' ? 'Achat' : t.type === 'OUT' ? 'Vente' : t.type === 'LOAN_IN' ? 'Prêt (in)' : 'Prêt (out)';
-            return `<div>${icon} ${lbl} <b>${esc(t.playerName)}</b> (${t.pos}${t.ovr}) · ${esc(t.otherClub)} ·${fmtMoney(Math.abs(t.amount || 0))}</div>`;
+            return `<div>${icon} ${lbl} <b>${esc(t.playerName)}</b> (${t.pos} ${t.ovr}) · ${esc(t.otherClub)} · ${fmtMoney(Math.abs(t.amount || 0))}</div>`;
           }).join('')}
         </div>
       </div>
@@ -232,7 +234,7 @@ export function renderClubTab(career, club, fix, ui) {
           return `
             <div class="cr-card">
               <div class="cr-grow">
-                <strong>${esc(r.label)}${lvl > 0 ? `<span class="cr-badge gold">N${lvl}/5</span>` : `<span class="cr-badge">Poste libre</span>`}</strong>
+                <strong>${esc(r.label)} ${lvl > 0 ? `<span class="cr-badge gold">N${lvl}/5</span>` : `<span class="cr-badge">Poste libre</span>`}</strong>
                 <span class="cr-meta">${lvl > 0 ? `${esc(name || 'Titulaire')} · ${fmtMoney(wage)}/sem` : esc(r.desc)}</span>
               </div>
               <div class="cr-actions-inline">
@@ -249,7 +251,7 @@ export function renderClubTab(career, club, fix, ui) {
             <div class="cr-card">
               <div class="cr-grow">
                 <strong>Kiné · ${esc(p.name)} <span class="cr-badge gold">N${p.lvl}/5</span></strong>
-                <span class="cr-meta">Place ${idx + 1}/${maxPhysios} ·${fmtMoney(PHYSIO_DEF.weeklyWages[p.lvl - 1] || 0)}/sem</span>
+                <span class="cr-meta">Place ${idx + 1}/${maxPhysios} · ${fmtMoney(PHYSIO_DEF.weeklyWages[p.lvl - 1] || 0)}/sem</span>
               </div>
               <div class="cr-actions-inline">
                 ${trainCost ? `<button class="cr-btn-primary xs" data-trainphysio="${idx}" title="Payer une formation">🎓 ${fmtMoney(trainCost)}</button>` : ''}
@@ -265,7 +267,7 @@ export function renderClubTab(career, club, fix, ui) {
             <div class="cr-card">
               <div class="cr-grow">
                 <strong>Recruteur · ${esc(s.name)} <span class="cr-badge gold">N${s.lvl}/5</span></strong>
-                <span class="cr-meta">Place ${idx + 1}/${maxScouts} · +${SCOUT_DEF.obsBonusByLvl[s.lvl - 1] \vert{}\vert{} 1} créd./sem · ${fmtMoney(SCOUT_DEF.weeklyWages[s.lvl - 1] || 0)}/sem</span>
+                <span class="cr-meta">Place ${idx + 1}/${maxScouts} · +${SCOUT_DEF.obsBonusByLvl[s.lvl - 1] || 1} créd./sem · ${fmtMoney(SCOUT_DEF.weeklyWages[s.lvl - 1] || 0)}/sem</span>
               </div>
               <div class="cr-actions-inline">
                 ${trainCost ? `<button class="cr-btn-primary xs" data-trainscout="${idx}" title="Payer une formation">🎓 ${fmtMoney(trainCost)}</button>` : ''}
@@ -310,12 +312,13 @@ export function renderClubTab(career, club, fix, ui) {
       ${hSub === 'CLUB' ? `
         ${renderClubProgressionCharts(career, club)}
         <div class="cr-panel">
-          <label class="cr-lbl">Saisons de ${esc(club.name)} (${clubArchive.length})</label>${clubArchive.length ? `
+          <label class="cr-lbl">Saisons de ${esc(club.name)} (${clubArchive.length})</label>
+          ${clubArchive.length ? `
             <div class="cr-stack" style="margin-top:4px;">
               ${clubArchive.map((a) => `
                 <div class="cr-kv" style="border-bottom:1px solid rgba(255,255,255,0.06);padding:5px 0;">
-                  <span><b>S${a.season}</b> · D${a.div} (${a.w}V ${a.d}N${a.l}D)</span>
-                  <span><b>${a.rank}e</b> (${a.pts} pts) ·${esc(a.euroPerf || '—')}</span>
+                  <span><b>S${a.season}</b> · D${a.div} (${a.w}V ${a.d}N ${a.l}D)</span>
+                  <span><b>${a.rank}e</b> (${a.pts} pts) · ${esc(a.euroPerf || '—')}</span>
                 </div>
               `).join('')}
             </div>
