@@ -33,6 +33,10 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const CUP_STAGE_NAMES = ['', '16es de finale', '8es de finale', 'Quarts de finale', 'Demi-finale', 'FINALE'];
 const PEN_DIRS = ['L', 'C', 'R'];
 
+const ASSIST_POS_WEIGHTS = {
+  MOC: 3.5, AG: 3.2, AD: 3.2, MC: 2.6, DG: 1.8, DD: 1.8, BU: 1.6, MDC: 1.2, DC: 0.3,
+};
+
 export function getActiveCareer() { return activeCareer; }
 export function getActiveSlot() { return activeSlot; }
 
@@ -390,6 +394,114 @@ function applyTableScore(league, homeId, awayId, hg, ag) {
   else { hr.d += 1; hr.pts += 1; ar.d += 1; ar.pts += 1; }
 }
 
+function findPlayerByScorerEntry(club, s) {
+  if (!club?.roster?.length || !s) return null;
+  if (s.playerId) {
+    const byId = club.roster.find((p) => p.id === s.playerId);
+    if (byId) return byId;
+  }
+  const sName = String(s.name || '').trim().toLowerCase();
+  if (!sName) return null;
+  return club.roster.find((p) => {
+    const full = (p.n || '').toLowerCase();
+    const last = full.split(' ').slice(-1)[0];
+    return full === sName || last === sName;
+  }) || null;
+}
+
+function pickAssister(club, scorerId) {
+  if (!club?.roster?.length) return null;
+  const pool = club.roster.slice(0, 11).filter((p) => p.pos !== 'GK' && p.id !== scorerId);
+  if (!pool.length) return null;
+  const weighted = pool.map((p) => {
+    const offFactor = clamp(((p.st?.[2] ?? p.ovr ?? 65) - 50) / 30, 0.5, 1.5);
+    return { p, w: (ASSIST_POS_WEIGHTS[p.pos] || 1.0) * offFactor };
+  });
+  const total = weighted.reduce((s, x) => s + x.w, 0);
+  let r = Math.random() * total;
+  for (const item of weighted) { r -= item.w; if (r <= 0) return item.p; }
+  return pool[0];
+}
+
+function creditSimulatedAiMatch(homeClub, awayClub, scorers) {
+  homeClub?.roster?.slice(0, 11).forEach((p) => { ensurePlayerFields(p); p.gs[0] += 1; });
+  awayClub?.roster?.slice(0, 11).forEach((p) => { ensurePlayerFields(p); p.gs[0] += 1; });
+  if (!Array.isArray(scorers) || !scorers.length) return;
+  for (const s of scorers) {
+    const targetClub = s.side === 'away' ? awayClub : homeClub;
+    const scorer = findPlayerByScorerEntry(targetClub, s);
+    if (!scorer) continue;
+    ensurePlayerFields(scorer);
+    scorer.gs[1] += 1;
+    if (Math.random() < 0.72) {
+      const ast = pickAssister(targetClub, scorer.id);
+      if (ast) {
+        ensurePlayerFields(ast);
+        ast.gs[2] += 1;
+      }
+    }
+  }
+}
+
+function creditMatchGoalsAndAssists({ userClub, oppClub, hClub, aClub, scorers, simulated, playerStats }) {
+  if (simulated) {
+    if (!Array.isArray(scorers)) return;
+    for (const s of scorers) {
+      if (!s) continue;
+      const targetClub = s.side === 'away' ? aClub : hClub;
+      const scorer = findPlayerByScorerEntry(targetClub, s);
+      if (!scorer) continue;
+      ensurePlayerFields(scorer);
+      scorer.gs[1] += 1;
+      if (targetClub?.id === userClub?.id) scorer.mor = clamp(scorer.mor + 4, 20, 100);
+      if (Math.random() < 0.72) {
+        const ast = pickAssister(targetClub, scorer.id);
+        if (ast) {
+          ensurePlayerFields(ast);
+          ast.gs[2] += 1;
+          s.assist = ast.n.split(' ').slice(-1)[0];
+          if (targetClub?.id === userClub?.id) ast.mor = clamp(ast.mor + 2, 20, 100);
+        }
+      }
+    }
+    return;
+  }
+
+  // Match joué : en match, game.home est toujours userClub et game.away est toujours oppClub
+  if (Array.isArray(scorers)) {
+    for (const s of scorers) {
+      if (!s) continue;
+      const targetClub = s.team === 'away' ? oppClub : userClub;
+      const scorer = findPlayerByScorerEntry(targetClub, s);
+      if (!scorer) continue;
+      ensurePlayerFields(scorer);
+      scorer.gs[1] += 1;
+      if (targetClub?.id === userClub?.id) scorer.mor = clamp(scorer.mor + 4, 20, 100);
+    }
+  }
+
+  if (playerStats && typeof playerStats === 'object') {
+    for (const ps of Object.values(playerStats)) {
+      if (!ps || !ps.assists) continue;
+      const targetClub = ps.team === 'away' ? oppClub : userClub;
+      if (!targetClub?.roster) continue;
+      let target = targetClub.roster.find((p) => p.id === ps.id) || null;
+      if (!target && ps.name) {
+        const nm = String(ps.name).trim().toLowerCase();
+        target = targetClub.roster.find((p) => {
+          const full = (p.n || '').toLowerCase();
+          return full === nm || full.split(' ').slice(-1)[0] === nm;
+        }) || null;
+      }
+      if (target) {
+        ensurePlayerFields(target);
+        target.gs[2] += ps.assists;
+        if (targetClub.id === userClub?.id) target.mor = clamp(target.mor + 2, 20, 100);
+      }
+    }
+  }
+}
+
 function simulateOtherLeaguesRound(career) {
   for (const cid of Object.keys(career.countries)) {
     for (const div of [1, 2]) {
@@ -400,40 +512,13 @@ function simulateOtherLeaguesRound(career) {
       if (maxP >= targetMax) continue;
       const shuffled = [...lg.clubIds].sort(() => Math.random() - 0.5);
       for (let i = 0; i + 1 < shuffled.length; i += 2) {
-        const res = simulateMatch(career.clubs[shuffled[i]], career.clubs[shuffled[i + 1]], {});
+        const hc = career.clubs[shuffled[i]];
+        const ac = career.clubs[shuffled[i + 1]];
+        const res = simulateMatch(hc, ac, {});
         applyTableScore(lg, shuffled[i], shuffled[i + 1], res.hg, res.ag);
+        creditSimulatedAiMatch(hc, ac, res.scorers);
       }
       sortTable(lg.table);
-    }
-  }
-}
-
-function creditMatchScorers(userClub, scorers, isHome, simulated) {
-  if (!Array.isArray(scorers) || scorers.length === 0) return;
-  const mySide = isHome ? 'home' : 'away';
-  for (const s of scorers) {
-    if (!s) continue;
-    let target = null;
-    if (s.playerId) {
-      target = userClub.roster.find((p) => p.id === s.playerId);
-    } else {
-      if (s.team) {
-        const expected = simulated ? mySide : 'home';
-        if (s.team !== expected) continue;
-      }
-      const sName = String(s.name || '').trim().toLowerCase();
-      if (sName) {
-        target = userClub.roster.find((p) => {
-          const full = p.n.toLowerCase();
-          const last = full.split(' ').slice(-1)[0];
-          return full === sName || last === sName;
-        });
-      }
-    }
-    if (target) {
-      ensurePlayerFields(target);
-      target.gs[1] += 1;
-      target.mor = clamp(target.mor + 4, 20, 100);
     }
   }
 }
@@ -564,7 +649,7 @@ export async function simulatePendingShootout() {
 }
 
 export async function recordCareerMatchResult({
-  homeId, awayId, hg, ag, scorers = [], weather = 'CLEAR', simulated = false,
+  homeId, awayId, hg, ag, scorers = [], playerStats = null, weather = 'CLEAR', simulated = false,
   injuries = [], cards = [], comp = 'LEAGUE',
 }) {
   if (!activeCareer) return null;
@@ -590,7 +675,7 @@ export async function recordCareerMatchResult({
       const myGkOvr = userClub.roster[0]?.st?.[4] || userClub.roster[0]?.ovr || 68;
       const oppGkOvr = oppClub?.roster?.[0]?.st?.[4] || oppClub?.roster?.[0]?.ovr || 68;
       const myAttOvr = userClub.roster[9]?.st?.[2] || userClub.roster[9]?.ovr || 68;
-  const oppAttOvr = oppClub?.roster?.[9]?.st?.[2] || oppClub?.roster?.[9]?.ovr || 68;
+      const oppAttOvr = oppClub?.roster?.[9]?.st?.[2] || oppClub?.roster?.[9]?.ovr || 68;
       const so = {
         comp,
         homeId,
@@ -632,11 +717,14 @@ export async function recordCareerMatchResult({
     if (rf) {
       for (const [h, a] of rf.pairs) {
         if (h === homeId && a === awayId) continue;
-        const res = simulateMatch(activeCareer.clubs[h], activeCareer.clubs[a], { weather: rf.weather });
+        const hc = activeCareer.clubs[h];
+        const ac = activeCareer.clubs[a];
+        const res = simulateMatch(hc, ac, { weather: rf.weather });
         applyTableScore(userLg, h, a, res.hg, res.ag);
+        creditSimulatedAiMatch(hc, ac, res.scorers);
         otherResults.push({
-          homeShort: activeCareer.clubs[h].short,
-          awayShort: activeCareer.clubs[a].short,
+          homeShort: hc.short,
+          awayShort: ac.short,
           hg: res.hg, ag: res.ag,
         });
       }
@@ -677,7 +765,14 @@ export async function recordCareerMatchResult({
       p.fit = clamp(p.fit + 10, 40, 100);
     }
   });
-  creditMatchScorers(userClub, scorers, isHome, simulated);
+  oppClub?.roster?.slice(0, 11).forEach((p) => {
+    ensurePlayerFields(p);
+    p.gs[0] += 1;
+  });
+
+  creditMatchGoalsAndAssists({
+    userClub, oppClub, hClub, aClub, scorers, simulated, playerStats,
+  });
 
   for (const inj of injuries) {
     const p = userClub.roster.find((x) => x.id === inj.playerId);
@@ -798,16 +893,16 @@ export function toEngineTeamPayload(club) {
     naturalRole: p.pos,
     fit: p.fit ?? 100,
     stats: {
-  speed: p.st[0],
-  strength: p.st[1],
-  offense: p.st[2],
-  defense: p.st[3],
-  gk: p.st[4],
-  pace: p.st[0],
-  shooting: p.st[2],
-  passing: p.st[2],
-  defending: p.st[3],
-},
+      speed: p.st[0],
+      strength: p.st[1],
+      offense: p.st[2],
+      defense: p.st[3],
+      gk: p.st[4],
+      pace: p.st[0],
+      shooting: p.st[2],
+      passing: p.st[2],
+      defending: p.st[3],
+    },
     _idx: i,
   });
   return {
