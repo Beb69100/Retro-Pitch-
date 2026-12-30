@@ -6,14 +6,17 @@ const STORE_NAME = 'career_slots';
 export const defaultSettings = {
   defMode: 'PITCH',
   sound: true,
+  teamSize: 9,
 };
 
 export function loadSettings() {
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    const ts = Number(raw?.teamSize);
     return {
       defMode: raw?.defMode === 'TICKER' ? 'TICKER' : 'PITCH',
       sound: typeof raw?.sound === 'boolean' ? raw.sound : true,
+      teamSize: [8, 9, 11].includes(ts) ? ts : 9,
     };
   } catch {
     return { ...defaultSettings };
@@ -59,7 +62,6 @@ export async function saveCareerSlot(slot, data) {
       tx.onerror = () => reject(tx.error);
     });
   } catch {
-    // Secours localStorage si IndexedDB indisponible
     try { localStorage.setItem(`pitchwave_career_slot_${slot}`, JSON.stringify(payload)); } catch {}
   }
 }
