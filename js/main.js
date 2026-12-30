@@ -6,6 +6,7 @@ import {
 } from './storage.js';
 import { initPWA } from './pwa.js';
 import { initCareerUI, openCareerScreen, returnToCareerFromMatch } from './career/ui.js';
+import { PITCH_LAYOUTS } from './career/ui/squad.js';
 import { recordCareerMatchResult } from './career/state.js';
 import { WEATHER_TYPES, COUNTRIES, COUNTRY_ORDER } from './data/countries.js';
 import { sfx } from './match/audio.js';
@@ -49,6 +50,7 @@ import {
   doDribble,
   startPitchShootout,
   handleShootoutSaveInput,
+  executeCornerZone,
   step,
 } from './match/gameplay.js';
 
@@ -64,7 +66,130 @@ const stageWrap = document.getElementById('stageWrap');
 initRenderer(canvas, stageWrap);
 
 let pendingImportSlot = 1;
+let tacticsReturnTo = 'PAUSE'; // PAUSE | HALF_TIME
 
+/* =========================================================================
+   WIDGETS MATCH (CHANGEMENTS RAPIDES 60e & SÉLECTEUR DE CORNER)
+   ========================================================================= */
+function ensureMatchFloatingWidgets() {
+  if (!stageWrap) return;
+
+  if (!document.getElementById('quickSubBar')) {
+    const bar = document.createElement('div');
+    bar.id = 'quickSubBar';
+    bar.style.cssText = 'position:absolute;left:10px;right:10px;bottom:12px;z-index:9;display:none;flex-direction:column;gap:6px;background:rgba(14,22,29,0.95);border:2px solid #eab308;border-radius:10px;padding:9px 10px;box-shadow:0 6px 18px rgba(0,0,0,0.55);';
+    bar.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:900;color:#fde047;">
+        <span>🔄 60' · CHANGEMENTS RAPIDES</span>
+        <button id="qSubCloseBtn" style="flex:0 0 auto;padding:2px 7px;font-size:10px;background:transparent;border:1px solid rgba(255,255,255,0.25);">✕</button>
+      </div>
+      <div class="row" style="gap:6px;">
+        <button id="qSubAttBtn" class="primary" style="padding:8px 6px;font-size:11px;">⚡ Offensif</button>
+        <button id="qSubDefBtn" style="padding:8px 6px;font-size:11px;background:#1e3a5f;border-color:#60a5fa;">🛡️ Défensif</button>
+      </div>
+    `;
+    stageWrap.appendChild(bar);
+    bar.querySelector('#qSubCloseBtn').onclick = () => { bar.style.display = 'none'; };
+    bar.querySelector('#qSubAttBtn').onclick = () => { applyQuickAutoSubs('ATT'); bar.style.display = 'none'; };
+    bar.querySelector('#qSubDefBtn').onclick = () => { applyQuickAutoSubs('DEF'); bar.style.display = 'none'; };
+  }
+
+  if (!document.getElementById('cornerZoneBar')) {
+    const cbar = document.createElement('div');
+    cbar.id = 'cornerZoneBar';
+    cbar.style.cssText = 'position:absolute;left:10px;right:10px;bottom:14px;z-index:9;display:none;flex-direction:column;gap:6px;background:rgba(14,22,29,0.95);border:2px solid #22c55e;border-radius:10px;padding:9px 10px;box-shadow:0 6px 18px rgba(0,0,0,0.55);';
+    cbar.innerHTML = `
+      <div style="font-size:11px;font-weight:900;color:#86efac;text-align:center;">🚩 CORNER · CHOISIS LA ZONE</div>
+      <div class="row" style="gap:6px;">
+        <button data-czone="NEAR" class="primary" style="padding:9px 4px;font-size:11px;">1er poteau</button>
+        <button data-czone="PEN" class="primary" style="padding:9px 4px;font-size:11px;">Pénalty</button>
+        <button data-czone="CUTBACK" style="padding:9px 4px;font-size:11px;background:#1f3b28;border-color:#4ade80;">Retrait</button>
+      </div>
+    `;
+    stageWrap.appendChild(cbar);
+    cbar.querySelectorAll('[data-czone]').forEach((b) => {
+      b.onclick = () => {
+        cbar.style.display = 'none';
+        executeCornerZone(b.dataset.czone);
+      };
+    });
+  }
+}
+
+function hideMatchFloatingWidgets() {
+  const qb = document.getElementById('quickSubBar');
+  const cb = document.getElementById('cornerZoneBar');
+  if (qb) qb.style.display = 'none';
+  if (cb) cb.style.display = 'none';
+}
+
+function showQuickSubPrompt() {
+  ensureMatchFloatingWidgets();
+  const qb = document.getElementById('quickSubBar');
+  if (qb) qb.style.display = 'flex';
+}
+
+function setCornerSelectorVisible(show) {
+  ensureMatchFloatingWidgets();
+  const cb = document.getElementById('cornerZoneBar');
+  if (cb) cb.style.display = show ? 'flex' : 'none';
+}
+
+function isAttRole(role) { return ['BU', 'AG', 'AD', 'MOC', 'MG', 'MD'].includes(role); }
+function isDefRole(role) { return ['DC', 'DG', 'DD', 'MDC'].includes(role); }
+
+function applyQuickAutoSubs(mode) {
+  const pitch = game.homeSquad.pitch;
+  const bench = game.homeSquad.bench;
+  if (!bench.length) return;
+
+  // Trie les titulaires de champ les plus fatigués en priorité
+  const candidatesOut = pitch
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ p, idx }) => idx > 0 && !p.hidden)
+    .sort((a, b) => a.p.stamina - b.p.stamina);
+
+  let made = 0;
+  for (const { p: pOut, idx: pitchIdx } of candidatesOut) {
+    if (made >= 3 || !bench.length) break;
+    // Cherche le meilleur remplaçant frais correspondant au mode choisi
+    let bestBIdx = -1;
+    let bestScore = -999;
+    bench.forEach((b, bIdx) => {
+      const nat = b.naturalRole || b.role;
+      if (nat === 'GK' || (b.stats?.gk || 0) >= 55) return;
+      let sc = (b.stamina || 100) * 0.6 + (b.ovr || 70) * 0.8;
+      if (mode === 'ATT' && isAttRole(nat)) sc += 25;
+      if (mode === 'DEF' && isDefRole(nat)) sc += 25;
+      if (sc > bestScore) { bestScore = sc; bestBIdx = bIdx; }
+    });
+    if (bestBIdx < 0) break;
+    const pIn = bench[bestBIdx];
+    pIn.x = pOut.x; pIn.y = pOut.y; pIn.role = pOut.role; pOut.role = 'SUB';
+    pIn.hidden = pOut.hidden; pOut.hidden = false;
+    pitch[pitchIdx] = pIn;
+    bench[bestBIdx] = pOut;
+    if (game.ball.ownerId === pOut.id) game.ball.ownerId = pIn.id;
+    made += 1;
+  }
+
+  if (mode === 'ATT') game.homeStratIdx = Math.min(STRATEGIES.length - 1, Math.max(game.homeStratIdx, 2));
+  else game.homeStratIdx = 0;
+
+  if (made > 0) {
+    sfx.whistle(false);
+    showBanner(
+      mode === 'ATT' ? 'CHANGEMENTS OFFENSIFS' : 'CHANGEMENTS DÉFENSIFS',
+      `${made} joueur(s) frais entré(s) en jeu !`,
+      'setpiece',
+      1300
+    );
+  }
+}
+
+/* =========================================================================
+   SAUVEGARDES & TUTORIEL
+   ========================================================================= */
 async function renderSaveSlots() {
   const wrap = document.getElementById('saveSlotsList');
   if (!wrap) return;
@@ -131,6 +256,7 @@ function setupTutoDrill(stepIdx) {
   const st = TUTO_STEPS[stepIdx];
   game.tuto.phase = 0; game.tuto.runnerId = null; game.tuto.dribbledCount = 0;
   game.waveWaiting = false; game.kickOffWaiting = false; game.shootout = null; game.preshotMateId = null;
+  hideMatchFloatingWidgets();
   game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.trail = [];
   game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE'; game.ball.looseTimer = 0;
   game.ball.passerId = null; game.ball.targetPlayerId = null; game.ball.isOneTwoPass = false;
@@ -271,6 +397,7 @@ function endTutorial() {
 
 function showHomeScreen() {
   endTutorial(); closePauseMenu(); closeSettingsModal(); closeFullTimeModal();
+  hideMatchFloatingWidgets();
   game.tutoMatch.active = false;
   game.careerFixture = null; game.careerMeta = null; game.weather = 'CLEAR'; game.matchScorers = []; game.shootout = null;
   game.waveWaiting = false; game.pendingSetPiece = null; game.pendingLoss = null; game.inputLockTimer = 0;
@@ -391,7 +518,6 @@ function renderFullTimeModal(ft) {
       if (ft.committed) return;
       ft.committed = true;
       const { fix, hg, ag, scorers, events, penResult } = ft;
-      // Si séance de T.A.B. déjà jouée sur le terrain, on départage le score final pour la carrière
       const effHg = penResult ? (fix.isHome ? (penResult.won ? hg + 1 : hg) : (penResult.won ? hg : hg + 1)) : hg;
       const effAg = penResult ? (fix.isHome ? (penResult.won ? ag : ag + 1) : (penResult.won ? ag + 1 : ag)) : ag;
       game.careerFixture = null; game.careerMeta = null; game.weather = 'CLEAR'; game.matchScorers = [];
@@ -422,6 +548,7 @@ function renderFullTimeModal(ft) {
 }
 
 function queueFullTimeScreen(penResult = null) {
+  hideMatchFloatingWidgets();
   sfx.whistle(true);
   if (game.score.home > game.score.away || penResult?.won) sfx.crowdReact('GOAL');
   else if (game.score.home < game.score.away || penResult?.won === false) sfx.crowdReact('CONCEDE');
@@ -461,8 +588,8 @@ function queueFullTimeScreen(penResult = null) {
 }
 
 function openOverlay(mode) {
+  hideMatchFloatingWidgets();
   if (mode === 'FULL_TIME') {
-    // Lot 7A : si Coupe / Europe en Carrière et égalité -> vraie séance de tirs au but sur le terrain !
     const fix = game.careerFixture;
     if (fix && (fix.comp === 'CUP' || fix.comp === 'EURO') && game.score.home === game.score.away) {
       startPitchShootout((penResult) => queueFullTimeScreen(penResult));
@@ -474,18 +601,42 @@ function openOverlay(mode) {
   if (mode !== 'PRE_MATCH') sfx.whistle(true);
   const ov = document.getElementById('overlay'), title = document.getElementById('ovTitle'), btn = document.getElementById('ovBtn');
   const grid = document.getElementById('selectGrid'), dual = document.getElementById('squadsDetails'), hero = document.getElementById('matchupHero');
+
+  // Bouton Remplacements à la mi-temps (avec alerte fatigue)
+  let htSubBtn = document.getElementById('htSubsBtn');
+  if (!htSubBtn && btn?.parentElement) {
+    htSubBtn = document.createElement('button');
+    htSubBtn.id = 'htSubsBtn';
+    htSubBtn.className = 'sec-btn';
+    btn.parentElement.insertBefore(htSubBtn, btn);
+  }
+
   if (mode === 'PRE_MATCH') {
     title.textContent = 'Match rapide';
     grid.style.display = 'flex'; if (dual) { dual.style.display = 'block'; dual.open = false; } hero.style.display = 'grid';
-    btn.textContent = 'Coup d\'envoi'; renderTeamPicker();
+    btn.textContent = 'Coup d\'envoi';
+    if (htSubBtn) htSubBtn.style.display = 'none';
+    renderTeamPicker();
   } else if (mode === 'HALF_TIME') {
     title.textContent = `Mi-temps (${game.score.home} - ${game.score.away})`;
     grid.style.display = 'none'; if (dual) dual.style.display = 'none'; hero.style.display = 'grid';
-    btn.textContent = '2e Mi-temps'; renderTeamPicker();
+    btn.textContent = '2e Mi-temps';
+    if (htSubBtn) {
+      const tiredCount = game.home.filter((p, i) => i > 0 && !p.hidden && p.stamina < 55).length;
+      htSubBtn.style.display = '';
+      htSubBtn.textContent = tiredCount > 0 ? `🔄 Rempl. (${tiredCount} ⚠️)` : '🔄 Remplacements';
+      htSubBtn.onclick = () => {
+        ov.classList.remove('open');
+        openTacticsDrawer('HALF_TIME');
+      };
+    }
+    renderTeamPicker();
   } else {
     title.textContent = `Fin du match (${game.score.home} - ${game.score.away})`;
     grid.style.display = 'flex'; if (dual) dual.style.display = 'none'; hero.style.display = 'grid';
-    btn.textContent = 'Rejouer'; renderTeamPicker();
+    btn.textContent = 'Rejouer';
+    if (htSubBtn) htSubBtn.style.display = 'none';
+    renderTeamPicker();
   }
   ov.classList.add('open');
   syncHudControls();
@@ -493,9 +644,15 @@ function openOverlay(mode) {
 
 function startHalf(n) {
   sfx.whistle(false);
+  hideMatchFloatingWidgets();
   game.half = n; game.elapsed = 0; game.shootout = null; game.preshotMateId = null;
-  if (n === 1) { game.matchScorers = []; game.matchStats = createEmptyMatchStats(); }
-  else if (n === 2) { game.home.forEach((p) => { p.stamina = clamp(p.stamina + 20, 0, 100); }); }
+  if (n === 1) {
+    game.quickSubPrompted = false;
+    game.matchScorers = [];
+    game.matchStats = createEmptyMatchStats();
+  } else if (n === 2) {
+    game.home.forEach((p) => { p.stamina = clamp(p.stamina + 20, 0, 100); });
+  }
   document.getElementById('overlay').classList.remove('open');
   startWave(true);
 }
@@ -515,7 +672,15 @@ function restartFullMatch() {
 
 function openPauseMenu() { if (['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME', 'TUTORIAL'].includes(game.state)) return; game.paused = true; document.getElementById('pauseMenu').classList.add('open'); }
 function closePauseMenu() { game.paused = false; document.getElementById('pauseMenu').classList.remove('open'); }
-function openTacticsDrawer() { document.getElementById('pauseMenu').classList.remove('open'); game.subPick = { pitchIdx: null, benchIdx: null }; renderTacticsDrawer(); document.getElementById('tacticsDrawer').classList.add('open'); }
+
+function openTacticsDrawer(returnTo = 'PAUSE') {
+  tacticsReturnTo = returnTo;
+  document.getElementById('pauseMenu').classList.remove('open');
+  game.subPick = { pitchIdx: null, benchIdx: null };
+  renderTacticsDrawer();
+  document.getElementById('tacticsDrawer').classList.add('open');
+}
+
 function openSettingsModal() { syncSettingsUi(); renderSaveSlots(); document.getElementById('settingsModal').classList.add('open'); }
 function closeSettingsModal() { document.getElementById('settingsModal').classList.remove('open'); }
 
@@ -564,6 +729,22 @@ function syncSettingsUi() {
   syncHudControls();
 }
 
+/* =========================================================================
+   ÉCRAN DES REMPLACEMENTS (VISUEL TERRAIN DESSINÉ + BANC HORIZONTAL)
+   ========================================================================= */
+function doMatchSubSwap(pitchIdx, benchIdx) {
+  const pOut = game.homeSquad.pitch[pitchIdx];
+  const pIn = game.homeSquad.bench[benchIdx];
+  if (!pOut || !pIn) return;
+  pIn.x = pOut.x; pIn.y = pOut.y; pIn.role = pOut.role; pOut.role = 'SUB';
+  pIn.hidden = pOut.hidden; pOut.hidden = false;
+  game.homeSquad.pitch[pitchIdx] = pIn;
+  game.homeSquad.bench[benchIdx] = pOut;
+  if (game.ball.ownerId === pOut.id) game.ball.ownerId = pIn.id;
+  game.subPick = { pitchIdx: null, benchIdx: null };
+  renderTacticsDrawer();
+}
+
 function renderTacticsDrawer() {
   document.getElementById('subsLeftBadge').textContent = `${game.homeSquad.bench.length} banc`;
   const fRow = document.getElementById('drawerFormRow');
@@ -582,24 +763,96 @@ function renderTacticsDrawer() {
     b.onclick = () => { game.homeStratIdx = idx; renderTacticsDrawer(); };
     sRow.appendChild(b);
   });
-  const pList = document.getElementById('pitchSquadList'), bList = document.getElementById('benchSquadList');
-  pList.innerHTML = ''; bList.innerHTML = '';
-  game.homeSquad.pitch.forEach((p, idx) => {
-    const pos = p.naturalRole && p.naturalRole !== 'SUB' ? p.naturalRole : p.role;
-    const d = document.createElement('div'); d.className = `sub-item ${game.subPick.pitchIdx === idx ? 'picked' : ''}`;
-    d.innerHTML = `<span><b>${pos}</b> #${p.num} ${p.name}</span><span>${p.ovr} · ${Math.round(p.stamina)}%</span>`;
-    d.onclick = () => { game.subPick.pitchIdx = idx; renderTacticsDrawer(); };
-    pList.appendChild(d);
+
+  // Remplace l'ancienne grille texte par le terrain visuel + bandeau horizontal remplaçants
+  const subGrid = document.querySelector('#tacticsDrawer .sub-grid');
+  if (!subGrid) return;
+  subGrid.style.display = 'block';
+
+  const layout = PITCH_LAYOUTS[game.homeFormation] || PITCH_LAYOUTS['433'];
+  const { homeKit } = resolveMatchKits(game.homeTeamId, game.awayTeamId);
+  const shirt = homeKit?.shirt || '#1d4ed8';
+  const numCol = homeKit?.num || '#ffffff';
+
+  subGrid.innerHTML = `
+    <div style="font-size:10px;color:#a8b7c4;margin-bottom:6px;">
+      Touche un titulaire puis un remplaçant pour effectuer le changement · ⚠️ = fatigue &lt; 55 %
+    </div>
+    <div class="cr-pitch" style="max-height:320px;margin-bottom:8px;">
+      <div class="cr-pitch-line-mid"></div>
+      <div class="cr-pitch-circle"></div>
+      <div class="cr-pitch-box top"></div>
+      <div class="cr-pitch-6m top"></div>
+      <div class="cr-pitch-box bot"></div>
+      <div class="cr-pitch-6m bot"></div>
+      ${game.homeSquad.pitch.map((p, idx) => {
+        const [slotLabel, leftPct, topPct] = layout[idx] || ['MC', 50, 50];
+        const stam = Math.round(p.stamina ?? 100);
+        const fitCol = stam >= 72 ? 'good' : stam >= 55 ? 'warn' : 'low';
+        const isGk = idx === 0;
+        const picked = game.subPick.pitchIdx === idx;
+        return `
+          <div class="cr-node ${picked ? 'picked' : ''}" data-mpitch="${idx}" style="left:${leftPct}%;top:${topPct}%;">
+            <span class="cr-node-jersey" style="background:${isGk ? '#f59e0b' : shirt};color:${isGk ? '#111827' : numCol};">
+              ${p.num}
+              <span class="cr-node-ovr">${p.ovr}</span>
+              ${stam < 55 ? `<span class="cr-node-flag">⚠️</span>` : ''}
+            </span>
+            <span class="cr-node-name">${p.name}</span>
+            <span class="cr-node-role">${slotLabel} · ${stam}%</span>
+            <span class="cr-node-fit"><i class="${fitCol}" style="width:${stam}%;"></i></span>
+          </div>
+        `;
+      }).join('')}
+    </div>
+    <div class="cr-bench-strip">
+      ${game.homeSquad.bench.map((p, idx) => {
+        const stam = Math.round(p.stamina ?? 100);
+        const fitCol = stam >= 72 ? 'good' : stam >= 55 ? 'warn' : 'low';
+        const picked = game.subPick.benchIdx === idx;
+        const pos = p.naturalRole && p.naturalRole !== 'SUB' ? p.naturalRole : 'SUB';
+        return `
+          <div class="cr-bench-card ${picked ? 'picked' : ''}" data-mbench="${idx}">
+            <div class="cr-bench-top">
+              <span class="badge" style="font-size:9px;">${pos}</span>
+              <span style="font-size:10px;font-weight:900;color:#fde047;">${p.ovr}</span>
+            </div>
+            <div class="cr-bench-name">#${p.num} ${p.name}</div>
+            <div class="cr-fit" style="width:100%;"><i class="${fitCol}" style="width:${stam}%;"></i></div>
+            <div style="font-size:9px;color:#a8b7c4;">${stam}%</div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+
+  subGrid.querySelectorAll('[data-mpitch]').forEach((el) => {
+    el.onclick = () => {
+      const idx = Number(el.dataset.mpitch);
+      if (game.subPick.benchIdx !== null) {
+        doMatchSubSwap(idx, game.subPick.benchIdx);
+      } else {
+        game.subPick.pitchIdx = game.subPick.pitchIdx === idx ? null : idx;
+        renderTacticsDrawer();
+      }
+    };
   });
-  game.homeSquad.bench.forEach((p, idx) => {
-    const pos = p.naturalRole && p.naturalRole !== 'SUB' ? p.naturalRole : (p.stats?.gk >= 50 ? 'GK' : '—');
-    const d = document.createElement('div'); d.className = `sub-item ${game.subPick.benchIdx === idx ? 'picked' : ''}`;
-    d.innerHTML = `<span><b>${pos}</b> #${p.num} ${p.name}</span><span>${p.ovr} · ${Math.round(p.stamina)}%</span>`;
-    d.onclick = () => { game.subPick.benchIdx = idx; renderTacticsDrawer(); };
-    bList.appendChild(d);
+  subGrid.querySelectorAll('[data-mbench]').forEach((el) => {
+    el.onclick = () => {
+      const idx = Number(el.dataset.mbench);
+      if (game.subPick.pitchIdx !== null) {
+        doMatchSubSwap(game.subPick.pitchIdx, idx);
+      } else {
+        game.subPick.benchIdx = game.subPick.benchIdx === idx ? null : idx;
+        renderTacticsDrawer();
+      }
+    };
   });
 }
 
+/* =========================================================================
+   CONTRÔLES TACTILES DU TERRAIN
+   ========================================================================= */
 function findTappedMateScreen(sx, sy, ownerId, maxPx = 44) {
   let best = null, bestD = maxPx;
   for (const m of game.home) {
@@ -627,7 +880,6 @@ canvas.addEventListener('pointerdown', (e) => {
   if (game.state === 'SIM_DEFENSE' || game.paused || game.inputLockTimer > 0 || game.pendingSetPiece || game.pendingLoss) return;
   const r = canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, now = performance.now();
 
-  // Séance de tirs au but : phase arrêt gardien (touche gauche / centre / droite)
   if (game.shootout?.active && game.shootout.phase === 'SAVE') {
     handleShootoutSaveInput(clamp(sx / Math.max(1, r.width), 0, 1));
     return;
@@ -636,7 +888,6 @@ canvas.addEventListener('pointerdown', (e) => {
   const owner = game.home.find((m) => !m.hidden && m.id === game.ball.ownerId);
   const isPenalty = game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY';
 
-  // Lot 7A : Preshot de passe pendant le vol du ballon
   if (!isPenalty && !owner && ['PASS', 'LOB', 'THROUGH'].includes(game.ball.mode)) {
     const preshotMate = findTappedMateScreen(sx, sy, game.ball.targetPlayerId, 48);
     if (preshotMate) {
@@ -782,6 +1033,9 @@ canvas.addEventListener('pointerup', (e) => {
   game.selectedMateId = null;
 });
 
+/* =========================================================================
+   SÉLECTION D'ÉQUIPES (MATCH RAPIDE) & INITIALISATION
+   ========================================================================= */
 const picker = { side: 'home', mode: 'NATIONS', country: 'ALL', div: 'ALL', query: '' };
 const normTxt = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -893,7 +1147,13 @@ function renderTeamPicker() {
   if (game.state !== 'HALF_TIME') renderPickerList();
 }
 
-bindGameplayHooks({ showTutoModal, reportTutoAction, openOverlay });
+bindGameplayHooks({
+  showTutoModal,
+  reportTutoAction,
+  openOverlay,
+  onQuickSubPrompt: showQuickSubPrompt,
+  onCornerReady: setCornerSelectorVisible,
+});
 initTeamPickerControls();
 renderTeamPicker();
 syncHudControls();
@@ -918,18 +1178,16 @@ document.getElementById('tutoModalQuitBtn').onclick = () => showHomeScreen();
 document.getElementById('ovBackHomeBtn').onclick = () => showHomeScreen();
 document.getElementById('pauseBtn').onclick = () => openPauseMenu();
 document.getElementById('resumeBtn').onclick = () => closePauseMenu();
-document.getElementById('openTacticsBtn').onclick = () => openTacticsDrawer();
-document.getElementById('closeTacticsBtn').onclick = () => { document.getElementById('tacticsDrawer').classList.remove('open'); document.getElementById('pauseMenu').classList.add('open'); };
+document.getElementById('openTacticsBtn').onclick = () => openTacticsDrawer('PAUSE');
+document.getElementById('closeTacticsBtn').onclick = () => {
+  document.getElementById('tacticsDrawer').classList.remove('open');
+  if (tacticsReturnTo === 'HALF_TIME') document.getElementById('overlay').classList.add('open');
+  else document.getElementById('pauseMenu').classList.add('open');
+};
 document.getElementById('applySubBtn').onclick = () => {
   const { pitchIdx, benchIdx } = game.subPick;
   if (pitchIdx === null || benchIdx === null) return;
-  const pOut = game.homeSquad.pitch[pitchIdx], pIn = game.homeSquad.bench[benchIdx];
-  pIn.x = pOut.x; pIn.y = pOut.y; pIn.role = pOut.role; pOut.role = 'SUB';
-  pIn.hidden = pOut.hidden; pOut.hidden = false;
-  game.homeSquad.pitch[pitchIdx] = pIn; game.homeSquad.bench[benchIdx] = pOut;
-  if (game.ball.ownerId === pOut.id) game.ball.ownerId = pIn.id;
-  game.subPick = { pitchIdx: null, benchIdx: null };
-  renderTacticsDrawer();
+  doMatchSubSwap(pitchIdx, benchIdx);
 };
 document.getElementById('restartMatchBtn').onclick = () => restartFullMatch();
 document.getElementById('homeScreenBtn').onclick = () => showHomeScreen();
