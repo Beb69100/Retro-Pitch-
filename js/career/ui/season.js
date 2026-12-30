@@ -195,6 +195,27 @@ export function renderTableTab(career, club, _userLg, ui) {
         ${champId && career.clubs?.[champId] ? `<div class="cr-meta" style="margin-top:4px;">Champion : <b>${esc(career.clubs[champId].name)}</b></div>` : ''}
       </div>
 
+      ${euro?.brackets?.[compKey] ? (() => {
+        const br = euro.brackets[compKey];
+        const fmtTie = (t) => {
+          if (!t) return '';
+          const a = career.clubs?.[t.aId]?.short || '—';
+          const b = career.clubs?.[t.bId]?.short || '—';
+          const sc = t.ga !== null && t.gb !== null ? `<b>${t.ga}-${t.gb}${t.pen ? ' (tab)' : ''}</b>` : '<span class="cr-meta">vs</span>';
+          const me = t.aId === club.id || t.bId === club.id;
+          return `<div class="cr-kv ${me ? 'pos' : ''}" style="font-size:12px;"><span>${esc(a)}</span>${sc}<span>${esc(b)}</span></div>`;
+        };
+        return `
+          <div class="cr-panel">
+            <label class="cr-lbl">🌳 Tableau éliminatoire (${meta.short})</label>
+            <div class="cr-meta" style="margin:4px 0 2px;">Quarts de finale</div>
+            ${(br.qf || []).map(fmtTie).join('')}
+            ${br.sf?.length ? `<div class="cr-meta" style="margin:6px 0 2px;">Demi-finales</div>${br.sf.map(fmtTie).join('')}` : ''}
+            ${br.final ? `<div class="cr-meta" style="margin:6px 0 2px;">FINALE</div>${fmtTie(br.final)}` : ''}
+          </div>
+        `;
+      })() : ''}
+
       ${table.length ? `
         <div class="cr-meta" style="padding:0 2px;">Phase de Ligue (Top 8 qualifié en Quarts) · touche un club pour voir sa compo</div>
         <div class="cr-panel flush">
