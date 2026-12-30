@@ -491,6 +491,7 @@ function renderFullTimeModal(ft) {
       closeFullTimeModal();
       recordCareerMatchResult({
         homeId: fix.homeId, awayId: fix.awayId, hg, ag, scorers,
+        playerStats: ft.stats.players,
         injuries: events.injuries, cards: events.cards,
         weather: fix.weather, comp: fix.comp, simulated: false,
       }).then((report) => returnToCareerFromMatch(report));
