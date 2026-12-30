@@ -82,10 +82,41 @@ function isSlotMatch(pos, slotLabel) {
   return false;
 }
 
-/**
- * Rendu réutilisable du terrain (11 titulaires) + banc horizontal.
- * Utilisé pour son propre club (avec swap / drag & drop) et pour l'inspection des autres clubs.
- */
+// Lot 9B : Placement automatique du Meilleur XI disponible selon la formation
+async function applyBestXI(club) {
+  if (!club?.roster?.length) return;
+  const layout = PITCH_LAYOUTS[club.form] || PITCH_LAYOUTS['433'];
+  const pool = [...club.roster];
+  const picked = [];
+
+  for (let i = 0; i < 11 && pool.length > 0; i++) {
+    const slotLabel = layout[i]?.[0] || 'MC';
+    const slotGrp = posGroup(slotLabel);
+    let bestIdx = 0;
+    let bestScore = -9999;
+
+    pool.forEach((p, idx) => {
+      const avail = (p.inj || 0) === 0 && (p.sus || 0) === 0;
+      let sc = (p.ovr || 60) + (p.fit ?? 100) * 0.08 + (avail ? 120 : -120);
+      if (i === 0) {
+        sc += p.pos === 'GK' ? 80 : -60;
+      } else {
+        if (p.pos === 'GK') sc -= 70;
+        else if (isSlotMatch(p.pos, slotLabel)) sc += 20;
+        else if (posGroup(p.pos) === slotGrp) sc += 8;
+      }
+      if (sc > bestScore) { bestScore = sc; bestIdx = idx; }
+    });
+
+    picked.push(pool.splice(bestIdx, 1)[0]);
+  }
+
+  // Trie le banc par OVR décroissant (avec le gardien remplaçant en 12e si dispo)
+  pool.sort((a, b) => ((b.pos === 'GK' ? 1 : 0) - (a.pos === 'GK' ? 1 : 0)) || ((b.ovr || 0) - (a.ovr || 0)));
+  club.roster = [...picked, ...pool];
+  await saveActiveCareer();
+}
+
 export function renderPitchVisual(club, { editable = false, pickSwapIdx = null, userClub = null } = {}) {
   const layout = PITCH_LAYOUTS[club.form] || PITCH_LAYOUTS['433'];
   const xi = club.roster.slice(0, 11);
@@ -115,10 +146,10 @@ export function renderPitchVisual(club, { editable = false, pickSwapIdx = null, 
         const rev = editable || isPlayerRevealed(p);
         const ovrTxt = rev ? `${p.ovr}` : getScoutedOvrDisplay(p, userClub || club);
         const attrs = editable
-          ? `data-swap="${idx}" draggable="true"`
-          : `data-detail="${p.id}"`;
+          ? `data-swap="${idx}" data-label="#${p.num} ${esc(shortName)} (${p.pos} ${p.ovr})" style="left:${leftPct}%;top:${topPct}%;touch-action:none;"`
+          : `data-detail="${p.id}" style="left:${leftPct}%;top:${topPct}%;"`;
         return `
-          <div class="cr-node ${editable && pickSwapIdx === idx ? 'picked' : ''}" ${attrs} style="left:${leftPct}%;top:${topPct}%;">
+          <div class="cr-node ${editable && pickSwapIdx === idx ? 'picked' : ''}" ${attrs}>
             <span class="cr-node-jersey" style="background:${bg};color:${fg};">
               ${p.num}
               <span class="cr-node-ovr">${ovrTxt}</span>
@@ -147,7 +178,7 @@ export function renderPitchVisual(club, { editable = false, pickSwapIdx = null, 
         const rev = editable || isPlayerRevealed(p);
         const ovrTxt = rev ? `${p.ovr}` : getScoutedOvrDisplay(p, userClub || club);
         const attrs = editable
-          ? `data-swap="${idx}" draggable="true"`
+          ? `data-swap="${idx}" data-label="#${p.num} ${esc(shortName)} (${p.pos} ${p.ovr})"`
           : `data-detail="${p.id}"`;
         return `
           <div class="cr-bench-card ${editable && pickSwapIdx === idx ? 'picked' : ''}" ${attrs}>
@@ -184,10 +215,64 @@ function findPlayerAnywhere(career, userClub, playerId) {
   return null;
 }
 
+function findBestComparisonMate(userClub, target) {
+  if (!userClub?.roster?.length || !target) return null;
+  const xi = userClub.roster.slice(0, 11);
+  const exact = xi.find((p) => p.pos === target.pos);
+  if (exact) return exact;
+  const grp = posGroup(target.pos);
+  const sameGrp = xi.filter((p) => posGroup(p.pos) === grp).sort((a, b) => b.ovr - a.ovr);
+  if (sameGrp.length) return sameGrp[0];
+  return xi[1] || xi[0];
+}
+
+function renderCompareBox(target, mate) {
+  if (!target || !mate) return '';
+  const isGk = target.pos === 'GK';
+  const rows = [
+    ['Note OVR', target.ovr, mate.ovr],
+    ['Âge', target.age, mate.age, true],
+    ...(isGk
+      ? [['Gardien', target.st?.[4] || 60, mate.st?.[4] || 60]]
+      : [
+          ['Vitesse', target.st?.[0] || 60, mate.st?.[0] || 60],
+          ['Force', target.st?.[1] || 60, mate.st?.[1] || 60],
+          ['Offensif', target.st?.[2] || 60, mate.st?.[2] || 60],
+          ['Défensif', target.st?.[3] || 60, mate.st?.[3] || 60],
+        ]),
+  ];
+  return `
+    <div class="cr-panel accent-gold">
+      <label class="cr-lbl">⚖️ Comparaison · ${esc(target.n)} vs ${esc(mate.n)} (ton ${mate.pos})</label>
+      <div class="cr-stack" style="gap:4px;margin-top:4px;">
+        ${rows.map(([lbl, v1, v2, lowerBetter]) => {
+          const diff = v1 - v2;
+          const good = lowerBetter ? diff < 0 : diff > 0;
+          const bad = lowerBetter ? diff > 0 : diff < 0;
+          const cls = good ? 'pos' : bad ? 'neg' : '';
+          const sign = diff > 0 ? `+${diff}` : `${diff}`;
+          return `
+            <div class="cr-kv" style="font-size:12px;">
+              <strong>${v1} ${diff !== 0 ? `<small class="${cls}">(${sign})</small>` : ''}</strong>
+              <span class="cr-meta">${lbl}</span>
+              <span>${v2}</span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function renderCompoSubTab(career, club, ui) {
   const pickedPlayer = ui.pickSwapIdx !== null ? club.roster[ui.pickSwapIdx] : null;
 
   return `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:0 2px;">
+      <span class="cr-meta">${pickedPlayer ? `Sélectionné : <b>${esc(pickedPlayer.n)}</b>` : 'Glisse-dépose pour permuter · touche un <b>nom</b> pour sa fiche'}</span>
+      <button class="cr-btn-primary xs" id="crBestXiBtn">✨ Meilleur XI</button>
+    </div>
+
     ${pickedPlayer ? `
       <div class="cr-sel-bar">
         <div class="cr-sel-bar-info">
@@ -199,7 +284,7 @@ function renderCompoSubTab(career, club, ui) {
           <button class="cr-btn-ghost xs" id="crCancelSwapBtn">✕</button>
         </div>
       </div>
-    ` : `<div class="cr-meta" style="padding:0 2px;">Glisse-dépose (ou touche 2 joueurs) pour permuter · touche un <b>nom</b> pour ouvrir sa fiche.</div>`}
+    ` : ''}
 
     ${renderPitchVisual(club, { editable: true, pickSwapIdx: ui.pickSwapIdx, userClub: club })}
 
@@ -375,6 +460,7 @@ export function renderPlayerModal(career, userClub, ui) {
   const mor = p.mor ?? 75;
   const fit = p.fit ?? 100;
   const open = isTransferWindowOpen(career);
+  const compMate = (!isMine && revealed) ? findBestComparisonMate(userClub, p) : null;
 
   let footerHtml = '';
   if (isMine) {
@@ -428,7 +514,10 @@ export function renderPlayerModal(career, userClub, ui) {
       btns.push(`<button class="cr-btn-primary" data-mbuy="${p.id}" data-from="${ownerClub.id}">Acheter (${fmtMoney(buyPrice)})</button>`);
       if (loanElig.ok) btns.push(`<button class="cr-btn-ghost" data-mloan-open="${p.id}" data-from="${ownerClub.id}">Prêt (~${fmtMoney(loanFee)})</button>`);
     }
-    footerHtml = btns.length ? `<div class="${btns.length === 2 ? 'cr-row-2' : 'cr-stack'}">${btns.join('')}</div>` : '';
+    footerHtml = `
+      ${compMate ? `<button class="cr-btn-ghost full sm" id="crToggleCompareBtn" style="margin-bottom:6px;">${ui.compareMode ? '▲ Masquer la comparaison' : `⚖️ Comparer avec ${esc(compMate.n)} (${compMate.pos} ${compMate.ovr})`}</button>` : ''}
+      ${btns.length ? `<div class="${btns.length === 2 ? 'cr-row-2' : 'cr-stack'}">${btns.join('')}</div>` : ''}
+    `;
   }
 
   const subLine = isMine
@@ -450,6 +539,7 @@ export function renderPlayerModal(career, userClub, ui) {
         </div>
 
         ${ui.detailNotice ? `<div class="cr-toast">${esc(ui.detailNotice)}</div>` : ''}
+        ${ui.compareMode && compMate ? renderCompareBox(p, compMate) : ''}
 
         ${isMine ? `
           <div class="cr-kpis">
@@ -519,6 +609,13 @@ export function bindSquadEvents(rootEl, ui, rerender) {
   rootEl.querySelectorAll('[data-sqsub]').forEach((b) => {
     b.onclick = () => { ui.squadSubTab = b.dataset.sqsub; ui.pickSwapIdx = null; rerender(); };
   });
+  rootEl.querySelector('#crBestXiBtn')?.addEventListener('click', async () => {
+    if (rootEl._userClub) {
+      await applyBestXI(rootEl._userClub);
+      ui.pickSwapIdx = null;
+      rerender();
+    }
+  });
   rootEl.querySelector('#crCancelSwapBtn')?.addEventListener('click', () => { ui.pickSwapIdx = null; rerender(); });
   rootEl.querySelector('#crGoStaffBtn')?.addEventListener('click', () => {
     ui.currentTab = 'CLUB';
@@ -548,44 +645,98 @@ export function bindSquadEvents(rootEl, ui, rerender) {
       ui.detailPlayerId = b.dataset.detail;
       ui.detailNotice = '';
       ui.confirmReleaseId = null;
+      ui.compareMode = false;
       rerender();
     };
   });
 
-  // Glisser-déposer (Drag & Drop) + clic classique pour permuter 2 joueurs
-  let dragFromIdx = null;
+  // Lot 9B : Drag-and-drop tactile natif (Pointer Events) dans les deux sens (terrain ↔ banc)
+  let suppressClick = false;
   rootEl.querySelectorAll('[data-swap]').forEach((el) => {
-    const idx = Number(el.dataset.swap);
-    el.ondragstart = (e) => {
-      dragFromIdx = idx;
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', String(idx));
-      }
-      el.classList.add('picked');
-    };
-    el.ondragend = () => {
-      dragFromIdx = null;
-      el.classList.remove('picked');
-    };
-    el.ondragover = (e) => {
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    };
-    el.ondrop = (e) => {
-      e.preventDefault();
-      const from = dragFromIdx !== null ? dragFromIdx : Number(e.dataTransfer?.getData('text/plain'));
-      if (!Number.isNaN(from) && from !== idx) {
-        swapSquadPlayers(from, idx);
-        ui.pickSwapIdx = null;
-        rerender();
-      }
-      dragFromIdx = null;
-    };
+    const fromIdx = Number(el.dataset.swap);
+    const isBench = fromIdx >= 11;
+
+    el.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('[data-detail]')) return;
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let started = false;
+      let ghost = null;
+      let lastHover = null;
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        const dist = Math.hypot(dx, dy);
+
+        if (!started) {
+          // Sur le banc, un geste horizontal sert à scroller le bandeau
+          if (isBench && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+            cleanup();
+            return;
+          }
+          if (dist < 10) return;
+          started = true;
+          el.style.opacity = '0.45';
+          ghost = document.createElement('div');
+          ghost.textContent = el.dataset.label || 'Joueur';
+          ghost.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;padding:6px 10px;border-radius:8px;background:#eab308;color:#0f172a;font-size:11px;font-weight:900;box-shadow:0 8px 20px rgba(0,0,0,0.45);transform:translate(-50%,-120%);white-space:nowrap;';
+          document.body.appendChild(ghost);
+        }
+
+        if (ev.cancelable) ev.preventDefault();
+        if (ghost) {
+          ghost.style.left = `${ev.clientX}px`;
+          ghost.style.top = `${ev.clientY}px`;
+        }
+        const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-swap]');
+        if (lastHover && lastHover !== hit) lastHover.classList.remove('picked');
+        if (hit && hit !== el) {
+          hit.classList.add('picked');
+          lastHover = hit;
+        } else {
+          lastHover = null;
+        }
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        el.style.opacity = '';
+        if (lastHover) lastHover.classList.remove('picked');
+        if (ghost) ghost.remove();
+      };
+
+      const onUp = (ev) => {
+        cleanup();
+        if (started) {
+          suppressClick = true;
+          setTimeout(() => { suppressClick = false; }, 120);
+          const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-swap]');
+          if (hit) {
+            const toIdx = Number(hit.dataset.swap);
+            if (!Number.isNaN(toIdx) && toIdx !== fromIdx) {
+              swapSquadPlayers(fromIdx, toIdx);
+              ui.pickSwapIdx = null;
+              rerender();
+            }
+          }
+        }
+      };
+
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+
     el.onclick = () => {
-      if (ui.pickSwapIdx === null) ui.pickSwapIdx = idx;
-      else if (ui.pickSwapIdx === idx) ui.pickSwapIdx = null;
-      else { swapSquadPlayers(ui.pickSwapIdx, idx); ui.pickSwapIdx = null; }
+      if (suppressClick) return;
+      if (ui.pickSwapIdx === null) ui.pickSwapIdx = fromIdx;
+      else if (ui.pickSwapIdx === fromIdx) ui.pickSwapIdx = null;
+      else { swapSquadPlayers(ui.pickSwapIdx, fromIdx); ui.pickSwapIdx = null; }
       rerender();
     };
   });
@@ -595,11 +746,15 @@ export function bindPlayerModalEvents(rootEl, career, ui, rerender) {
   const backdrop = rootEl.querySelector('#crModalBackdrop');
   if (backdrop) {
     backdrop.onclick = (e) => {
-      if (e.target === backdrop) { ui.detailPlayerId = null; ui.detailNotice = ''; ui.confirmReleaseId = null; rerender(); }
+      if (e.target === backdrop) { ui.detailPlayerId = null; ui.detailNotice = ''; ui.confirmReleaseId = null; ui.compareMode = false; rerender(); }
     };
   }
   rootEl.querySelector('#crDetailClose')?.addEventListener('click', () => {
-    ui.detailPlayerId = null; ui.detailNotice = ''; ui.confirmReleaseId = null; rerender();
+    ui.detailPlayerId = null; ui.detailNotice = ''; ui.confirmReleaseId = null; ui.compareMode = false; rerender();
+  });
+  rootEl.querySelector('#crToggleCompareBtn')?.addEventListener('click', () => {
+    ui.compareMode = !ui.compareMode;
+    rerender();
   });
   rootEl.querySelector('#crDetailFocusBtn')?.addEventListener('click', () => {
     if (!ui.detailPlayerId) return;
@@ -660,7 +815,7 @@ export function bindPlayerModalEvents(rootEl, career, ui, rerender) {
   });
   rootEl.querySelectorAll('[data-mloan-open]').forEach((b) => {
     b.onclick = () => {
-      ui.detailPlayerId = null; ui.detailNotice = ''; ui.inspectClubId = null;
+      ui.detailPlayerId = null; ui.detailNotice = ''; ui.inspectClubId = null; ui.compareMode = false;
       ui.currentTab = 'MARKET'; ui.marketSubTab = 'BUY';
       ui.loanNego = { playerId: b.dataset.mloanOpen, fromClubId: b.dataset.from, feeMult: 1.0, wageShare: 0.75, hasOption: false, optionMult: 1.2, counterTerms: null, notice: '' };
       rerender();
