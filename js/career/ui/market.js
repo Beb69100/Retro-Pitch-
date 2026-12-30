@@ -17,6 +17,7 @@ import {
   getBaseLoanFee,
   evaluateLoanOffer,
   buyPlayer,
+  negotiateBuyPlayer,
   loanPlayer,
   signFreeAgent,
   getPlayerTransferOffers,
@@ -165,6 +166,52 @@ function renderLoanNegoModal(career, ui) {
           <button class="cr-btn-ghost" id="crLoanClose">Annuler</button>
           <button class="cr-btn-primary" id="crLoanSubmit" ${ev.ok ? '' : 'disabled'}>Proposer (${fmtMoney(ev.loanFee)})</button>
         </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderBuyNegoModal(career, ui) {
+  const nego = ui.buyNego;
+  if (!nego) return '';
+  const seller = career.clubs?.[nego.fromClubId];
+  const player = seller?.roster?.find((p) => p.id === nego.playerId);
+  if (!seller || !player) { ui.buyNego = null; return ''; }
+
+  const ask = getBuyPrice(player);
+  const p85 = Math.max(40000, Math.round((ask * 0.85) / 10000) * 10000);
+  const p90 = Math.max(40000, Math.round((ask * 0.90) / 10000) * 10000);
+
+  return `
+    <div class="cr-modal-bg top" id="crBuyBackdrop">
+      <div class="cr-modal">
+        <div class="cr-head" style="padding-bottom:8px;">
+          <div class="cr-head-brand">
+            <span class="cr-pos ${posGroup(player.pos)}">${player.pos}</span>
+            <div>
+              <h2 style="font-size:15px;">Offre · ${esc(player.n)}</h2>
+              <div class="cr-head-sub">${esc(seller.name)} · Prix demandé ${fmtMoney(ask)}</div>
+            </div>
+          </div>
+        </div>
+        ${nego.notice ? `<div class="cr-toast">${esc(nego.notice)}</div>` : ''}
+        ${nego.counterPrice ? `
+          <div class="cr-counter-box">
+            <label class="cr-lbl" style="margin:0;">Contre-offre de ${esc(seller.name)}</label>
+            <div class="cr-meta">Montant demandé : <b>${fmtMoney(nego.counterPrice)}</b></div>
+            <button class="cr-btn-gold full sm" id="crAcceptBuyCounter">Accepter (${fmtMoney(nego.counterPrice)})</button>
+          </div>
+        ` : `
+          <div class="cr-panel">
+            <label class="cr-lbl">Choisis ton offre</label>
+            <div class="cr-stack" style="gap:6px;margin-top:6px;">
+              <button class="cr-btn-ghost full" data-buy-pct="85">-15 % · ${fmtMoney(p85)} <small class="cr-meta">(risqué)</small></button>
+              <button class="cr-btn-ghost full" data-buy-pct="90">-10 % · ${fmtMoney(p90)} <small class="cr-meta">(équilibré)</small></button>
+              <button class="cr-btn-primary full" data-buy-pct="100">Prix affiché · ${fmtMoney(ask)} <small>(immédiat)</small></button>
+            </div>
+          </div>
+        `}
+        <button class="cr-btn-ghost full" id="crBuyClose" style="margin-top:6px;">Annuler</button>
       </div>
     </div>
   `;
@@ -380,6 +427,7 @@ export function renderMarketTab(career, club, ui) {
     ${content}
     ${newsBlock}
     ${renderLoanNegoModal(career, ui)}
+    ${renderBuyNegoModal(career, ui)}
   `;
 }
 
@@ -464,8 +512,33 @@ export function bindMarketEvents(rootEl, career, ui, rerender) {
     b.onclick = async (e) => { e.stopPropagation(); ui.noticeMsg = scoutPlayer(career, b.dataset.scout).msg; await saveActiveCareer(); rerender(); };
   });
   rootEl.querySelectorAll('[data-buy]').forEach((b) => {
-    b.onclick = async (e) => { e.stopPropagation(); ui.noticeMsg = buyPlayer(career, b.dataset.buy, b.dataset.from).msg; await saveActiveCareer(); rerender(); };
+    b.onclick = (e) => {
+      e.stopPropagation();
+      ui.buyNego = { playerId: b.dataset.buy, fromClubId: b.dataset.from, counterPrice: null, counterPct: 100, notice: '' };
+      rerender();
+    };
   });
+  const buyBg = rootEl.querySelector('#crBuyBackdrop');
+  if (buyBg) buyBg.onclick = (e) => { if (e.target === buyBg) { ui.buyNego = null; rerender(); } };
+  rootEl.querySelector('#crBuyClose')?.addEventListener('click', () => { ui.buyNego = null; rerender(); });
+  rootEl.querySelectorAll('[data-buy-pct]').forEach((b) => {
+    b.onclick = async () => {
+      if (!ui.buyNego) return;
+      const res = negotiateBuyPlayer(career, ui.buyNego.playerId, ui.buyNego.fromClubId, Number(b.dataset.buyPct));
+      if (res.ok) { ui.noticeMsg = res.msg; ui.buyNego = null; await saveActiveCareer(); rerender(); }
+      else if (res.status === 'COUNTER') { ui.buyNego.notice = res.msg; ui.buyNego.counterPrice = res.counterPrice; ui.buyNego.counterPct = res.counterPct; rerender(); }
+      else { ui.buyNego.notice = res.msg; rerender(); }
+    };
+  });
+  rootEl.querySelector('#crAcceptBuyCounter')?.addEventListener('click', async () => {
+    if (!ui.buyNego) return;
+    const res = negotiateBuyPlayer(career, ui.buyNego.playerId, ui.buyNego.fromClubId, ui.buyNego.counterPct || 100);
+    ui.noticeMsg = res.msg;
+    ui.buyNego = null;
+    await saveActiveCareer();
+    rerender();
+  });
+
   rootEl.querySelectorAll('[data-loan-open]').forEach((b) => {
     b.onclick = (e) => {
       e.stopPropagation();
