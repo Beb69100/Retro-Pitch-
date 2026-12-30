@@ -318,12 +318,17 @@ export function buildSquadFromPreset(presetId, side) {
 
 export function buildCareerSquad(payload, side) {
   return {
-    pitch: payload.pitch.map((p, i) => ({
-      ...createPlayerObj(p.name, p.num, p.ovr, p.role, p.id, side, i, p.naturalRole || p.role),
-      stats: p.stats,
-      stamina: clamp(p.fit ?? 100, 35, 100),
-      trait: p.trait || null,
-    })),
+    pitch: payload.pitch.map((p, i) => {
+      // Seul le poste 0 porte le rôle 'GK' sur le terrain (évite le bug du 2e gardien fantôme)
+      const slotRole = i === 0 ? 'GK' : (p.role === 'GK' ? (ROLES[i] || 'MC') : p.role);
+      const natRole = i === 0 ? 'GK' : (p.naturalRole === 'GK' ? (ROLES[i] || 'MC') : (p.naturalRole || slotRole));
+      return {
+        ...createPlayerObj(p.name, p.num, p.ovr, slotRole, p.id, side, i, natRole),
+        stats: p.stats,
+        stamina: clamp(p.fit ?? 100, 35, 100),
+        trait: p.trait || null,
+      };
+    }),
     bench: payload.bench.map((p, i) => ({
       ...createPlayerObj(p.name, p.num, p.ovr, 'SUB', p.id, side, i, p.naturalRole || (p.stats?.gk >= 50 ? 'GK' : 'MC')),
       stats: p.stats,
