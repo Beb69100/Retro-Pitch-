@@ -102,31 +102,43 @@ export function generatePlayerStats(pos, ovr) {
   ];
 }
 
-// Formule unique de valeur marchande réaliste (en €)
+// Plafond potentiel par caractéristique (remplace la simple note potentielle globale)
+export function generatePlayerStatCaps(pos, st, ovr, pot) {
+  const safeSt = Array.isArray(st) && st.length >= 5 ? st : generatePlayerStats(pos, ovr);
+  const gap = Math.max(0, (pot || ovr || 65) - (ovr || 65));
+  return safeSt.map((val, idx) => {
+    if (pos === 'GK' && idx !== 4) return clamp(val + Math.round(gap * 0.35), val, 86);
+    if (pos !== 'GK' && idx === 4) return val;
+    const jitter = gap > 0 ? randInt(-2, 3) : 0;
+    return clamp(Math.round(val + gap + jitter), val, 98);
+  });
+}
+
+// Formule unique de valeur marchande cohérente avec les revenus du club (econV = 3)
 export function calcPlayerValue(ovr, age = 25, pot = ovr) {
   const safeOvr = clamp(ovr || 60, 45, 96);
-  const baseVal = 440000 * Math.pow(1.198, safeOvr - 60);
+  const baseVal = 260000 * Math.pow(1.158, safeOvr - 60);
   let ageFactor = 1.0;
-  if (age <= 21) ageFactor = 1.30;
-  else if (age <= 24) ageFactor = 1.15;
+  if (age <= 21) ageFactor = 1.25;
+  else if (age <= 24) ageFactor = 1.12;
   else if (age <= 27) ageFactor = 1.00;
-  else if (age <= 29) ageFactor = 0.88;
-  else if (age <= 31) ageFactor = 0.68;
-  else ageFactor = 0.45;
+  else if (age <= 29) ageFactor = 0.86;
+  else if (age <= 31) ageFactor = 0.66;
+  else ageFactor = 0.44;
   const potBonus = (age <= 24 && (pot || safeOvr) > safeOvr + 3)
-    ? clamp(1 + (pot - safeOvr - 3) * 0.018, 1, 1.18)
+    ? clamp(1 + (pot - safeOvr - 3) * 0.015, 1, 1.15)
     : 1.0;
-  return Math.max(80000, Math.round((baseVal * ageFactor * potBonus) / 10000) * 10000);
+  return Math.max(60000, Math.round((baseVal * ageFactor * potBonus) / 10000) * 10000);
 }
 
-// Formule unique de salaire hebdomadaire (liée à la note, pas au déclin de revente)
+// Formule unique de salaire hebdomadaire (liée à la note)
 export function calcPlayerWage(ovr) {
   const safeOvr = clamp(ovr || 60, 45, 96);
-  const raw = 2700 * Math.pow(1.164, safeOvr - 60);
-  return Math.max(1200, Math.round(raw / 100) * 100);
+  const raw = 2400 * Math.pow(1.148, safeOvr - 60);
+  return Math.max(1100, Math.round(raw / 100) * 100);
 }
 
-// Migration automatique des sauvegardes existantes vers les attributs v2 & nouveaux prix
+// Migration automatique des sauvegardes existantes vers attributs v2, plafonds & prix v3
 export function migratePlayerV2(p) {
   if (!p) return p;
   if (!Array.isArray(p.st) || p.st.length < 5) {
@@ -151,26 +163,42 @@ export function migratePlayerV2(p) {
     p.st = [spd, str, off, def, gk];
     p.attrV = 2;
   }
-  if ((p.econV || 1) < 2) {
+  if (!Array.isArray(p.stMax) || p.stMax.length < 5) {
+    p.stMax = generatePlayerStatCaps(p.pos || 'MC', p.st, p.ovr, p.pot);
+  }
+  if ((p.econV || 1) < 3) {
     p.val = calcPlayerValue(p.ovr, p.age ?? 25, p.pot ?? p.ovr);
     p.sal = calcPlayerWage(p.ovr);
-    p.econV = 2;
+    p.econV = 3;
   }
   return p;
 }
 
+function getBaseInfraLevel(rep) {
+  if (rep >= 86) return 5;
+  if (rep >= 79) return 4;
+  if (rep >= 72) return 3;
+  if (rep >= 64) return 2;
+  return 1;
+}
+
 export function ensureClubInfraState(club) {
   if (!club) return;
+  const baseLvl = getBaseInfraLevel(club.rep || 65);
+  const keys = ['stadium', 'training', 'youth', 'scouting', 'medical', 'merch'];
   if (!club.infra) {
-    const infraLvl = club.rep >= 84 ? 4 : club.rep >= 75 ? 3 : club.rep >= 66 ? 2 : 1;
-    club.infra = { stadium: infraLvl, training: infraLvl, youth: infraLvl, scouting: infraLvl, medical: infraLvl };
-  } else if (typeof club.infra.medical !== 'number') {
-    club.infra.medical = club.infra.training || 1;
+    club.infra = {};
+    for (const k of keys) club.infra[k] = baseLvl;
+  } else {
+    for (const k of keys) {
+      if (typeof club.infra[k] !== 'number') club.infra[k] = baseLvl;
+    }
   }
   if (!club.infraCond) {
-    club.infraCond = { stadium: 100, training: 100, youth: 100, scouting: 100, medical: 100 };
+    club.infraCond = {};
+    for (const k of keys) club.infraCond[k] = 100;
   } else {
-    for (const k of ['stadium', 'training', 'youth', 'scouting', 'medical']) {
+    for (const k of keys) {
       if (typeof club.infraCond[k] !== 'number') club.infraCond[k] = 100;
     }
   }
@@ -190,6 +218,7 @@ function createPlayer(countryId, clubRep, div, pos, idx, isStarter) {
   const pot = clamp(ovr + potBonus, ovr, 95);
 
   const st = generatePlayerStats(pos, ovr);
+  const stMax = generatePlayerStatCaps(pos, st, ovr, pot);
   const val = calcPlayerValue(ovr, age, pot);
   const sal = calcPlayerWage(ovr);
   const known = ovr >= 82 || (div === 1 && clubRep >= 82 && isStarter && ovr >= 78);
@@ -204,8 +233,9 @@ function createPlayer(countryId, clubRep, div, pos, idx, isStarter) {
     ovr,
     pot,
     st,
+    stMax,
     attrV: 2,
-    econV: 2,
+    econV: 3,
     val,
     sal,
     con: randInt(1, 4),
@@ -236,11 +266,11 @@ function buildClubObject(template, countryId, div) {
   normalizeShirtNumbers(roster);
 
   const wageSum = roster.reduce((s, p) => s + p.sal, 0);
-  const budgetBase = Math.pow(1.17, Math.max(0, template.rep - 50)) * 420000;
+  const budgetBase = Math.pow(1.16, Math.max(0, template.rep - 50)) * 520000;
   const stadiumBase = div === 1
     ? Math.round(14000 + Math.pow(Math.max(0, template.rep - 65), 1.55) * 480)
     : Math.round(6500 + Math.pow(Math.max(0, template.rep - 55), 1.45) * 280);
-  const infraLvl = template.rep >= 84 ? 4 : template.rep >= 75 ? 3 : template.rep >= 66 ? 2 : 1;
+  const infraLvl = getBaseInfraLevel(template.rep);
 
   return {
     id: template.id,
@@ -253,8 +283,8 @@ function buildClubObject(template, countryId, div) {
     budget: Math.round(budgetBase / 50000) * 50000,
     weeklyWageTotal: wageSum,
     stadiumCap: Math.round(stadiumBase / 500) * 500,
-    infra: { stadium: infraLvl, training: infraLvl, youth: infraLvl, scouting: infraLvl },
-    infraCond: { stadium: 100, training: 100, youth: 100, scouting: 100 },
+    infra: { stadium: infraLvl, training: infraLvl, youth: infraLvl, scouting: infraLvl, medical: infraLvl, merch: infraLvl },
+    infraCond: { stadium: 100, training: 100, youth: 100, scouting: 100, medical: 100, merch: 100 },
     form: div === 2 ? '442' : pick(['433', '442', '4231', '532']),
     stratIdx: template.rep >= 80 ? 2 : (div === 2 ? 1 : pick([0, 1])),
     adaptLeft: 0,
