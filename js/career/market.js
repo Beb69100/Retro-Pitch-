@@ -174,7 +174,7 @@ export function searchMarketPlayers(career, {
   statMin = 0,
   onlyKnown = false,
   onlyLoanable = false,
-  trait = 'ALL'
+  trait = 'ALL',
   sortBy = 'VAL_DESC',
   query = '',
 } = {}) {
@@ -197,11 +197,11 @@ export function searchMarketPlayers(career, {
       if (statDef && (!revealed || (p.st?.[statDef.idx] ?? 0) < statMin)) continue;
       if (onlyLoanable && !getLoanEligibility(career, p, club).ok) continue;
       if (trait !== 'ALL') {
-      if (!revealed) continue;
-      const pTrait = normalizeTrait(p.trait);
-      if (trait === 'ANY' && !pTrait) continue;
-      if (trait !== 'ANY' && pTrait?.id !== trait) continue;
-    }
+        if (!revealed) continue;
+        const pTrait = normalizeTrait(p.trait);
+        if (trait === 'ANY' && !pTrait) continue;
+        if (trait !== 'ANY' && pTrait?.id !== trait) continue;
+      }
       if (q && !normTxt(p.n).includes(q) && !normTxt(club.name).includes(q)) continue;
       results.push({ player: p, club, revealed });
     }
