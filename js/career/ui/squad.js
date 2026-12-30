@@ -1,4 +1,4 @@
-import { FORMATIONS_LIST, STRATEGIES_LIST } from '../generator.js';
+import { FORMATIONS_LIST, STRATEGIES_LIST, generatePlayerStatCaps } from '../generator.js';
 import {
   swapSquadPlayers,
   setClubTactics,
@@ -100,9 +100,8 @@ function renderPlayerRow(p, idx, career, ui) {
   const isFocus = career.focusPlayerId === p.id;
   const fit = p.fit ?? 100;
   const fitCol = fit >= 78 ? 'good' : fit >= 58 ? 'warn' : 'low';
-  const con = p.con ?? 2;
-  const lowCon = !p.onLoanFrom && con <= 1;
   const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0];
+  const tm = getTraitMeta(p.trait);
 
   return `
     <div class="cr-prow ${ui.pickSwapIdx === idx ? 'picked' : ''} ${idx === 10 ? 'xi-sep' : ''}" data-swap="${idx}">
@@ -110,22 +109,21 @@ function renderPlayerRow(p, idx, career, ui) {
       <div class="cr-grow">
         <div class="cr-pname">
           #${p.num} ${esc(p.n)}
+          ${tm ? `<span title="${esc(tm.label)}">${tm.icon}</span>` : ''}
           ${p.inj > 0 ? `<span class="cr-tag red">🚑${p.inj}s</span>` : ''}
           ${p.sus > 0 ? `<span class="cr-tag red">🟥</span>` : ''}
-          ${lowCon ? `<span class="cr-tag warn">${con}a</span>` : ''}
           ${p.onLoanFrom ? `<span class="cr-tag warn">Prêt</span>` : ''}
         </div>
         <div class="cr-pmeta">
           <span>${p.age}a</span>
           <span class="cr-fit"><i class="${fitCol}" style="width:${fit}%;"></i></span>
           <span>${fit}%</span>
-          ${gs[0] ? `<span>${gs[0]}m</span>` : ''}
           ${gs[1] ? `<span>${gs[1]}⚽</span>` : ''}
           ${gs[2] ? `<span>${gs[2]} PD</span>` : ''}
         </div>
       </div>
       <button class="cr-info-btn" data-detail="${p.id}" title="Fiche joueur">i</button>
-      <button class="cr-star ${isFocus ? 'on' : ''}" data-focus="${p.id}">${isFocus ? '★' : '☆'}</button>
+      <button class="cr-star ${isFocus ? 'on' : ''}" data-focus="${p.id}" title="Focus entraînement">${isFocus ? '★' : '☆'}</button>
       <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span>
     </div>
   `;
@@ -162,7 +160,7 @@ function renderCompoSubTab(career, club, ui) {
           <button class="cr-btn-ghost xs" id="crCancelSwapBtn">✕</button>
         </div>
       </div>
-    ` : `<div class="cr-meta" style="padding:0 2px;">Touche 2 joueurs (terrain ou banc) pour permuter · ou ouvre une fiche.</div>`}
+    ` : `<div class="cr-meta" style="padding:0 2px;">Touche 2 joueurs pour permuter · <b>i</b> pour ouvrir la fiche.</div>`}
 
     <div class="cr-pitch">
       <div class="cr-pitch-line-mid"></div>
@@ -209,11 +207,7 @@ function renderCompoSubTab(career, club, ui) {
 
 function renderRosterSubTab(career, club, ui) {
   return `
-    <div class="cr-meta" style="padding:0 2px;">Touche 2 joueurs pour permuter · ★ = focus entraînement · <b>i</b> = fiche & contrat</div>
-    <div class="cr-sub-head">
-      <span>Onze titulaire (1–11) puis banc</span>
-      <span>${club.roster.length} joueurs</span>
-    </div>
+    <div class="cr-meta" style="padding:0 2px;">Titulaires (1–11) puis banc · ★ = focus · <b>i</b> = fiche détaillée</div>
     <div class="cr-stack">
       ${club.roster.map((p, idx) => renderPlayerRow(p, idx, career, ui)).join('')}
     </div>
@@ -225,7 +219,6 @@ function renderTrainSubTab(career, club) {
   const trainCond = club.infraCond?.training ?? 100;
   const condCls = trainCond <= 35 ? 'neg' : trainCond <= 65 ? '' : 'pos';
   const focusP = career.focusPlayerId ? club.roster.find((x) => x.id === career.focusPlayerId) : null;
-  const expiring = club.roster.filter((p) => !p.onLoanFrom && (p.con ?? 2) <= 1);
   const plan = career.trainingPlan || 'BALANCED';
 
   return `
@@ -248,23 +241,28 @@ function renderTrainSubTab(career, club) {
           : `<span class="cr-meta">Aucun (clique ☆ dans Effectif)</span>`}
       </div>
     </div>
+  `;
+}
 
-    <div class="cr-panel ${expiring.length ? 'accent-gold' : ''}">
-      <label class="cr-lbl">Contrats à surveiller (≤ 1 an)</label>
-      ${expiring.length ? `
-        <div class="cr-stack" style="margin-top:4px;">
-          ${expiring.map((p) => `
-            <div class="cr-card" style="padding:8px 10px;">
-              <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
-              <div class="cr-grow">
-                <strong>#${p.num} ${esc(p.n)} <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span></strong>
-                <span class="cr-meta">${p.con <= 0 ? 'Expiré' : '1 an restant'} · ${fmtMoney(p.sal)}/sem</span>
-              </div>
-              <button class="cr-btn-primary xs" data-detail="${p.id}">Prolonger</button>
+function renderContractsSubTab(club) {
+  const sorted = [...club.roster].sort((a, b) => (a.con ?? 0) - (b.con ?? 0) || (b.ovr - a.ovr));
+  return `
+    <div class="cr-meta" style="padding:0 2px;">Triés par durée de contrat restante · clique sur un joueur pour prolonger ou résilier.</div>
+    <div class="cr-stack">
+      ${sorted.map((p) => {
+        const con = p.con ?? 0;
+        const low = !p.onLoanFrom && con <= 1;
+        return `
+          <div class="cr-card" style="cursor:pointer;" data-detail="${p.id}">
+            <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
+            <div class="cr-grow">
+              <strong>#${p.num} ${esc(p.n)} <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span></strong>
+              <span class="cr-meta">${fmtMoney(p.sal)}/sem · ${p.onLoanFrom ? 'En prêt' : `${con} an${con > 1 ? 's' : ''} restant${con > 1 ? 's' : ''}`}</span>
             </div>
-          `).join('')}
-        </div>
-      ` : `<div class="cr-meta">Tous tes contrats sous contrôle ont plus d'un an restant.</div>`}
+            ${low ? `<span class="cr-badge loss">À prolonger</span>` : `<button class="cr-btn-ghost xs" data-detail="${p.id}">Gérer</button>`}
+          </div>
+        `;
+      }).join('')}
     </div>
   `;
 }
@@ -274,13 +272,15 @@ export function renderSquadTab(career, club, ui) {
   let inner = '';
   if (sub === 'COMPO') inner = renderCompoSubTab(career, club, ui);
   else if (sub === 'ROSTER') inner = renderRosterSubTab(career, club, ui);
-  else inner = renderTrainSubTab(career, club);
+  else if (sub === 'TRAIN') inner = renderTrainSubTab(career, club);
+  else inner = renderContractsSubTab(club);
 
   return `
     <div class="cr-seg">
       <button class="${sub === 'COMPO' ? 'active' : ''}" data-sqsub="COMPO">Compo</button>
       <button class="${sub === 'ROSTER' ? 'active' : ''}" data-sqsub="ROSTER">Effectif</button>
       <button class="${sub === 'TRAIN' ? 'active' : ''}" data-sqsub="TRAIN">Entraîn.</button>
+      <button class="${sub === 'CONTRACTS' ? 'active' : ''}" data-sqsub="CONTRACTS">Contrats</button>
     </div>
     ${inner}
   `;
@@ -293,14 +293,17 @@ export function renderPlayerModal(career, userClub, ui) {
 
   const { player: p, club: ownerClub, isMine, isFree } = found;
   const st = Array.isArray(p.st) ? p.st : [60, 60, 60, 60, 60];
+  const stMax = Array.isArray(p.stMax) && p.stMax.length >= 5
+    ? p.stMax
+    : generatePlayerStatCaps(p.pos || 'MC', st, p.ovr, p.pot);
   const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0, 0, 0, 0, 0];
   const isGk = p.pos === 'GK';
   const revealed = isMine || p.known || (p.sc || 0) >= 100;
   const ovrTxt = revealed ? `${p.ovr}` : getScoutedOvrDisplay(p, userClub);
   const traitMeta = revealed ? getTraitMeta(p.trait) : null;
   const statRows = isGk
-    ? [['Gardien', st[4]], ['Offensif', st[2]], ['Force', st[1]], ['Vitesse', st[0]], ['Défense', st[3]]]
-    : [['Vitesse', st[0]], ['Force', st[1]], ['Offensif', st[2]], ['Défense', st[3]]];
+    ? [['Gardien', st[4], stMax[4]], ['Offensif', st[2], stMax[2]], ['Force', st[1], stMax[1]], ['Vitesse', st[0], stMax[0]], ['Défense', st[3], stMax[3]]]
+    : [['Vitesse', st[0], stMax[0]], ['Force', st[1], stMax[1]], ['Offensif', st[2], stMax[2]], ['Défense', st[3], stMax[3]]];
   const con = p.con ?? 2;
   const mor = p.mor ?? 75;
   const fit = p.fit ?? 100;
@@ -308,8 +311,9 @@ export function renderPlayerModal(career, userClub, ui) {
   let footerHtml = '';
   if (isMine) {
     const isFocus = career.focusPlayerId === p.id;
-    const renewCost = getRenewalCost(p);
+    const baseRenewCost = getRenewalCost(p);
     const canRenew = !p.onLoanFrom && con < 5;
+    const maxAddYears = Math.max(0, 5 - con);
     const releaseComp = getReleaseCompensation(p);
     const confirmingRelease = ui.confirmReleaseId === p.id;
 
@@ -317,23 +321,29 @@ export function renderPlayerModal(career, userClub, ui) {
       ${p.onLoanFrom && p.loanOption ? `
         <button class="cr-btn-gold full" id="crExerciseOptBtn">Lever l'option d'achat (${fmtMoney(p.loanOption)})</button>
       ` : ''}
+      ${canRenew ? `
+        <div class="cr-panel" style="margin:6px 0;">
+          <label class="cr-lbl">Prolonger le contrat (actuel : ${con} an${con > 1 ? 's' : ''})</label>
+          <div class="cr-pill-row">
+            ${[1, 2, 3].filter((y) => y <= maxAddYears).map((y) => `
+              <button class="cr-btn-primary xs" data-renew-yrs="${y}">+${y} an${y > 1 ? 's' : ''} (${fmtMoney(Math.round(baseRenewCost * (y / 2)))})</button>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
       <div class="cr-row-2">
         <button class="cr-btn-ghost" id="crDetailFocusBtn">${isFocus ? '★ Retirer focus' : '☆ Focus entr.'}</button>
-        <button class="cr-btn-primary" id="crRenewBtn" ${canRenew ? '' : 'disabled'}>
-          ${p.onLoanFrom ? 'En prêt' : con >= 5 ? 'Max (5 ans)' : `Prolonger (${fmtMoney(renewCost)})`}
-        </button>
+        ${!p.onLoanFrom ? `<button class="cr-btn-danger sm" id="crReleaseAsk">Résilier (${fmtMoney(releaseComp)})</button>` : `<span class="cr-badge">En prêt</span>`}
       </div>
-      ${!p.onLoanFrom ? (confirmingRelease ? `
-        <div class="cr-danger-box">
+      ${confirmingRelease ? `
+        <div class="cr-danger-box" style="margin-top:6px;">
           <div class="cr-meta">Résilier <b>${esc(p.n)}</b> ? Indemnité : <b class="neg">${fmtMoney(releaseComp)}</b>. Il rejoindra les joueurs libres.</div>
           <div class="cr-row-2">
             <button class="cr-btn-ghost sm" id="crReleaseCancel">Annuler</button>
             <button class="cr-btn-danger sm" id="crReleaseConfirm">Confirmer</button>
           </div>
         </div>
-      ` : `
-        <button class="cr-btn-danger full sm" id="crReleaseAsk">Résilier le contrat (${fmtMoney(releaseComp)})</button>
-      `) : ''}
+      ` : ''}
     `;
   } else {
     const open = isTransferWindowOpen(career);
@@ -357,11 +367,11 @@ export function renderPlayerModal(career, userClub, ui) {
   }
 
   const subLine = isMine
-    ? `${p.age} ans · Potentiel ${p.pot || p.ovr}`
-    : `${p.age} ans · ${isFree ? 'Sans club' : esc(ownerClub?.name || '—')}${revealed ? ` · Pot. ${p.pot || p.ovr}` : ' · Non observé'}`;
+    ? `${p.age} ans · ${p.onLoanFrom ? 'En prêt' : `Contrat ${con} an${con > 1 ? 's' : ''}`}`
+    : `${p.age} ans · ${isFree ? 'Sans club' : esc(ownerClub?.name || '—')}${revealed ? '' : ' · Non observé'}`;
 
   return `
-    <div class="cr-modal-bg" id="crModalBackdrop">
+    <div class="cr-modal-bg top" id="crModalBackdrop">
       <div class="cr-modal">
         <div class="cr-head" style="padding-bottom:8px;">
           <div class="cr-head-brand">
@@ -380,7 +390,7 @@ export function renderPlayerModal(career, userClub, ui) {
           <div class="cr-kpis">
             <div class="cr-kpi"><span>Forme</span><strong>${fit}%</strong></div>
             <div class="cr-kpi"><span>Moral</span><strong class="${mor >= 75 ? 'pos' : mor <= 45 ? 'neg' : ''}">${mor}%</strong></div>
-            <div class="cr-kpi"><span>Contrat</span><strong class="${!p.onLoanFrom && con <= 1 ? 'neg' : ''}">${p.onLoanFrom ? `Prêt ${Math.round((p.loanWageShare ?? 1) * 100)}%` : `${con} an${con > 1 ? 's' : ''}`}</strong></div>
+            <div class="cr-kpi"><span>Salaire</span><strong>${fmtMoney(p.sal)}/s</strong></div>
           </div>
         ` : `
           <div class="cr-kpis">
@@ -391,19 +401,23 @@ export function renderPlayerModal(career, userClub, ui) {
         `}
 
         <div class="cr-panel">
-          <label class="cr-lbl">Attributs</label>
+          <label class="cr-lbl">Caractéristiques & plafond max</label>
           ${revealed ? `
             <div class="cr-stat-list">
-              ${statRows.map(([lbl, val]) => `
-                <div class="cr-stat-row">
-                  <span>${lbl}</span>
-                  <div class="cr-stat-bar"><i class="${statTone(val)}" style="width:${Math.min(100, Math.max(5, val || 0))}%;"></i></div>
-                  <b>${val ?? '—'}</b>
-                </div>
-              `).join('')}
+              ${statRows.map(([lbl, val, cap]) => {
+                const maxV = Math.max(val || 0, cap || 0);
+                const hasRoom = maxV > (val || 0);
+                return `
+                  <div class="cr-stat-row">
+                    <span>${lbl}</span>
+                    <div class="cr-stat-bar"><i class="${statTone(val)}" style="width:${Math.min(100, Math.max(5, val || 0))}%;"></i></div>
+                    <b>${val ?? '—'}${hasRoom ? `<small style="opacity:0.65;font-weight:600;">→${maxV}</small>` : ''}</b>
+                  </div>
+                `;
+              }).join('')}
             </div>
           ` : `
-            <div class="cr-fog-box">🔒 Attributs détaillés masqués. Envoie un recruteur observer <b>${esc(p.n)}</b> pour révéler sa note exacte, son potentiel et ses 4 caractéristiques.</div>
+            <div class="cr-fog-box">🔒 Attributs détaillés masqués. Envoie un recruteur observer <b>${esc(p.n)}</b> pour révéler sa note et ses plafonds.</div>
             <div class="cr-stat-list" style="margin-top:8px;">
               ${statRows.map(([lbl]) => `
                 <div class="cr-stat-row">
@@ -427,13 +441,13 @@ export function renderPlayerModal(career, userClub, ui) {
         ` : ''}
           <div class="cr-kv"><span>Matchs / Buts / Passes déc.</span><strong>${gs[0] || 0} m · ${gs[1] || 0} b · ${gs[2] || 0} pd</strong></div>
           <div class="cr-kv"><span>Cartons (saison)</span><span>🟨 ${gs[4] || 0} (${p.yc || 0}/5) · 🟥 ${gs[5] || 0}</span></div>
-          ${isMine ? `<div class="cr-kv"><span>Valeur / Salaire</span><span>${fmtMoney(p.val)} · ${fmtMoney(p.sal)}/sem</span></div>` : ''}
+          ${isMine ? `<div class="cr-kv"><span>Valeur marchande</span><span>${fmtMoney(p.val)}</span></div>` : ''}
           ${p.inj > 0 ? `<div class="cr-kv"><span>Infirmerie</span><strong class="neg">🚑 ${p.inj} sem.</strong></div>` : ''}
           ${p.sus > 0 ? `<div class="cr-kv"><span>Statut</span><strong class="neg">🟥 Suspendu</strong></div>` : ''}
         </div>
 
         ${footerHtml}
-        <button class="cr-btn-ghost full" id="crDetailClose">Fermer</button>
+        <button class="cr-btn-ghost full" id="crDetailClose" style="margin-top:6px;">Fermer</button>
       </div>
     </div>
   `;
@@ -497,11 +511,14 @@ export function bindPlayerModalEvents(rootEl, career, ui, rerender) {
     setFocusPlayer(ui.detailPlayerId);
     rerender();
   });
-  rootEl.querySelector('#crRenewBtn')?.addEventListener('click', async () => {
-    if (!ui.detailPlayerId) return;
-    const res = await renewPlayerContract(ui.detailPlayerId, 2);
-    ui.detailNotice = res.msg;
-    rerender();
+  rootEl.querySelectorAll('[data-renew-yrs]').forEach((b) => {
+    b.onclick = async () => {
+      if (!ui.detailPlayerId) return;
+      const yrs = Number(b.dataset.renewYrs || 2);
+      const res = await renewPlayerContract(ui.detailPlayerId, yrs);
+      ui.detailNotice = res.msg;
+      rerender();
+    };
   });
   rootEl.querySelector('#crExerciseOptBtn')?.addEventListener('click', async () => {
     if (!ui.detailPlayerId) return;
@@ -555,6 +572,7 @@ export function bindPlayerModalEvents(rootEl, career, ui, rerender) {
       const fromId = b.dataset.from;
       ui.detailPlayerId = null;
       ui.detailNotice = '';
+      ui.inspectClubId = null;
       ui.currentTab = 'MARKET';
       ui.marketSubTab = 'SEARCH';
       ui.loanNego = {
