@@ -47,7 +47,9 @@ syncPlayerRadius();
 export const game = {
   state: 'HOME',
   setPieceType: 'KICKOFF',
+  cornerSide: 1,
   lastSetPieceWave: -3,
+  quickSubPrompted: false,
   tuto: { active: false, stepIdx: 0, awaitingAction: false, phase: 0, runnerId: null, dribbledCount: 0 },
   tutoMatch: { active: false, seenDefenseTip: false, seenBackTip: false },
   half: 1, halfDuration: 90, elapsed: 0, wave: 0, waveTime: 0, waveMax: 24,
@@ -226,6 +228,11 @@ export function getCameraTarget() {
     maxSpanY = 46;
     pinTop = true;
     desiredY = 0;
+  } else if (game.state === 'SET_PIECE' && game.setPieceType === 'CORNER') {
+    targetSpanY = 56;
+    maxSpanY = 66;
+    pinTop = true;
+    desiredY = (game.cornerSide || 1) * 6;
   } else if (game.state === 'SET_PIECE' && game.setPieceType === 'FREE_KICK') {
     targetSpanY = 56;
     maxSpanY = 66;
