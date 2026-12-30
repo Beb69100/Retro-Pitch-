@@ -44,12 +44,6 @@ export const TUTO_STEPS = [
     hud: 'Double tap rapide sur ton coéquipier pour lober',
   },
   {
-    id: 'CALL_AND_PASS',
-    title: 'Appel + Profondeur',
-    desc: 'Fais d\'abord courir ton coéquipier en glissant ton doigt vers le haut directement sur lui. Dès qu\'il s\'élance, touche-le pour lancer la passe devant sa course !',
-    hud: '1. Glisse vers le haut sur ton coéquipier',
-  },
-  {
     id: 'STOP',
     title: 'S\'arrêter net',
     desc: 'Ton joueur remonte le terrain avec le ballon. Touche simplement l\'écran une fois pour qu\'il s\'arrête net et temporise.',
