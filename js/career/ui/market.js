@@ -80,6 +80,7 @@ function ensureMarketUiState(ui) {
   if (!ui.marketSort) ui.marketSort = 'VAL_DESC';
   if (typeof ui.marketOnlyKnown !== 'boolean') ui.marketOnlyKnown = false;
   if (typeof ui.marketOnlyLoanable !== 'boolean') ui.marketOnlyLoanable = false;
+  if (typeof ui.marketOnlyListed !== 'boolean') ui.marketOnlyListed = false;
   if (typeof ui.marketShowFilters !== 'boolean') ui.marketShowFilters = false;
 }
 
@@ -176,16 +177,20 @@ export function renderMarketTab(career, club, ui) {
   let content = '';
 
   if (ui.marketSubTab === 'SEARCH') {
-    const hits = searchMarketPlayers(career, {
+    let hits = searchMarketPlayers(career, {
       pos: ui.marketPos, maxPrice: ui.marketMaxPrice, maxAge: ui.marketMaxAge,
       minOvr: ui.marketMinOvr, statKey: ui.marketStatKey, statMin: ui.marketStatMin,
       trait: ui.marketTrait, onlyKnown: ui.marketOnlyKnown, onlyLoanable: ui.marketOnlyLoanable,
       sortBy: ui.marketSort, query: ui.marketQuery,
     });
+    if (ui.marketOnlyListed) {
+      hits = hits.filter(({ player, club: c }) => player.transferListed || (c.roster.indexOf(player) >= 14 && (player.con ?? 2) <= 1));
+    }
     const activeFilterCount = (ui.marketMaxPrice < 999999999 ? 1 : 0)
       + (ui.marketMaxAge < 99 ? 1 : 0) + (ui.marketMinOvr > 0 ? 1 : 0)
       + (ui.marketStatKey !== 'NONE' && ui.marketStatMin > 0 ? 1 : 0)
-      + (ui.marketTrait !== 'ALL' ? 1 : 0) + (ui.marketOnlyKnown ? 1 : 0) + (ui.marketOnlyLoanable ? 1 : 0);
+      + (ui.marketTrait !== 'ALL' ? 1 : 0) + (ui.marketOnlyKnown ? 1 : 0)
+      + (ui.marketOnlyLoanable ? 1 : 0) + (ui.marketOnlyListed ? 1 : 0);
 
     content = `
       <div class="cr-search-row">
@@ -217,8 +222,9 @@ export function renderMarketTab(career, club, ui) {
             </select>
           </div>
           <div class="cr-pill-row" style="margin-top:8px;">
-            <button class="cr-pill ${ui.marketOnlyKnown ? 'active' : ''}" id="mkOnlyKnown">Observés uniquement</button>
+            <button class="cr-pill ${ui.marketOnlyKnown ? 'active' : ''}" id="mkOnlyKnown">Observés</button>
             <button class="cr-pill ${ui.marketOnlyLoanable ? 'active' : ''}" id="mkOnlyLoanable">Prêtables</button>
+            <button class="cr-pill ${ui.marketOnlyListed ? 'active' : ''}" id="mkOnlyListed">🏷️ Sur liste</button>
             <button class="cr-pill" id="mkResetFilters">Réinit.</button>
           </div>
         </div>
@@ -230,11 +236,12 @@ export function renderMarketTab(career, club, ui) {
           const ovrTxt = getScoutedOvrDisplay(p, club);
           const buyPrice = getBuyPrice(p);
           const canLoan = open && getLoanEligibility(career, p, c).ok;
+          const isListed = p.transferListed || (c.roster.indexOf(p) >= 14 && (p.con ?? 2) <= 1);
           return `
             <div class="cr-card">
               <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
               <div class="cr-grow" data-detail="${p.id}" style="cursor:pointer;">
-                <strong>${esc(p.n)} <span class="cr-ovr-pill ${p.known ? ovrClass(p.ovr) : 'fog'}">${ovrTxt}</span>${renderTraitTag(p)}</strong>
+                <strong>${esc(p.n)} <span class="cr-ovr-pill ${p.known ? ovrClass(p.ovr) : 'fog'}">${ovrTxt}</span>${renderTraitTag(p)}${isListed ? ` <span class="cr-tag warn">🏷️</span>` : ''}</strong>
                 <span class="cr-meta">${p.age} ans · ${esc(c.name)} · ${fmtMoney(buyPrice)}</span>
               </div>
               <div class="cr-actions-inline">
@@ -293,7 +300,7 @@ export function renderMarketTab(career, club, ui) {
         </div>
       ` : ''}
 
-      <div class="cr-meta" style="padding:0 2px;">Demande des offres de clubs pour vendre au meilleur prix, ou ouvre la fiche <b>i</b> pour résilier.</div>
+      <div class="cr-meta" style="padding:0 2px;">Place un joueur sur liste (🏷️) pour attirer plus d'offres, ou demande directement des offres.</div>
       <div class="cr-stack">
         ${club.roster.map((p) => {
           const offers = getPlayerTransferOffers(career, p.id);
@@ -302,10 +309,11 @@ export function renderMarketTab(career, club, ui) {
               <div style="display:flex;align-items:center;gap:10px;">
                 <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
                 <div class="cr-grow" data-detail="${p.id}" style="cursor:pointer;">
-                  <strong>${esc(p.n)} <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span>${renderTraitTag(p, true)}</strong>
+                  <strong>${esc(p.n)} <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span>${renderTraitTag(p, true)}${p.transferListed ? ` <span class="cr-tag warn">🏷️</span>` : ''}</strong>
                   <span class="cr-meta">${p.age} ans · ${p.onLoanFrom ? 'En prêt' : `Valeur ${fmtMoney(p.val)} · ${p.con ?? 0}a`}</span>
                 </div>
                 <div class="cr-actions-inline">
+                  ${!p.onLoanFrom ? `<button class="cr-btn-ghost xs" data-mk-tlist="${p.id}" title="Liste des transferts">${p.transferListed ? '🏷️' : '＋🏷️'}</button>` : ''}
                   <button class="cr-info-btn" data-detail="${p.id}" title="Fiche joueur">i</button>
                   ${open && !p.onLoanFrom ? `<button class="cr-btn-primary xs" data-ask-offers="${p.id}">${offers.length ? `Offres (${offers.length})` : 'Offres'}</button>` : ''}
                 </div>
@@ -396,11 +404,26 @@ export function bindMarketEvents(rootEl, career, ui, rerender) {
   rootEl.querySelector('#mkTrait')?.addEventListener('change', (e) => { ui.marketTrait = e.target.value; rerender(); });
   rootEl.querySelector('#mkOnlyKnown')?.addEventListener('click', () => { ui.marketOnlyKnown = !ui.marketOnlyKnown; rerender(); });
   rootEl.querySelector('#mkOnlyLoanable')?.addEventListener('click', () => { ui.marketOnlyLoanable = !ui.marketOnlyLoanable; rerender(); });
+  rootEl.querySelector('#mkOnlyListed')?.addEventListener('click', () => { ui.marketOnlyListed = !ui.marketOnlyListed; rerender(); });
   rootEl.querySelector('#mkResetFilters')?.addEventListener('click', () => {
     ui.marketPos = 'ALL'; ui.marketMaxPrice = 999999999; ui.marketMaxAge = 99; ui.marketMinOvr = 0;
     ui.marketStatKey = 'NONE'; ui.marketStatMin = 0; ui.marketTrait = 'ALL'; ui.marketSort = 'VAL_DESC';
-    ui.marketOnlyKnown = false; ui.marketOnlyLoanable = false; ui.marketQuery = '';
+    ui.marketOnlyKnown = false; ui.marketOnlyLoanable = false; ui.marketOnlyListed = false; ui.marketQuery = '';
     rerender();
+  });
+
+  rootEl.querySelectorAll('[data-mk-tlist]').forEach((b) => {
+    b.onclick = async (e) => {
+      e.stopPropagation();
+      const userClub = career?.clubs?.[career.userClubId];
+      const p = userClub?.roster?.find((x) => x.id === b.dataset.mkTlist);
+      if (p) {
+        p.transferListed = !p.transferListed;
+        ui.noticeMsg = p.transferListed ? `${p.n} placé sur la liste des transferts.` : `${p.n} retiré de la liste.`;
+        await saveActiveCareer();
+        rerender();
+      }
+    };
   });
 
   rootEl.querySelectorAll('[data-detail]').forEach((el) => {
