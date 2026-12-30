@@ -1,4 +1,5 @@
 import { renameClub, saveActiveCareer } from '../state.js';
+import { computeTeamOvr } from '../generator.js';
 import {
   INFRA_DEFS,
   getInfraUpgradeCost,
@@ -32,6 +33,63 @@ import {
 } from '../staff.js';
 import { esc, fmtMoney } from './helpers.js';
 
+function buildSparklineSvg(points, color, fmtVal) {
+  if (!points.length) return '';
+  const w = 280;
+  const h = 68;
+  const padX = 20;
+  const padY = 14;
+  const vals = points.map((p) => p.v);
+  const minV = Math.min(...vals);
+  const maxV = Math.max(...vals);
+  const span = Math.max(1, maxV - minV);
+
+  const coords = points.map((p, i) => {
+    const x = points.length === 1 ? w / 2 : padX + (i / (points.length - 1)) * (w - padX * 2);
+    const y = h - padY - ((p.v - minV) / span) * (h - padY * 2);
+    return { x, y, ...p };
+  });
+
+  const poly = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+  return `
+    <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:72px;display:block;overflow:visible;">
+      ${coords.length > 1 ? `<polyline fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="${poly}" />` : ''}
+      ${coords.map((c) => `
+        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="3.5" fill="${color}" />
+        <text x="${c.x.toFixed(1)}" y="${(c.y - 7).toFixed(1)}" text-anchor="middle" fill="#e2e8f0" font-size="9" font-weight="700">${fmtVal(c.v)}</text>
+        <text x="${c.x.toFixed(1)}" y="${h - 1}" text-anchor="middle" fill="#94a3b8" font-size="8">S${c.s}</text>
+      `).join('')}
+    </svg>
+  `;
+}
+
+function renderClubProgressionCharts(career, club) {
+  const archive = [...(career.seasonArchive || [])].reverse();
+  const ovrPts = archive
+    .filter((a) => a.clubName === club.name && typeof a.ovr === 'number')
+    .map((a) => ({ s: a.season, v: a.ovr }));
+  const curOvr = computeTeamOvr(club);
+  if (!ovrPts.length || ovrPts[ovrPts.length - 1].s !== (career.season || 1)) {
+    ovrPts.push({ s: career.season || 1, v: curOvr });
+  }
+
+  const budPts = archive
+    .filter((a) => a.clubName === club.name && typeof a.budget === 'number')
+    .map((a) => ({ s: a.season, v: a.budget }));
+  if (!budPts.length || budPts[budPts.length - 1].s !== (career.season || 1)) {
+    budPts.push({ s: career.season || 1, v: club.budget || 0 });
+  }
+
+  return `
+    <div class="cr-panel">
+      <label class="cr-lbl">📈 Progression OVR (${esc(club.name)})</label>
+      ${buildSparklineSvg(ovrPts.slice(-6), '#facc15', (v) => `${v}`)}
+      <label class="cr-lbl" style="margin-top:8px;">💰 Évolution trésorerie</label>
+      ${buildSparklineSvg(budPts.slice(-6), '#4ade80', (v) => `${(v / 1e6).toFixed(1)}M`)}
+    </div>
+  `;
+}
+
 function renderTransfersBySeason(transfers) {
   if (!transfers.length) {
     return `<div class="cr-meta">Aucun mouvement enregistré pour l'instant.</div>`;
@@ -52,7 +110,7 @@ function renderTransfersBySeason(transfers) {
       if (t.type === 'IN' || t.type === 'LOAN_IN') spent += Math.max(0, amt);
       else if (t.type === 'OUT' || t.type === 'LOAN_OUT') {
         if (amt >= 0) earned += amt;
-        else spent += Math.abs(amt); // indemnité de résiliation
+        else spent += Math.abs(amt);
       }
     }
     const net = earned - spent;
@@ -256,6 +314,7 @@ export function renderClubTab(career, club, fix, ui) {
         <button class="${hSub === 'TRANSFERS' ? 'active' : ''}" data-histsub="TRANSFERS">Transferts</button>
       </div>
       ${hSub === 'CLUB' ? `
+        ${renderClubProgressionCharts(career, club)}
         <div class="cr-panel">
           <label class="cr-lbl">Saisons de ${esc(club.name)} (${archive.filter((a) => a.clubName === club.name).length})</label>
           ${archive.length ? `
