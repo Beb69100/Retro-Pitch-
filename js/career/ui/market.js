@@ -1,5 +1,6 @@
 import { COUNTRIES } from '../../data/countries.js';
 import { saveActiveCareer } from '../state.js';
+import { TRAIT_LIST, getTraitMeta } from '../traits.js';
 import {
   ALL_POSITIONS,
   STAT_FILTER_DEFS,
@@ -74,10 +75,18 @@ function ensureMarketUiState(ui) {
   if (typeof ui.marketMinOvr !== 'number') ui.marketMinOvr = 0;
   if (!ui.marketStatKey) ui.marketStatKey = 'NONE';
   if (typeof ui.marketStatMin !== 'number') ui.marketStatMin = 0;
+  if (!ui.marketTrait) ui.marketTrait = 'ALL';
   if (!ui.marketSort) ui.marketSort = 'VAL_DESC';
   if (typeof ui.marketOnlyKnown !== 'boolean') ui.marketOnlyKnown = false;
   if (typeof ui.marketOnlyLoanable !== 'boolean') ui.marketOnlyLoanable = false;
   if (typeof ui.marketShowFilters !== 'boolean') ui.marketShowFilters = false;
+}
+
+function renderTraitTag(player, forceReveal = false) {
+  if (!forceReveal && !player?.known && (player?.sc || 0) < 100) return '';
+  const tm = getTraitMeta(player?.trait);
+  if (!tm) return '';
+  return `<span class="cr-badge" style="color:${tm.tierColor};border:1px solid ${tm.tierColor}44;margin-left:3px;" title="${esc(tm.label)} (${tm.tierLabel})">${tm.icon}</span>`;
 }
 
 function renderLoanNegoModal(career, ui) {
@@ -140,7 +149,13 @@ function renderLoanNegoModal(career, ui) {
           </div>
         </div>
 
-        ${nego.counterTerms ? ` <div class="cr-counter-box"> <label class="cr-lbl" style="margin:0;">Contre-offre de ${esc(seller.name)}</label> <div class="cr-meta"> Indemnité <b>${fmtMoney(nego.counterTerms.loanFee)}</b> · Salaire <b>${Math.round(nego.counterTerms.wageShare * 100)}\%</b> (${fmtMoney(nego.counterTerms.weeklyWagePaid)}/sem) ${nego.counterTerms.hasOption ? ` · Option <b>${fmtMoney(nego.counterTerms.optionPrice)}</b>` : ''}
+        ${nego.counterTerms ? `
+          <div class="cr-counter-box">
+            <label class="cr-lbl" style="margin:0;">Contre-offre de ${esc(seller.name)}</label>
+            <div class="cr-meta">
+              Indemnité <b>${fmtMoney(nego.counterTerms.loanFee)}</b> ·
+              Salaire <b>${Math.round(nego.counterTerms.wageShare * 100)}%</b> (${fmtMoney(nego.counterTerms.weeklyWagePaid)}/sem)
+              ${nego.counterTerms.hasOption ? ` · Option <b>${fmtMoney(nego.counterTerms.optionPrice)}</b>` : ''}
             </div>
             <button class="cr-btn-gold full sm" id="crAcceptLoanCounter">Accepter la contre-offre</button>
           </div>
@@ -169,6 +184,7 @@ export function renderMarketTab(career, club, ui) {
       minOvr: ui.marketMinOvr,
       statKey: ui.marketStatKey,
       statMin: ui.marketStatMin,
+      trait: ui.marketTrait,
       onlyKnown: ui.marketOnlyKnown,
       onlyLoanable: ui.marketOnlyLoanable,
       sortBy: ui.marketSort,
@@ -178,6 +194,7 @@ export function renderMarketTab(career, club, ui) {
       + (ui.marketMaxAge < 99 ? 1 : 0)
       + (ui.marketMinOvr > 0 ? 1 : 0)
       + (ui.marketStatKey !== 'NONE' && ui.marketStatMin > 0 ? 1 : 0)
+      + (ui.marketTrait !== 'ALL' ? 1 : 0)
       + (ui.marketOnlyKnown ? 1 : 0)
       + (ui.marketOnlyLoanable ? 1 : 0);
 
@@ -233,6 +250,14 @@ export function renderMarketTab(career, club, ui) {
               </select>
             </div>
           </div>
+          <div class="cr-field" style="margin-top:6px;">
+            <label>Trait (joueurs observés)</label>
+            <select id="mkTrait" class="cr-select">
+              <option value="ALL" ${ui.marketTrait === 'ALL' ? 'selected' : ''}>Tous les joueurs</option>
+              <option value="ANY" ${ui.marketTrait === 'ANY' ? 'selected' : ''}>★ Avec un trait</option>
+              ${TRAIT_LIST.map((t) => `<option value="${t.id}" ${ui.marketTrait === t.id ? 'selected' : ''}>${t.icon} ${esc(t.label)}</option>`).join('')}
+            </select>
+          </div>
           <div class="cr-pill-row" style="margin-top:8px;">
             <button class="cr-pill ${ui.marketOnlyKnown ? 'active' : ''}" id="mkOnlyKnown">Observés uniquement</button>
             <button class="cr-pill ${ui.marketOnlyLoanable ? 'active' : ''}" id="mkOnlyLoanable">Prêtables</button>
@@ -252,7 +277,7 @@ export function renderMarketTab(career, club, ui) {
             <div class="cr-card">
               <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
               <div class="cr-grow" data-detail="${p.id}" style="cursor:pointer;">
-                <strong>${esc(p.n)} <span class="cr-ovr-pill ${p.known ? ovrClass(p.ovr) : 'fog'}">${ovrTxt}</span></strong>
+                <strong>${esc(p.n)} <span class="cr-ovr-pill ${p.known ? ovrClass(p.ovr) : 'fog'}">${ovrTxt}</span>${renderTraitTag(p)}</strong>
                 <span class="cr-meta">${p.age} ans · ${esc(c.name)} · ${fmtMoney(buyPrice)}</span>
               </div>
               <div class="cr-actions-inline">
@@ -276,7 +301,7 @@ export function renderMarketTab(career, club, ui) {
             <div class="cr-card">
               <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
               <div class="cr-grow" data-detail="${p.id}" style="cursor:pointer;">
-                <strong>${esc(p.n)} <span class="cr-ovr-pill ${p.known ? ovrClass(p.ovr) : 'fog'}">${ovrTxt}</span></strong>
+                <strong>${esc(p.n)} <span class="cr-ovr-pill ${p.known ? ovrClass(p.ovr) : 'fog'}">${ovrTxt}</span>${renderTraitTag(p)}</strong>
                 <span class="cr-meta">${p.age} ans · Libre · ${fmtMoney(p.sal)}/sem</span>
               </div>
               <div class="cr-actions-inline">
@@ -300,8 +325,8 @@ export function renderMarketTab(career, club, ui) {
               <div style="display:flex;align-items:center;gap:10px;">
                 <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
                 <div class="cr-grow" data-detail="${p.id}" style="cursor:pointer;">
-                  <strong>${esc(p.n)} <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span></strong>
-                  <span class="cr-meta">${p.age} ans · ${p.onLoanFrom ? 'En prêt' : `Valeur ${fmtMoney(p.val)} ·${p.con ?? 0}a`}</span>
+                  <strong>${esc(p.n)} <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span>${renderTraitTag(p, true)}</strong>
+                  <span class="cr-meta">${p.age} ans · ${p.onLoanFrom ? 'En prêt' : `Valeur ${fmtMoney(p.val)} · ${p.con ?? 0}a`}</span>
                 </div>
                 <div class="cr-actions-inline">
                   <button class="cr-info-btn" data-detail="${p.id}" title="Fiche joueur">i</button>
@@ -347,7 +372,8 @@ export function renderMarketTab(career, club, ui) {
       </div>
     </div>
     ${ui.noticeMsg ? `<div class="cr-toast">${esc(ui.noticeMsg)}</div>` : ''}
-    ${content}${renderLoanNegoModal(career, ui)}
+    ${content}
+    ${renderLoanNegoModal(career, ui)}
   `;
 }
 
@@ -380,6 +406,7 @@ export function bindMarketEvents(rootEl, career, ui, rerender) {
     rerender();
   });
   rootEl.querySelector('#mkStatMin')?.addEventListener('change', (e) => { ui.marketStatMin = Number(e.target.value); rerender(); });
+  rootEl.querySelector('#mkTrait')?.addEventListener('change', (e) => { ui.marketTrait = e.target.value; rerender(); });
   rootEl.querySelector('#mkOnlyKnown')?.addEventListener('click', () => { ui.marketOnlyKnown = !ui.marketOnlyKnown; rerender(); });
   rootEl.querySelector('#mkOnlyLoanable')?.addEventListener('click', () => { ui.marketOnlyLoanable = !ui.marketOnlyLoanable; rerender(); });
   rootEl.querySelector('#mkResetFilters')?.addEventListener('click', () => {
@@ -389,6 +416,7 @@ export function bindMarketEvents(rootEl, career, ui, rerender) {
     ui.marketMinOvr = 0;
     ui.marketStatKey = 'NONE';
     ui.marketStatMin = 0;
+    ui.marketTrait = 'ALL';
     ui.marketSort = 'VAL_DESC';
     ui.marketOnlyKnown = false;
     ui.marketOnlyLoanable = false;
