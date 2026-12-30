@@ -35,6 +35,7 @@ import {
   syncHudControls,
   updateCamera,
   toScreen,
+  toCanon,
   showBanner,
   showCoachTip,
 } from './match/state.js';
@@ -767,6 +768,18 @@ function findTappedMateScreen(sx, sy, ownerId, maxPx = 44) {
   return best;
 }
 
+function isSwipeAimedAtGoal(owner, dx, dy, isPenalty) {
+  if (!owner || dy >= -18) return false;
+  if (isPenalty) return true;
+  if (Math.abs(dx) > Math.abs(dy) * 1.25) return false;
+  const p0 = toScreen(owner.x, owner.y);
+  const goalSy = toScreen(HALF_L, 0).sy;
+  const deltaSy = Math.max(10, p0.sy - goalSy);
+  const tRay = deltaSy / Math.max(1, -dy);
+  const aimY = toCanon(p0.sx + dx * tRay, goalSy).y;
+  return Math.abs(aimY) <= 14.5;
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   if (game.state === 'SIM_DEFENSE' || game.paused || game.inputLockTimer > 0 || game.pendingSetPiece || game.pendingLoss) return;
   const r = canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, now = performance.now();
@@ -825,14 +838,12 @@ canvas.addEventListener('pointermove', (e) => {
   if (len > 16) game.pendingStopReport = null;
 
   const isPenalty = game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY';
-  const isHorizontalDribble = !isPenalty && Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.6;
+  const owner = game.home.find((m) => !m.hidden && m.id === game.ball.ownerId);
+  const isHorizontalDribble = !isPenalty && Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.15;
   const isDirectCallRun = !isPenalty && pt.mateId && dy < -20 && Math.abs(dx) < 38 && len < 130;
 
-  if (!pt.usedForOneTwo && !pt.isDoubleTapSprint && !isHorizontalDribble && !isDirectCallRun && dy < -18) {
-    const owner = game.home.find((m) => !m.hidden && m.id === game.ball.ownerId);
-    if (owner && game.ball.ownerTeam === 'home') {
-      game.shotPreview = { pointerId: e.pointerId, dx, dy, power: clamp((len - 18) / 145, 0.2, 1.0) };
-    }
+  if (!pt.usedForOneTwo && !pt.isDoubleTapSprint && !isHorizontalDribble && !isDirectCallRun && owner && game.ball.ownerTeam === 'home' && isSwipeAimedAtGoal(owner, dx, dy, isPenalty)) {
+    game.shotPreview = { pointerId: e.pointerId, dx, dy, power: clamp((len - 18) / 145, 0.2, 1.0) };
   } else if (game.shotPreview && game.shotPreview.pointerId === e.pointerId) {
     game.shotPreview = null;
   }
@@ -860,7 +871,7 @@ canvas.addEventListener('pointerup', (e) => {
     if (pt.isDoubleTapSprint) { game.selectedMateId = null; return; }
     const isPenalty = game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY';
 
-    if (!isPenalty && Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+    if (!isPenalty && Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.15) {
       doDribble(dx > 0 ? 1 : -1);
       game.selectedMateId = null; return;
     }
@@ -910,8 +921,10 @@ canvas.addEventListener('pointerup', (e) => {
       }
       game.selectedMateId = null; return;
     }
-    if (dy < -18) {
+    if (isSwipeAimedAtGoal(owner, dx, dy, isPenalty)) {
       doShotFromSwipe(dx, dy, len);
+    } else if (!isPenalty && Math.abs(dx) > 20 && len >= 26) {
+      doDribble(dx > 0 ? 1 : -1);
     }
   }
   game.selectedMateId = null;
