@@ -25,6 +25,8 @@ export const STAT_FILTER_DEFS = [
   { key: 'gk', idx: 4, label: 'Gardien' },
 ];
 
+const SCOUT_BANK_CAP_BY_LVL = [15, 25, 40, 60, 90];
+
 function logClubTransfer(career, entry) {
   if (!career) return;
   if (!Array.isArray(career.clubTransfers)) career.clubTransfers = [];
@@ -50,16 +52,28 @@ export function getWindowLabel(career) {
   return 'Mercato fermé (Joueurs libres uniquement)';
 }
 
+export function getScoutBankCap(club) {
+  const lvl = clamp(club?.infra?.scouting || 1, 1, 5);
+  return SCOUT_BANK_CAP_BY_LVL[lvl - 1] || 15;
+}
+
+export function getScoutWeeklyGain(club) {
+  const lvl = clamp(club?.infra?.scouting || 1, 1, 5);
+  return Math.max(1, Math.ceil(lvl / 2)) + getExtraScoutObs(club);
+}
+
 export function getScoutsMaxPerWeek(club) {
-  const lvl = club?.infra?.scouting || 1;
-  return 1 + lvl + getExtraScoutObs(club);
+  return getScoutWeeklyGain(club);
 }
 
 export function getScoutsRemaining(career) {
-  const club = career.clubs[career.userClubId];
-  const max = getScoutsMaxPerWeek(club);
-  const used = career.scoutsUsedThisWeek || 0;
-  return Math.max(0, max - used);
+  if (!career) return 0;
+  const club = career.clubs?.[career.userClubId];
+  const cap = getScoutBankCap(club);
+  if (typeof career.scoutCredits !== 'number') {
+    career.scoutCredits = Math.min(cap, 6);
+  }
+  return clamp(career.scoutCredits, 0, cap);
 }
 
 export function isPlayerRevealed(player) {
@@ -77,15 +91,16 @@ export function getScoutedOvrDisplay(player, userClub) {
 }
 
 export function scoutPlayer(career, playerId) {
-  if (getScoutsRemaining(career) <= 0) {
-    return { ok: false, msg: 'Plus d\'observations disponibles cette semaine.' };
+  const avail = getScoutsRemaining(career);
+  if (avail <= 0) {
+    return { ok: false, msg: 'Banque d\'observation vide : joue des matchs ou recrute des recruteurs.' };
   }
   const target = findPlayerInWorld(career, playerId);
   if (!target) return { ok: false, msg: 'Joueur introuvable.' };
   target.player.known = true;
   target.player.sc = 100;
-  career.scoutsUsedThisWeek = (career.scoutsUsedThisWeek || 0) + 1;
-  return { ok: true, msg: `${target.player.n} observé : OVR ${target.player.ovr}.` };
+  career.scoutCredits = Math.max(0, avail - 1);
+  return { ok: true, msg: `${target.player.n} observé : OVR ${target.player.ovr} (${career.scoutCredits} crédit(s) restant(s)).` };
 }
 
 function findPlayerInWorld(career, playerId) {
@@ -351,7 +366,6 @@ export function loanPlayer(career, playerId, fromClubId, terms = null, opts = {}
   return { ok: true, status: 'ACCEPTED', msg: `${player.n} arrive en prêt pour ${(ev.loanFee / 1e6).toFixed(2)} M€ !` };
 }
 
-// Lot 7C : Prêt sortant (envoyer un de ses joueurs en prêt pour la saison)
 export function loanOutPlayer(career, playerId) {
   if (!isTransferWindowOpen(career)) return { ok: false, msg: 'Les prêts sortants se font pendant le mercato.' };
   const userClub = career?.clubs?.[career.userClubId];
@@ -576,7 +590,7 @@ export const INFRA_DEFS = [
   { key: 'stadium', label: 'Stade', desc: '+6 000 places & recettes billetterie', upgradeCosts: [8000000, 18000000, 38000000, 72000000], upkeepByLvl: [7000, 19000, 38000, 72000, 125000], wearRange: [10, 17] },
   { key: 'training', label: 'Centre d\'entraînement', desc: 'Progression des attributs + rapide', upgradeCosts: [900000, 2200000, 5200000, 11000000], upkeepByLvl: [4500, 11000, 22000, 42000, 72000], wearRange: [13, 21] },
   { key: 'youth', label: 'Centre de formation', desc: 'Meilleurs jeunes promus chaque été', upgradeCosts: [750000, 1800000, 4400000, 9500000], upkeepByLvl: [3500, 9000, 19000, 36000, 62000], wearRange: [12, 20] },
-  { key: 'scouting', label: 'Centre de recrutement', desc: '+ d\'obs/sem & + de places recruteurs', upgradeCosts: [500000, 1300000, 3200000, 7200000], upkeepByLvl: [2800, 7200, 14500, 27000, 48000], wearRange: [11, 18] },
+  { key: 'scouting', label: 'Centre de recrutement', desc: 'Plafond banque crédits (15→90) & places recruteurs', upgradeCosts: [500000, 1300000, 3200000, 7200000], upkeepByLvl: [2800, 7200, 14500, 27000, 48000], wearRange: [11, 18] },
   { key: 'medical', label: 'Centre kiné', desc: 'Moins de blessures & + de places kinés', upgradeCosts: [600000, 1500000, 3800000, 8500000], upkeepByLvl: [3200, 8200, 17500, 33000, 56000], wearRange: [11, 18] },
   { key: 'merch', label: 'Boutique & Merchandising', desc: 'Revenus hebdomadaires (maillots & produits)', upgradeCosts: [700000, 1800000, 4500000, 10000000], upkeepByLvl: [2800, 7000, 15000, 28000, 48000], wearRange: [10, 16] },
 ];
@@ -626,7 +640,6 @@ export function renovateInfra(career, key) {
   return { ok: true, msg: 'Rénovation terminée : état remis à 100% !' };
 }
 
-// Lot 7C : Revenus dynamiques indexés sur la progression réelle de l'OVR du club
 export function computeWeeklyFinance(career, isHomeMatch = false) {
   const club = career.clubs[career.userClubId];
   if (!club) return { tv: 0, tickets: 0, merch: 0, wages: 0, staffWages: 0, playerCount: 0, upkeep: 0, upkeepItems: [], net: 0 };
@@ -661,6 +674,8 @@ export function applyWeeklyFinance(career, isHomeMatch = false) {
   if (!club) return null;
   const fin = computeWeeklyFinance(career, isHomeMatch);
   club.budget = Math.round(club.budget + fin.net);
-  career.scoutsUsedThisWeek = 0;
+  const cap = getScoutBankCap(club);
+  const gain = getScoutWeeklyGain(club);
+  career.scoutCredits = Math.min(cap, getScoutsRemaining(career) + gain);
   return fin;
 }
