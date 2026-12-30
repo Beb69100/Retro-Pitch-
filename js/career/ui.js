@@ -14,6 +14,7 @@ import {
   simulateNextCareerMatch,
   startSeason1FromIntro,
   enterOffseason,
+  confirmSackedReboundClub,
   toEngineTeamPayload,
   resolveInternationalBreak,
 } from './state.js';
@@ -43,7 +44,7 @@ let onCloseCb = null;
 let selectedSlot = 1;
 let createCountry = 'FRA';
 let createClubId = null;
-let view = 'SLOTS'; // SLOTS | CREATE | HUB | REPORT | OFFSEASON | SHOOTOUT
+let view = 'SLOTS'; // SLOTS | CREATE | HUB | REPORT | OFFSEASON | SHOOTOUT | SACKED
 
 const ui = {
   currentTab: 'HOME', // HOME | SQUAD | MARKET | TABLE | CLUB
@@ -90,6 +91,7 @@ export async function returnToCareerFromMatch(report) {
   const career = getActiveCareer();
   rootEl.classList.add('open');
   if (career?.pendingShootout) view = 'SHOOTOUT';
+  else if (career?.board?.sacked && Array.isArray(career?.sackedOffers)) view = 'SACKED';
   else view = report ? 'REPORT' : 'HUB';
   ui.detailPlayerId = null;
   ui.detailNotice = '';
@@ -100,8 +102,13 @@ export async function returnToCareerFromMatch(report) {
 }
 
 const goHub = () => {
-  view = 'HUB';
-  ui.currentTab = 'HOME';
+  const career = getActiveCareer();
+  if (career?.board?.sacked && Array.isArray(career?.sackedOffers)) {
+    view = 'SACKED';
+  } else {
+    view = 'HUB';
+    ui.currentTab = 'HOME';
+  }
   ui.menuOpen = false;
   render();
 };
@@ -110,6 +117,7 @@ async function render() {
   if (!rootEl) return;
   if (view === 'SLOTS') await renderSlots();
   else if (view === 'CREATE') renderCreate();
+  else if (view === 'SACKED') renderSackedView();
   else if (view === 'SHOOTOUT') {
     renderShootoutView(rootEl, {
       onGoReport: () => { view = 'REPORT'; render(); },
@@ -128,6 +136,52 @@ async function render() {
       onGoSlots: () => { view = 'SLOTS'; render(); },
     });
   } else renderHub();
+}
+
+function renderSackedView() {
+  const career = getActiveCareer();
+  const club = getUserClub();
+  const offers = career?.sackedOffers || [];
+  rootEl.innerHTML = `
+    <div class="cr-head">
+      <div>
+        <h2>Licenciement</h2>
+        <div class="cr-head-sub">Le conseil de ${esc(club?.name || 'ton club')} a mis fin à ton contrat</div>
+      </div>
+      <span class="cr-badge loss">CONFIANCE ${career?.board?.confidence ?? 0}%</span>
+    </div>
+    <div class="cr-scroll">
+      <div class="cr-panel accent-red">
+        <label class="cr-lbl">Décision du conseil</label>
+        <div class="cr-meta">Objectif : ${esc(career?.board?.label || 'Résultats insuffisants')}. Tu peux rebondir dans un nouveau club ou revenir aux sauvegardes.</div>
+      </div>
+      <label class="cr-lbl" style="margin:6px 0 4px 2px;">Offres de rebond</label>
+      <div class="cr-stack">
+        ${offers.map((o) => `
+          <div class="cr-card">
+            ${kitBadge(o)}
+            <div class="cr-grow">
+              <strong>${esc(o.name)}</strong>
+              <span class="cr-meta">${COUNTRIES[o.countryId]?.flag || ''} D${o.div} · OVR ${o.ovr} · Budget ${fmtMoney(o.budget)}</span>
+            </div>
+            <button class="cr-btn-primary sm" data-rebound="${o.clubId}">Signer</button>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+    <div class="cr-footer-cta">
+      <button class="cr-btn-ghost full" id="crSackedSlots">Retour aux sauvegardes</button>
+    </div>
+  `;
+  rootEl.querySelectorAll('[data-rebound]').forEach((b) => {
+    b.onclick = async () => {
+      await confirmSackedReboundClub(b.dataset.rebound);
+      view = 'HUB';
+      ui.currentTab = 'HOME';
+      render();
+    };
+  });
+  rootEl.querySelector('#crSackedSlots')?.addEventListener('click', () => { view = 'SLOTS'; render(); });
 }
 
 async function renderSlots() {
@@ -169,11 +223,13 @@ async function renderSlots() {
           const clubName = d.clubName || club?.name || 'Club';
           const phaseTxt = d.pendingShootout
             ? `Tirs au but en cours · S${d.season}`
-            : d.phase === 'INTRO'
-              ? 'Intro · 2 matchs'
-              : d.phase === 'OFFSEASON'
-                ? `Intersaison · S${d.season}`
-                : `Saison ${d.season} · J${Math.min((d.roundIdx || 0) + 1, d.totalRounds || 30)}`;
+            : d.board?.sacked && Array.isArray(d.sackedOffers)
+              ? `Licencié · S${d.season}`
+              : d.phase === 'INTRO'
+                ? 'Intro · 2 matchs'
+                : d.phase === 'OFFSEASON'
+                  ? `Intersaison · S${d.season}`
+                  : `Saison ${d.season} · J${Math.min((d.roundIdx || 0) + 1, d.totalRounds || 30)}`;
           return `
             <div class="cr-card cr-slot">
               ${club ? kitBadge(club) : `<div class="cr-slot-num">${slot}</div>`}
@@ -207,6 +263,7 @@ async function renderSlots() {
       const ok = await openCareerFromSlot(Number(b.dataset.load));
       if (ok) {
         if (ok.pendingShootout) view = 'SHOOTOUT';
+        else if (ok.board?.sacked && Array.isArray(ok.sackedOffers)) view = 'SACKED';
         else if (ok.phase === 'OFFSEASON') view = 'OFFSEASON';
         else view = 'HUB';
         ui.currentTab = 'HOME';
@@ -291,9 +348,7 @@ function renderCalendarView(career, club) {
     const oppId = isHome ? pair[1] : pair[0];
     const opp = career.clubs[oppId];
     const wx = WEATHER_TYPES[rf.weather] || WEATHER_TYPES.CLEAR;
-    const isPast = idx < curIdx;
-    const isNext = idx === curIdx;
-    return { round: rf.round, isHome, oppId, opp, wx, isPast, isNext };
+    return { round: rf.round, isHome, oppId, opp, wx, isPast: idx < curIdx, isNext: idx === curIdx };
   }).filter(Boolean);
 
   return `
@@ -320,6 +375,10 @@ function renderHomeTab(career, club, lg, fix, unavail, seasonDone, euroMeta) {
   const sub = ui.homeSubTab || 'NEXT';
   const wx = fix ? (WEATHER_TYPES[fix.weather] || WEATHER_TYPES.CLEAR) : WEATHER_TYPES.CLEAR;
   const rankPos = lg.table.findIndex((r) => r.clubId === club.id) + 1;
+  const board = career.board;
+  const boardConf = board?.confidence ?? 70;
+  const boardCls = boardConf >= 60 ? 'pos' : boardConf <= 30 ? 'neg' : '';
+  const incomingCount = (career.incomingOffers || []).length;
 
   const subNav = `
     <div class="cr-seg" style="margin-bottom:6px;">
@@ -328,17 +387,24 @@ function renderHomeTab(career, club, lg, fix, unavail, seasonDone, euroMeta) {
     </div>
   `;
 
-  if (sub === 'CALENDAR') {
-    return `${subNav}${renderCalendarView(career, club)}`;
-  }
+  if (sub === 'CALENDAR') return `${subNav}${renderCalendarView(career, club)}`;
 
   return `
     ${subNav}
     <div class="cr-kpis">
       <div class="cr-kpi"><span>Budget</span><strong class="${club.budget >= 0 ? 'pos' : 'neg'}">${fmtMoney(club.budget)}</strong></div>
       <div class="cr-kpi"><span>Classement</span><strong>${rankPos > 0 ? `${rankPos}e` : '—'}</strong></div>
-      <div class="cr-kpi"><span>Réputation</span><strong>${career.manager.rep}</strong></div>
+      <div class="cr-kpi"><span>Confiance</span><strong class="${boardCls}">${career.phase === 'INTRO' ? '—' : `${boardConf}%`}</strong></div>
     </div>
+
+    ${incomingCount > 0 ? `
+      <div class="cr-panel accent-gold">
+        <div class="cr-kv">
+          <strong>💼 ${incomingCount} offre(s) reçue(s) pour tes joueurs</strong>
+          <button class="cr-btn-primary xs" id="crGoIncomingBtn">Voir</button>
+        </div>
+      </div>
+    ` : ''}
 
     ${unavail.length > 0 ? `
       <div class="cr-panel accent-red">
@@ -402,7 +468,8 @@ function renderHomeTab(career, club, lg, fix, unavail, seasonDone, euroMeta) {
     `}
 
     <div class="cr-panel">
-      <label class="cr-lbl">Saison en cours</label>
+      <label class="cr-lbl">Saison & Conseil</label>
+      ${board && career.phase === 'SEASON' ? `<div class="cr-kv"><span>Objectif conseil</span><strong>${esc(board.label)}</strong></div>` : ''}
       <div class="cr-kv"><span>Championnat</span><strong>${COUNTRIES[career.countryId].flag} ${esc(lg.name)}</strong></div>
       <div class="cr-kv"><span>Coupe Nationale</span><span>${career.cup?.won ? '🏆 Vainqueur' : career.cup?.eliminated ? 'Éliminé' : career.cup?.active ? esc(career.cup.roundName) : 'Saison 1+'}</span></div>
       <div class="cr-kv"><span>Europe</span><span>${euroMeta ? (career.europe.won ? '🏆 Vainqueur' : career.europe.eliminated ? 'Éliminé' : `${euroMeta.icon} ${esc(career.europe.roundName)}`) : 'Non qualifié'}</span></div>
@@ -527,57 +594,31 @@ function renderHub() {
     ${renderCareerMenuModal(club)}
   `;
 
-  rootEl.querySelector('#crMenuBtn')?.addEventListener('click', () => {
-    ui.menuOpen = true;
-    render();
-  });
+  rootEl.querySelector('#crMenuBtn')?.addEventListener('click', () => { ui.menuOpen = true; render(); });
   const menuBg = rootEl.querySelector('#crMenuBg');
-  if (menuBg) {
-    menuBg.onclick = (e) => { if (e.target === menuBg) { ui.menuOpen = false; render(); } };
-  }
+  if (menuBg) menuBg.onclick = (e) => { if (e.target === menuBg) { ui.menuOpen = false; render(); } };
   rootEl.querySelector('#crMenuResume')?.addEventListener('click', () => { ui.menuOpen = false; render(); });
   rootEl.querySelector('#crMenuSlots')?.addEventListener('click', () => {
-    ui.menuOpen = false;
-    view = 'SLOTS';
-    ui.detailPlayerId = null;
-    ui.inspectClubId = null;
-    ui.noticeMsg = '';
-    render();
+    ui.menuOpen = false; view = 'SLOTS'; ui.detailPlayerId = null; ui.inspectClubId = null; ui.noticeMsg = ''; render();
   });
-  rootEl.querySelector('#crMenuHome')?.addEventListener('click', () => {
-    ui.menuOpen = false;
-    closeCareerScreen();
-  });
+  rootEl.querySelector('#crMenuHome')?.addEventListener('click', () => { ui.menuOpen = false; closeCareerScreen(); });
 
   rootEl.querySelectorAll('[data-tab]').forEach((b) => {
     b.onclick = () => {
-      ui.currentTab = b.dataset.tab;
-      ui.pickSwapIdx = null;
-      ui.detailPlayerId = null;
-      ui.inspectClubId = null;
-      ui.noticeMsg = '';
-      render();
+      ui.currentTab = b.dataset.tab; ui.pickSwapIdx = null; ui.detailPlayerId = null; ui.inspectClubId = null; ui.noticeMsg = ''; render();
     };
   });
 
-  // Inspection de n'importe quel club cliqué
   rootEl.querySelectorAll('[data-club-id]').forEach((el) => {
-    el.addEventListener('click', (e) => {
-      e.stopPropagation();
-      ui.inspectClubId = el.dataset.clubId;
-      render();
-    });
+    el.addEventListener('click', (e) => { e.stopPropagation(); ui.inspectClubId = el.dataset.clubId; render(); });
   });
   const inspBg = rootEl.querySelector('#crInspectClubBg');
-  if (inspBg) {
-    inspBg.onclick = (e) => { if (e.target === inspBg) { ui.inspectClubId = null; render(); } };
-  }
+  if (inspBg) inspBg.onclick = (e) => { if (e.target === inspBg) { ui.inspectClubId = null; render(); } };
   rootEl.querySelector('#crInspectClubClose')?.addEventListener('click', () => { ui.inspectClubId = null; render(); });
 
   if (ui.currentTab === 'HOME') {
-    rootEl.querySelectorAll('[data-hsub]').forEach((b) => {
-      b.onclick = () => { ui.homeSubTab = b.dataset.hsub; render(); };
-    });
+    rootEl.querySelectorAll('[data-hsub]').forEach((b) => { b.onclick = () => { ui.homeSubTab = b.dataset.hsub; render(); }; });
+    rootEl.querySelector('#crGoIncomingBtn')?.addEventListener('click', () => { ui.currentTab = 'MARKET'; ui.marketSubTab = 'SELL'; render(); });
     rootEl.querySelector('#crAutoFixBtn')?.addEventListener('click', () => { autoFixUnavailableStarters(); render(); });
     rootEl.querySelector('#crResumeShootoutBtn')?.addEventListener('click', () => { view = 'SHOOTOUT'; render(); });
     rootEl.querySelector('#crBreakCampBtn')?.addEventListener('click', async () => { await resolveInternationalBreak(true); render(); });
@@ -588,16 +629,13 @@ function renderHub() {
     if (playBtn && fix && onPlayMatchCb) {
       playBtn.onclick = () => {
         rootEl.classList.remove('open');
-        onPlayMatchCb({
-          homePayload: toEngineTeamPayload(fix.homeClub),
-          awayPayload: toEngineTeamPayload(fix.awayClub),
-          fixture: fix,
-        });
+        onPlayMatchCb({ homePayload: toEngineTeamPayload(fix.homeClub), awayPayload: toEngineTeamPayload(fix.awayClub), fixture: fix });
       };
     }
     rootEl.querySelector('#crSimBtn')?.addEventListener('click', async () => {
-      await simulateNextCareerMatch();
-      view = 'REPORT';
+      const rep = await simulateNextCareerMatch();
+      if (rep?.boardSacked && Array.isArray(getActiveCareer()?.sackedOffers)) view = 'SACKED';
+      else view = 'REPORT';
       render();
     });
     rootEl.querySelector('#crNextSeasonBtn')?.addEventListener('click', async () => { await startSeason1FromIntro(); render(); });
@@ -611,17 +649,10 @@ function renderHub() {
     bindClubEvents(rootEl, career, club, ui, render);
   }
 
-  // Permettre d'ouvrir une fiche joueur depuis la modale d'inspection de club
   if (ui.inspectClubId) {
     rootEl.querySelectorAll('#crInspectClubBg [data-detail]').forEach((el) => {
-      el.onclick = (e) => {
-        e.stopPropagation();
-        ui.detailPlayerId = el.dataset.detail;
-        ui.detailNotice = '';
-        render();
-      };
+      el.onclick = (e) => { e.stopPropagation(); ui.detailPlayerId = el.dataset.detail; ui.detailNotice = ''; render(); };
     });
   }
-
   if (ui.detailPlayerId) bindPlayerModalEvents(rootEl, career, ui, render);
 }
