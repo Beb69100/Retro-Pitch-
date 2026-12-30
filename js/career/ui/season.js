@@ -284,12 +284,20 @@ export function renderReportView(rootEl, { onGoHub, onGoShootout, onGoOffseason 
         </div>
       </div>
 
+      ${r.traitNotes?.length ? `
+        <div class="cr-panel accent-gold">
+          <label class="cr-lbl">Traits décisifs</label>
+          <div class="cr-note-list">${r.traitNotes.map((t) => `<div>${esc(t)}</div>`).join('')}</div>
+        </div>
+      ` : ''}
+
       ${r.finance ? `
         <div class="cr-panel">
           <label class="cr-lbl">Bilan financier hebdo</label>
           <div class="cr-kv"><span>Droits TV</span><span class="pos">+${fmtMoney(r.finance.tv)}</span></div>
           <div class="cr-kv"><span>Billetterie</span><span class="pos">+${fmtMoney(r.finance.tickets)}</span></div>
           <div class="cr-kv"><span>Masse salariale (${r.finance.playerCount || '—'} joueurs)</span><span class="neg">-${fmtMoney(r.finance.wages)}</span></div>
+          ${r.finance.staffWages ? `<div class="cr-kv"><span>Salaires staff</span><span class="neg">-${fmtMoney(r.finance.staffWages)}</span></div>` : ''}
           <div class="cr-kv"><span>Entretien infras</span><span class="neg">-${fmtMoney(r.finance.upkeep)}</span></div>
           <div class="cr-kv total"><span>Solde net</span><span class="${r.finance.net >= 0 ? 'pos' : 'neg'}">${r.finance.net >= 0 ? '+' : ''}${fmtMoney(r.finance.net)}</span></div>
         </div>
