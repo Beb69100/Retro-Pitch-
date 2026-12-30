@@ -22,6 +22,7 @@ import {
   exerciseLoanOption,
 } from '../market.js';
 import { TRAIN_LABELS, esc, fmtMoney, posGroup, ovrClass, statTone } from './helpers.js';
+import { getTraitMeta } from '../traits.js';
 
 const TRAIN_DESCS = {
   BALANCED: 'Progression équilibrée (Vitesse, Force, Offensif, Défensif) · +6% forme.',
@@ -296,6 +297,7 @@ export function renderPlayerModal(career, userClub, ui) {
   const isGk = p.pos === 'GK';
   const revealed = isMine || p.known || (p.sc || 0) >= 100;
   const ovrTxt = revealed ? `${p.ovr}` : getScoutedOvrDisplay(p, userClub);
+  const traitMeta = revealed ? getTraitMeta(p.trait) : null;
   const statRows = isGk
     ? [['Gardien', st[4]], ['Offensif', st[2]], ['Force', st[1]], ['Vitesse', st[0]], ['Défense', st[3]]]
     : [['Vitesse', st[0]], ['Force', st[1]], ['Offensif', st[2]], ['Défense', st[3]]];
@@ -416,6 +418,13 @@ export function renderPlayerModal(career, userClub, ui) {
 
         <div class="cr-panel">
           <label class="cr-lbl">Statistiques & infos</label>
+          ${traitMeta ? `
+          <div class="cr-kv">
+            <span>Trait (${traitMeta.tierLabel})</span>
+            <strong style="color:${traitMeta.tierColor};">${traitMeta.icon} ${esc(traitMeta.label)}</strong>
+          </div>
+          <div class="cr-meta" style="margin:-2px 0 6px;">${esc(traitMeta.desc)}</div>
+        ` : ''}
           <div class="cr-kv"><span>Matchs / Buts / Passes déc.</span><strong>${gs[0] || 0} m · ${gs[1] || 0} b · ${gs[2] || 0} pd</strong></div>
           <div class="cr-kv"><span>Cartons (saison)</span><span>🟨 ${gs[4] || 0} (${p.yc || 0}/5) · 🟥 ${gs[5] || 0}</span></div>
           ${isMine ? `<div class="cr-kv"><span>Valeur / Salaire</span><span>${fmtMoney(p.val)} · ${fmtMoney(p.sal)}/sem</span></div>` : ''}
