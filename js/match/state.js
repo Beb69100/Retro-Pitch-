@@ -56,6 +56,7 @@ export const game = {
   weather: 'CLEAR',
   careerMeta: null,
   careerFixture: null,
+  shootout: null,
   matchScorers: [],
   matchStats: createEmptyMatchStats(),
   pendingFullTime: null,
@@ -75,7 +76,7 @@ export const game = {
   gkDiveY: 0, homeGkDiveY: 0, netShake: 0, botNetShake: 0, camShake: 0, clockAnim: 0,
   camX: 0, camY: 0, camScale: 5.5,
   particles: [],
-  selectedMateId: null, pendingStopReport: null, lastEmptyTapTime: 0,
+  selectedMateId: null, preshotMateId: null, pendingStopReport: null, lastEmptyTapTime: 0,
   pendingPass: null, afterGoalTurn: 'HOME',
   pendingSetPiece: null, pendingLoss: null, inputLockTimer: 0,
   activePointers: new Map(),
@@ -86,7 +87,7 @@ export const game = {
 
 export function applyActiveTeamSize() {
   syncPlayerRadius();
-  if (game.tuto.active) return;
+  if (game.tuto.active || game.shootout?.active) return;
   const sz = getTeamSize();
   const hDrops = new Set(sz === 11 ? [] : ((FORMATION_DROPS[game.homeFormation] || FORMATION_DROPS['433'])[`h${sz}`] || []));
   const aDrops = new Set(sz === 11 ? [] : ((FORMATION_DROPS[game.awayFormation] || FORMATION_DROPS['442'])[`a${sz}`] || []));
@@ -196,7 +197,13 @@ export function getCameraTarget() {
   let desiredX = game.ball.x + 16;
   let desiredY = game.ball.y * 0.48;
 
-  if (game.tuto.active) {
+  if (game.shootout?.active) {
+    targetSpanY = 42;
+    maxSpanY = 46;
+    if (game.shootout.phase === 'SAVE') pinBottom = true;
+    else pinTop = true;
+    desiredY = 0;
+  } else if (game.tuto.active) {
     const curStep = TUTO_STEPS[game.tuto.stepIdx]?.id;
     if (curStep === 'SHOT') {
       targetSpanY = 40;
@@ -226,9 +233,8 @@ export function getCameraTarget() {
     desiredY = game.ball.y * 0.25;
   }
 
-  // Échelle stricte 1:1 : remplit la hauteur du terrain sans vide haut/bas tout en gardant ~52 à 70 m de large
   const minFillScale = f.fh / (limX * 2);
-  const scale = game.tuto.active || (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY')
+  const scale = game.shootout?.active || game.tuto.active || (game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY')
     ? Math.min(f.fw / targetSpanY, f.fh / (targetSpanY * 1.15))
     : Math.min(f.fw / 52, Math.max(f.fw / maxSpanY, minFillScale), f.fh / 60);
   const spanX = f.fh / scale;
