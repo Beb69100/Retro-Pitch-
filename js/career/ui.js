@@ -47,6 +47,7 @@ let view = 'SLOTS'; // SLOTS | CREATE | HUB | REPORT | OFFSEASON | SHOOTOUT
 
 const ui = {
   currentTab: 'HOME', // HOME | SQUAD | MARKET | TABLE | CLUB
+  squadSubTab: 'COMPO', // COMPO | ROSTER | TRAIN
   tableSubTab: 'LEAGUE', // LEAGUE | EUROPE | WORLD
   marketSubTab: 'SEARCH', // SEARCH | FREE | SELL
   marketPos: 'ALL',
@@ -445,5 +446,5 @@ function renderHub() {
     bindClubEvents(rootEl, career, club, ui, render);
   }
 
-  if (ui.detailPlayerId) bindPlayerModalEvents(rootEl, ui, render);
+  if (ui.detailPlayerId) bindPlayerModalEvents(rootEl, career, ui, render);
 }
