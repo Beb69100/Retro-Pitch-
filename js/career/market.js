@@ -35,7 +35,7 @@ function logClubTransfer(career, entry) {
     round: (career.roundIdx || 0) + 1,
     ...entry,
   });
-  if (career.clubTransfers.length > 60) career.clubTransfers.length = 60;
+  if (career.clubTransfers.length > 500) career.clubTransfers.length = 500;
 }
 
 export function isTransferWindowOpen(career) {
@@ -328,6 +328,54 @@ export function buyPlayer(career, playerId, fromClubId) {
   recalcWages(seller);
   logClubTransfer(career, { type: 'IN', playerName: player.n, pos: player.pos, ovr: player.ovr, otherClub: seller.name, amount: price });
   return { ok: true, msg: `${player.n} rejoint ${userClub.name} pour ${(price / 1e6).toFixed(2)} M€ !` };
+}
+
+export function negotiateBuyPlayer(career, playerId, fromClubId, offerPct = 100) {
+  if (!isTransferWindowOpen(career)) return { ok: false, status: 'REJECTED', msg: 'Le mercato est actuellement fermé.' };
+  const userClub = career.clubs[career.userClubId];
+  const seller = career.clubs[fromClubId];
+  if (!userClub || !seller) return { ok: false, status: 'REJECTED', msg: 'Club introuvable.' };
+  if (userClub.budget < 0) return { ok: false, status: 'REJECTED', msg: 'Budget dans le rouge : vends un joueur d\'abord.' };
+  if (seller.roster.length <= 16) return { ok: false, status: 'REJECTED', msg: `${seller.name} refuse de vendre (effectif trop court).` };
+
+  const idx = seller.roster.findIndex((p) => p.id === playerId);
+  if (idx < 0) return { ok: false, status: 'REJECTED', msg: 'Joueur introuvable.' };
+  const player = seller.roster[idx];
+  if (player.pos === 'GK' && seller.roster.filter((x) => x.pos === 'GK').length <= 1) {
+    return { ok: false, status: 'REJECTED', msg: `${seller.name} refuse de vendre son unique gardien.` };
+  }
+
+  const askPrice = getBuyPrice(player);
+  const offerPrice = Math.max(40000, Math.round((askPrice * (offerPct / 100)) / 10000) * 10000);
+  if (userClub.budget < offerPrice) {
+    return { ok: false, status: 'REJECTED', msg: `Budget insuffisant (${(offerPrice / 1e6).toFixed(2)} M€ requis).` };
+  }
+
+  const isListed = Boolean(player.transferListed || seller.roster.indexOf(player) >= 14);
+  const acceptProb = offerPct >= 100 ? 1 : (offerPct >= 90 ? (isListed ? 0.80 : 0.55) : (isListed ? 0.48 : 0.25));
+
+  if (Math.random() <= acceptProb) {
+    seller.roster.splice(idx, 1);
+    player.known = true; player.sc = 100; player.con = 3;
+    delete player.onLoanFrom; delete player.loanWageShare; delete player.loanOption; delete player.transferListed;
+    userClub.roster.push(player);
+    userClub.budget -= offerPrice;
+    seller.budget += offerPrice;
+    recalcWages(userClub);
+    recalcWages(seller);
+    logClubTransfer(career, { type: 'IN', playerName: player.n, pos: player.pos, ovr: player.ovr, otherClub: seller.name, amount: offerPrice });
+    return { ok: true, status: 'ACCEPTED', msg: `${seller.name} accepte ! ${player.n} signe pour ${(offerPrice / 1e6).toFixed(2)} M€ !` };
+  }
+
+  const counterPct = offerPct < 90 ? 95 : 100;
+  const counterPrice = Math.max(offerPrice + 10000, Math.round((askPrice * (counterPct / 100)) / 10000) * 10000);
+  return {
+    ok: false,
+    status: 'COUNTER',
+    counterPrice,
+    counterPct,
+    msg: `${seller.name} refuse ${(offerPrice / 1e6).toFixed(2)} M€ et demande ${(counterPrice / 1e6).toFixed(2)} M€.`,
+  };
 }
 
 export function loanPlayer(career, playerId, fromClubId, terms = null, opts = {}) {
