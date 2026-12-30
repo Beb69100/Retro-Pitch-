@@ -67,6 +67,28 @@ function mirrorY(y, isAway) {
   return isAway ? -y : y;
 }
 
+function getTraitId(p) {
+  if (!p || !p.trait) return null;
+  if (typeof p.trait === 'string') return p.trait;
+  return p.trait.id || null;
+}
+
+function getTraitMult(p) {
+  if (!p || !p.trait) return 0;
+  if (typeof p.trait === 'object' && p.trait.tier === 'GOLD') return 1.45;
+  return 1.0;
+}
+
+function isCollectifTrait(p) {
+  const id = getTraitId(p);
+  return id === 'TEAM_PLAYER' || id === 'COLLECTIF';
+}
+
+function isFoxTrait(p) {
+  const id = getTraitId(p);
+  return id === 'FOX' || id === 'RENARD';
+}
+
 export function resetTacticsAI(team) {
   if (team === 'home' || team === 'away') {
     MEMORY[team] = createMemory();
@@ -248,10 +270,12 @@ function scoreAttackCandidate(pt, ctx) {
   const x = clamp(pt.x, -halfL + 6.5, Math.min(halfL - 2.5, offsideCap));
   const y = clamp(pt.y, -halfW + 3.0, halfW - 3.0);
   const isPocket = Boolean(pt.isPocket);
+  const foxBoost = isFoxTrait(player) ? getTraitMult(player) : 0;
+  const colBoost = isCollectifTrait(player) ? getTraitMult(player) : 0;
 
-  // 1. Ouverture de la ligne de passe (les bons profils Offensif la lisent mieux)
+  // 1. Ouverture de la ligne de passe (les bons profils Offensif & Collectif la lisent mieux)
   const laneOpen = evaluatePassLaneOpenness(carrier, x, y, opponents);
-  const laneWeight = 44.0 * clamp(1.0 + offQ * 0.42, 0.48, 1.32);
+  const laneWeight = 44.0 * clamp(1.0 + offQ * 0.42 + colBoost * 0.14, 0.48, 1.48);
   let score = laneOpen * laneWeight;
 
   // 2. Espace libre autour du point cible
@@ -263,9 +287,9 @@ function scoreAttackCandidate(pt, ctx) {
   const spaceWeight = 3.1 * clamp(1.0 + offQ * 0.35, 0.55, 1.28);
   score += Math.min(minOppDist, 11.0) * spaceWeight;
 
-  // 3. Bonus de poche / couloir libre (modulé par l'intelligence offensive)
+  // 3. Bonus de poche / couloir libre (modulé par l'intelligence offensive & Renard)
   if (isPocket) {
-    const pocketScale = clamp(1.0 + offQ * 0.55, 0.30, 1.40);
+    const pocketScale = clamp(1.0 + offQ * 0.55 + foxBoost * 0.24, 0.30, 1.65);
     score += (16.0 + clamp(((pt.width || 11.0) - 9.0) * 1.1, 0, 10.0)) * pocketScale;
     if (pt.kind === 'vacated') score += 11.0 * pocketScale;
     if (isRunCorridorClear(player, x, y, opponents)) score += 10.0 * clamp(1.0 + offQ * 0.25, 0.55, 1.25);
@@ -416,8 +440,8 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
   // Duo d'attaquants complémentaires (Pivot / Collectif vs Renard / Finisseur)
   let supportStId = null;
   if (allSTs.length >= 2) {
-    const forcedCollectif = allSTs.find((s) => s.trait === 'COLLECTIF');
-    const forcedFox = allSTs.find((s) => s.trait === 'RENARD');
+    const forcedCollectif = allSTs.find((s) => isCollectifTrait(s));
+    const forcedFox = allSTs.find((s) => isFoxTrait(s));
     if (forcedCollectif) {
       supportStId = forcedCollectif.id;
     } else if (forcedFox) {
@@ -457,7 +481,10 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
 
     const pOff = p.offense != null ? p.offense : 75;
     const offQ = clamp((pOff - 75) / 20, -1.2, 1.1);
-    const minGapWidth = pOff < 66 ? 14.5 : (pOff < 74 ? 11.5 : 9.0);
+    const foxBoost = isFoxTrait(p) ? getTraitMult(p) : 0;
+    const minGapWidth = foxBoost > 0
+      ? 8.0
+      : (pOff < 66 ? 14.5 : (pOff < 74 ? 11.5 : 9.0));
     const visibleGaps = gaps.filter((g) => g.width >= minGapWidth);
 
     const anchorSide = Math.abs(p.baseY) < 2.0 ? -ballSideSign : (p.baseY >= 0 ? 1 : -1);
@@ -627,7 +654,7 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       } else {
         // Renard / Finisseur (ou pointe unique) : reste haut et attaque les poches en profondeur
         const lineX = Math.min(offsideCap - 0.9, Math.max(carrier.x + 16.0, offsideCap - 1.4));
-        const checkingIn = !isTwoST && carrierUnderPressure && ball.x > 10.0 && dCarrier < 24.0;
+        const checkingIn = !isTwoST && !foxBoost && carrierUnderPressure && ball.x > 10.0 && dCarrier < 24.0;
         const checkX = clamp(carrier.x + 12.5, 4.0, offsideCap - 2.0);
 
         candidates = [
@@ -719,13 +746,16 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
 
     const runFast = state === 'RUN' || chosen.isPocket;
     const offSpeedMod = clamp(1.0 + offQ * 0.08, 0.90, 1.08);
+    const traitRunBoost = getTraitId(p) === 'ROCKET'
+      ? (1 + 0.05 * getTraitMult(p))
+      : (foxBoost > 0 && runFast ? (1 + 0.04 * foxBoost) : 1);
     results.set(p.id, {
       x: chosen.x,
       y: chosen.y,
       role: p.role,
       state: chosen.isPocket ? 'RUN' : state,
       shouldPress: false,
-      speedMult: (runFast ? 1.24 : (state === 'SUPPORT' ? 1.06 : 0.86)) * offSpeedMod,
+      speedMult: (runFast ? 1.24 : (state === 'SUPPORT' ? 1.06 : 0.86)) * offSpeedMod * traitRunBoost,
       laneOpen: chosen.laneOpen,
     });
     allocated.push({ id: p.id, x: chosen.x, y: chosen.y });
@@ -909,7 +939,8 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
       const d = dist(p.x, p.y, screenX, screenY);
       const cbPenalty = (!inBox && !isLowZone && p.role === 'CB') ? 14.0 : 0;
       const stPenalty = (isLowZone && p.role === 'ST') ? 14.0 : 0;
-      const score = d + cbPenalty + stPenalty;
+      const intBonus = getTraitId(p) === 'INTERCEPTOR' ? -3.2 * getTraitMult(p) : 0;
+      const score = d + cbPenalty + stPenalty + intBonus;
       coverScoreById.set(p.id, score);
       if (score < bestCoverScore) {
         bestCoverScore = score;
@@ -993,7 +1024,7 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
         state: inBox ? 'PRESS' : 'HOLD',
         shouldPress: inBox,
         boxCollapse: inBox,
-        speedMult: inBox ? 0.94 : 0.76,
+        speedMult: inBox ? 0.94 : (getTraitId(p) === 'INTERCEPTOR' ? 0.82 : 0.76),
         laneOpen: 0,
       });
       continue;
