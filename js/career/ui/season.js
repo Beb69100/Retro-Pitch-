@@ -14,7 +14,7 @@ import {
 import { esc, fmtMoney, kitBadge } from './helpers.js';
 
 function ensureTableUiState(career, ui) {
-  if (!ui.tableSubTab || !['LEAGUE', 'PLAYERS', 'BALLON'].includes(ui.tableSubTab)) {
+  if (!ui.tableSubTab || !['LEAGUE', 'PLAYERS', 'EUROPE', 'BALLON'].includes(ui.tableSubTab)) {
     ui.tableSubTab = 'LEAGUE';
   }
   if (!ui.tableCountry || !career.countries?.[ui.tableCountry]) {
@@ -22,6 +22,9 @@ function ensureTableUiState(career, ui) {
   }
   if (ui.tableDiv !== 1 && ui.tableDiv !== 2) {
     ui.tableDiv = career.div || 1;
+  }
+  if (!ui.euroCompTab || !['UCL', 'UEL', 'UECL'].includes(ui.euroCompTab)) {
+    ui.euroCompTab = career.europe?.userComp || 'UCL';
   }
 }
 
@@ -44,6 +47,38 @@ function renderLeagueSelector(career, ui) {
       </div>
     </div>
   `;
+}
+
+function computeEuroPlayerStats(career, clubIds, userClubId) {
+  const scorers = [];
+  const assists = [];
+  const best = [];
+  for (const cid of clubIds || []) {
+    const c = career.clubs?.[cid];
+    if (!c?.roster) continue;
+    const flag = COUNTRIES[c.country]?.flag || '';
+    for (const p of c.roster) {
+      const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0, 0, 0, 0, 0];
+      const mp = gs[0] || 0;
+      const g = gs[1] || 0;
+      const a = gs[2] || 0;
+      const base = { id: p.id, name: p.n, clubShort: c.short, flag, mp, isMine: c.id === userClubId };
+      if (g > 0) scorers.push({ ...base, goals: g });
+      if (a > 0) assists.push({ ...base, assists: a });
+      if (mp > 0) {
+        const rat = Math.min(9.5, 6.2 + (p.ovr - 70) * 0.03 + (g * 0.45 + a * 0.3) / Math.max(1, mp));
+        best.push({ ...base, goals: g, assists: a, rat });
+      }
+    }
+  }
+  scorers.sort((a, b) => b.goals - a.goals || a.mp - b.mp);
+  assists.sort((a, b) => b.assists - a.assists || a.mp - b.mp);
+  best.sort((a, b) => b.rat - a.rat || b.goals - a.goals);
+  return {
+    scorers: scorers.slice(0, 8),
+    assists: assists.slice(0, 8),
+    best: best.slice(0, 8),
+  };
 }
 
 function computeBallonDor(career, userClubId) {
@@ -130,9 +165,96 @@ export function renderTableTab(career, club, _userLg, ui) {
           : `<div class="cr-meta">Aucune passe décisive enregistrée cette saison.</div>`}
       </div>
     `;
+  } else if (ui.tableSubTab === 'EUROPE') {
+    const euro = career.europe;
+    const compKey = ui.euroCompTab;
+    const meta = EURO_COMPS[compKey] || EURO_COMPS.UCL;
+    const ids = euro?.comps?.[compKey] || [];
+    const table = euro?.tables?.[compKey] || ids.map((clubId) => ({ clubId, p: 0, gf: 0, ga: 0, pts: 0 }));
+    const isMineComp = euro?.userComp === compKey;
+    const champId = euro?.champions?.[compKey];
+    const eStats = computeEuroPlayerStats(career, ids, club.id);
+
+    inner = `
+      <div class="cr-seg" style="margin-bottom:6px;">
+        <button class="${compKey === 'UCL' ? 'active' : ''}" data-ecmp="UCL">🏆 LDC</button>
+        <button class="${compKey === 'UEL' ? 'active' : ''}" data-ecmp="UEL">🥈 EL</button>
+        <button class="${compKey === 'UECL' ? 'active' : ''}" data-ecmp="UECL">🥉 CONF</button>
+      </div>
+
+      <div class="cr-panel ${isMineComp ? 'accent-gold' : ''}">
+        <div class="cr-kv">
+          <strong>${meta.icon} ${meta.name}</strong>
+          ${isMineComp
+            ? `<span class="cr-badge gold">${euro.won ? 'Vainqueur !' : euro.eliminated ? 'Éliminé' : esc(euro.roundName)}</span>`
+            : `<span class="cr-badge">${ids.length} clubs</span>`}
+        </div>
+        ${isMineComp && euro.opponentId && !euro.eliminated && !euro.won ? `
+          <div class="cr-meta" style="margin-top:4px;">Prochain duel : <b>${esc(career.clubs?.[euro.opponentId]?.name || '')}</b> (${euro.isHome ? 'Dom.' : 'Ext.'})</div>
+        ` : ''}
+        ${champId && career.clubs?.[champId] ? `<div class="cr-meta" style="margin-top:4px;">Champion : <b>${esc(career.clubs[champId].name)}</b></div>` : ''}
+      </div>
+
+      ${table.length ? `
+        <div class="cr-meta" style="padding:0 2px;">Phase de Ligue (Top 8 qualifié en Quarts) · touche un club pour voir sa compo</div>
+        <div class="cr-panel flush">
+          <div class="cr-trow head"><span>#</span><span>Club</span><span>OVR</span><span>J</span><span>DB</span><span>Pts</span></div>
+          ${table.map((r, idx) => {
+            const c = career.clubs?.[r.clubId];
+            const me = r.clubId === club.id;
+            const zoneCls = idx < 8 ? 'z-ucl' : '';
+            return `
+              <div class="cr-trow ${me ? 'me' : ''} ${zoneCls}" data-club-id="${r.clubId}" style="cursor:pointer;">
+                <span class="cr-rk">${idx + 1}</span>
+                <span class="cr-tname">${COUNTRIES[c?.country]?.flag || ''} ${esc(c?.name || r.clubId)}</span>
+                <span class="cr-meta" style="font-weight:800;">${c ? computeTeamOvr(c) : '—'}</span>
+                <span>${r.p}</span>
+                <span>${r.gf - r.ga >= 0 ? '+' : ''}${r.gf - r.ga}</span>
+                <strong>${r.pts}</strong>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      ` : `<div class="cr-panel"><div class="cr-meta">Les Coupes d'Europe démarrent en Saison 1.</div></div>`}
+
+      <div class="cr-panel">
+        <label class="cr-lbl">Buteurs (${meta.short})</label>
+        ${eStats.scorers.length
+          ? eStats.scorers.map((p, i) => `
+              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
+                <span>${i + 1}. ${esc(p.name)} <small class="cr-meta">${p.flag} ${esc(p.clubShort)}</small></span>
+                <strong>${p.goals} ⚽</strong>
+              </div>
+            `).join('')
+          : `<div class="cr-meta">Aucun but enregistré.</div>`}
+      </div>
+
+      <div class="cr-panel">
+        <label class="cr-lbl">Passeurs (${meta.short})</label>
+        ${eStats.assists.length
+          ? eStats.assists.map((p, i) => `
+              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
+                <span>${i + 1}. ${esc(p.name)} <small class="cr-meta">${p.flag} ${esc(p.clubShort)}</small></span>
+                <strong>${p.assists} PD</strong>
+              </div>
+            `).join('')
+          : `<div class="cr-meta">Aucune passe décisive enregistrée.</div>`}
+      </div>
+
+      <div class="cr-panel">
+        <label class="cr-lbl">Meilleurs joueurs (${meta.short})</label>
+        ${eStats.best.length
+          ? eStats.best.map((p, i) => `
+              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
+                <span>${i + 1}. ${esc(p.name)} <small class="cr-meta">${p.flag} ${esc(p.clubShort)} · ${p.goals}⚽ ${p.assists}PD</small></span>
+                <strong>${p.rat.toFixed(2)}</strong>
+              </div>
+            `).join('')
+          : `<div class="cr-meta">Aucune note enregistrée.</div>`}
+      </div>
+    `;
   } else {
     const ballon = computeBallonDor(career, club.id);
-    const euro = career.europe;
     inner = `
       <div class="cr-panel accent-gold">
         <label class="cr-lbl">🏅 Course au Ballon d'Or (note moyenne · Monde)</label>
@@ -145,33 +267,15 @@ export function renderTableTab(career, club, _userLg, ui) {
             `).join('')
           : `<div class="cr-meta">Joue quelques matchs pour lancer le classement du Ballon d'Or.</div>`}
       </div>
-
-      <label class="cr-lbl" style="margin:6px 0 4px 2px;">Coupes d'Europe</label>
-      ${['UCL', 'UEL', 'UECL'].map((key) => {
-        const meta = EURO_COMPS[key];
-        const ids = euro?.comps?.[key] || [];
-        const isMine = euro?.userComp === key;
-        const champId = euro?.champions?.[key];
-        return `
-          <div class="cr-panel ${isMine ? 'accent-gold' : ''}">
-            <div class="cr-kv">
-              <strong>${meta.icon} ${meta.name}</strong>
-              ${isMine
-                ? `<span class="cr-badge gold">${euro.won ? 'Vainqueur !' : euro.eliminated ? 'Éliminé' : esc(euro.roundName)}</span>`
-                : `<span class="cr-badge">${ids.length} clubs</span>`}
-            </div>
-            ${champId && career.clubs[champId] ? `<div class="cr-meta" style="margin-top:4px;">Tenant : <b>${esc(career.clubs[champId].name)}</b></div>` : ''}
-          </div>
-        `;
-      }).join('')}
     `;
   }
 
   return `
     <div class="cr-seg" style="margin-bottom:6px;">
-      <button class="${ui.tableSubTab === 'LEAGUE' ? 'active' : ''}" data-tsub="LEAGUE">Équipes</button>
+      <button class="${ui.tableSubTab === 'LEAGUE' ? 'active' : ''}" data-tsub="LEAGUE">Ligues</button>
       <button class="${ui.tableSubTab === 'PLAYERS' ? 'active' : ''}" data-tsub="PLAYERS">Joueurs</button>
-      <button class="${ui.tableSubTab === 'BALLON' ? 'active' : ''}" data-tsub="BALLON">🏅 Ballon d'Or</button>
+      <button class="${ui.tableSubTab === 'EUROPE' ? 'active' : ''}" data-tsub="EUROPE">Europe</button>
+      <button class="${ui.tableSubTab === 'BALLON' ? 'active' : ''}" data-tsub="BALLON">🏅 Or</button>
     </div>
     ${inner}
   `;
@@ -182,6 +286,7 @@ export function bindTableEvents(rootEl, ui, rerender) {
   rootEl.querySelectorAll('[data-tsub]').forEach((b) => { b.onclick = () => { ui.tableSubTab = b.dataset.tsub; rerender(); }; });
   rootEl.querySelectorAll('[data-tcid]').forEach((b) => { b.onclick = () => { ui.tableCountry = b.dataset.tcid; rerender(); }; });
   rootEl.querySelectorAll('[data-tdiv]').forEach((b) => { b.onclick = () => { ui.tableDiv = Number(b.dataset.tdiv); rerender(); }; });
+  rootEl.querySelectorAll('[data-ecmp]').forEach((b) => { b.onclick = () => { ui.euroCompTab = b.dataset.ecmp; rerender(); }; });
   rootEl.querySelector('#crTableMyLeague')?.addEventListener('click', () => {
     if (!career) return;
     ui.tableCountry = career.countryId; ui.tableDiv = career.div; rerender();
