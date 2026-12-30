@@ -1742,7 +1742,8 @@ export function step(dt) {
       } else if (ai) {
         const dx = ai.x - p.x, dy = ai.y - p.y, d = Math.hypot(dx, dy);
         if (d > 0.45) {
-          const maxSpd = 11.4 * paceMult * stamMult * adaptMult * ai.speedMult;
+          const sprintFollow = owner?.sprintHeld ? 1.16 : 1.0;
+          const maxSpd = 11.4 * paceMult * stamMult * adaptMult * ai.speedMult * sprintFollow;
           const targetSpd = d < 3.0 ? maxSpd * (d / 3.0) : maxSpd;
           const accel = ai.state === 'RUN' ? 9.0 : 6.5;
           const steerX = p.vx + ((dx / d) * targetSpd - p.vx) * Math.min(1, dt * accel);
