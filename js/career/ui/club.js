@@ -344,6 +344,7 @@ export function renderClubTab(career, club, fix, ui) {
                   <div>
                     <div><b>S${a.season}</b> · ${esc(a.clubName)} <small class="cr-meta">(D${a.div})</small></div>
                     <div class="cr-meta">${a.w}V · ${a.d}N · ${a.l}D · Europe : ${esc(a.euroPerf || '—')}</div>
+                    <div class="cr-meta">Achats : -${fmtMoney(a.spent || 0)} · Ventes : +${fmtMoney(a.earned || 0)}</div>
                   </div>
                   <span class="cr-badge ${a.rank === 1 ? 'gold' : ''}">${a.rank}e</span>
                 </div>
