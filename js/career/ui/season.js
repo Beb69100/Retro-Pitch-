@@ -1,5 +1,6 @@
 import { COUNTRIES, WEATHER_TYPES } from '../../data/countries.js';
 import { EURO_COMPS, getTableZone } from '../europe.js';
+import { getLeagueStats } from '../season.js';
 import {
   getActiveCareer,
   getUserClub,
@@ -16,6 +17,7 @@ export function renderTableTab(career, club, lg, ui) {
   let inner = '';
 
   if (ui.tableSubTab === 'LEAGUE') {
+    const ls = getLeagueStats(career, career.countryId, career.div);
     inner = `
       <div class="cr-panel flush">
         <div class="cr-trow head"><span>#</span><span>Club</span><span>J</span><span>DB</span><span>Pts</span></div>
@@ -38,6 +40,30 @@ export function renderTableTab(career, club, lg, ui) {
         ${career.div === 1
           ? `<span><i class="dot ucl"></i>LDC</span><span><i class="dot uel"></i>EL</span><span><i class="dot uecl"></i>CONF</span><span><i class="dot rel"></i>Relég.</span>`
           : `<span><i class="dot promo"></i>Montée D1</span>`}
+      </div>
+
+      <div class="cr-panel">
+        <label class="cr-lbl">Meilleurs buteurs (${esc(lg.name)})</label>
+        ${ls.topScorers.length
+          ? ls.topScorers.map((p, idx) => `
+              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
+                <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${esc(p.clubShort)}, ${p.apps}m)</small></span>
+                <strong>${p.goals} ⚽</strong>
+              </div>
+            `).join('')
+          : `<div class="cr-meta">Aucun but enregistré cette saison.</div>`}
+      </div>
+
+      <div class="cr-panel">
+        <label class="cr-lbl">Meilleurs passeurs (${esc(lg.name)})</label>
+        ${ls.topAssists.length
+          ? ls.topAssists.map((p, idx) => `
+              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
+                <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${esc(p.clubShort)}, ${p.apps}m)</small></span>
+                <strong>${p.assists} PD</strong>
+              </div>
+            `).join('')
+          : `<div class="cr-meta">Aucune passe décisive enregistrée cette saison.</div>`}
       </div>
     `;
   } else if (ui.tableSubTab === 'EUROPE') {
@@ -75,15 +101,26 @@ export function renderTableTab(career, club, lg, ui) {
         <div class="cr-kpi"><span>Trophées</span><strong>${gs.trophies.length}</strong></div>
       </div>
       <div class="cr-panel">
-        <label class="cr-lbl">Meilleurs buteurs (saison)</label>
+        <label class="cr-lbl">Meilleurs buteurs (monde)</label>
         ${gs.topScorers?.length
           ? gs.topScorers.map((p, idx) => `
-              <div class="cr-kv ${p.isMine ? 'pos' : ''}">
+              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
                 <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${esc(p.club)}, ${p.apps}m)</small></span>
                 <strong>${p.goals} ⚽</strong>
               </div>
             `).join('')
           : `<div class="cr-meta">Aucun but enregistré pour le moment.</div>`}
+      </div>
+      <div class="cr-panel">
+        <label class="cr-lbl">Meilleurs passeurs (monde)</label>
+        ${gs.topAssists?.length
+          ? gs.topAssists.map((p, idx) => `
+              <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
+                <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${esc(p.club)}, ${p.apps}m)</small></span>
+                <strong>${p.assists} PD</strong>
+              </div>
+            `).join('')
+          : `<div class="cr-meta">Aucune passe décisive enregistrée pour le moment.</div>`}
       </div>
       <div class="cr-panel">
         <label class="cr-lbl">Leaders des 7 championnats (D1)</label>
@@ -94,7 +131,7 @@ export function renderTableTab(career, club, lg, ui) {
       <div class="cr-panel">
         <label class="cr-lbl">Top 10 joueurs du monde</label>
         ${gs.topPlayers.map((p, idx) => `
-          <div class="cr-kv ${p.isMine ? 'pos' : ''}">
+          <div class="cr-leader-row ${p.isMine ? 'me' : ''}" data-detail="${p.id}">
             <span>${idx + 1}. ${esc(p.name)} <small class="cr-meta">(${p.pos}, ${esc(p.club)})</small></span>
             <span class="cr-ovr-pill ${ovrClass(p.ovr)}">${p.ovr}</span>
           </div>
@@ -124,6 +161,13 @@ export function renderTableTab(career, club, lg, ui) {
 export function bindTableEvents(rootEl, ui, rerender) {
   rootEl.querySelectorAll('[data-tsub]').forEach((b) => {
     b.onclick = () => { ui.tableSubTab = b.dataset.tsub; rerender(); };
+  });
+  rootEl.querySelectorAll('[data-detail]').forEach((el) => {
+    el.onclick = () => {
+      ui.detailPlayerId = el.dataset.detail;
+      ui.detailNotice = '';
+      rerender();
+    };
   });
 }
 
@@ -234,7 +278,9 @@ export function renderReportView(rootEl, { onGoHub, onGoShootout, onGoOffseason 
         ${r.penScore ? `<div class="cr-meta" style="margin-bottom:4px;">Tirs au but : <b>${esc(r.penScore)}</b></div>` : ''}
         ${r.cupNote ? `<div class="cr-hero-note">${esc(r.cupNote)}</div>` : ''}
         <div class="cr-scorers">
-          ${r.scorers?.length ? r.scorers.map((s) => `<span>⚽ ${s.min}' ${esc(s.name)}</span>`).join('') : '<span>Aucun but inscrit</span>'}
+          ${r.scorers?.length
+            ? r.scorers.map((s) => `<span>⚽ ${s.min}' ${esc(s.name)}${s.assist ? ` <small class="cr-meta">(${esc(s.assist)})</small>` : ''}</span>`).join('')
+            : '<span>Aucun but inscrit</span>'}
         </div>
       </div>
 
@@ -351,7 +397,7 @@ export function renderOffseasonView(rootEl, { onGoHub, onGoSlots }) {
         <div class="cr-panel accent-gold">
           <label class="cr-lbl">Contrats à prolonger</label>
           <div class="cr-note-list">${s.expiringContracts.map((c) => `<div>📝 ${esc(c)}</div>`).join('')}</div>
-          <div class="cr-meta" style="margin-top:4px;">Ouvre la fiche joueur (bouton <b>i</b> dans Équipe) pour prolonger.</div>
+          <div class="cr-meta" style="margin-top:4px;">Ouvre l'onglet <b>Équipe → Entraîn.</b> ou la fiche joueur pour prolonger.</div>
         </div>
       ` : ''}
 
