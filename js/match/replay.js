@@ -1,6 +1,6 @@
 import { game, updateCamera } from './state.js';
 
-const MAX_FRAMES = 125; // ~4,2 secondes à 30 ips
+const MAX_FRAMES = 125;
 const SAMPLE_DT = 1 / 30;
 
 let buffer = [];
@@ -16,6 +16,7 @@ let replay = {
   scorer: '',
   minute: 0,
   savedLive: null,
+  onExit: null,
   recording: false,
   recorder: null,
   chunks: [],
@@ -124,7 +125,7 @@ async function finishClipExport() {
       setStatus('Partagé !');
       return;
     } catch {
-      // Annulé par l'utilisateur ou non supporté -> fallback téléchargement
+      // Annulé ou non supporté : repli sur téléchargement
     }
   }
 
@@ -199,15 +200,16 @@ export function onGoalScoredForReplay(scorerName, minute) {
   replay.scorer = scorerName || 'But';
   replay.minute = minute || 0;
   replay.pending = true;
-  postGoalFrames = 10; // Capture encore ~0,3 s de filet qui tremble
+  postGoalFrames = 10;
   replay.frames = buffer.slice();
 }
 
-export function startPendingReplay() {
+export function startPendingReplay(onExit = null) {
   if (!replay.pending || replay.frames.length < 10) return false;
   replay.pending = false;
   replay.active = true;
   replay.idx = 0;
+  replay.onExit = onExit;
   replay.savedLive = captureFrame();
 
   const bar = ensureReplayUI();
@@ -222,8 +224,9 @@ export function startPendingReplay() {
 
 export function stopReplay() {
   if (replay.recording && replay.recorder && replay.recorder.state !== 'inactive') {
-    replay.recorder.stop();
+    try { replay.recorder.stop(); } catch {}
   }
+  replay.recording = false;
   replay.active = false;
   replay.pending = false;
   if (replay.savedLive) {
@@ -232,6 +235,10 @@ export function stopReplay() {
   }
   const bar = document.getElementById('replayBar');
   if (bar) bar.style.display = 'none';
+
+  const cb = replay.onExit;
+  replay.onExit = null;
+  if (typeof cb === 'function') cb();
 }
 
 export function isReplayActive() {
