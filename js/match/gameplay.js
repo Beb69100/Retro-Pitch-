@@ -1107,7 +1107,15 @@ function finishCatch(receiver) {
         closeDef.kickTimer = 0.3;
         sfx.pass(); sfx.crowdReact('MISS');
         spawnParticles(closeDef.x, closeDef.y, 8);
-        simDefense('Corner dégagé de la tête !');
+        const dropX = clamp(closeDef.x - 10, 12, HALF_L - 16);
+        const dropY = clamp(closeDef.y * 0.5 + (Math.random() - 0.5) * 10, -18, 18);
+        game.ball.ownerId = null; game.ball.ownerTeam = null;
+        game.ball.x = closeDef.x - 1.2; game.ball.y = closeDef.y; game.ball.z = 1.4;
+        game.ball.vx = (dropX - game.ball.x) * 1.4;
+        game.ball.vy = (dropY - game.ball.y) * 1.4;
+        game.ball.mode = 'LOOSE'; game.ball.prevMode = 'LOOSE';
+        game.ball.looseTimer = 0;
+        showBanner('SECOND BALLON', `Corner repoussé · ${closeDef.name}`, 'setpiece', 900);
         return;
       }
     }
@@ -1729,13 +1737,16 @@ export function step(dt) {
   if (game.goalPause > 0) {
     game.goalPause -= dt;
     if (game.goalPause <= 0 && !game.tuto.active) {
-   if (startPendingReplay()) return;
-   if (game.afterGoalTurn === 'AWAY') {
-        game.afterGoalTurn = 'HOME';
-        simDefense('Engagement adverse');
-      } else {
-        startWave(false);
-      }
+      const resumeAfterGoal = () => {
+        if (game.afterGoalTurn === 'AWAY') {
+          game.afterGoalTurn = 'HOME';
+          simDefense('Engagement adverse');
+        } else {
+          startWave(false);
+        }
+      };
+      if (startPendingReplay(resumeAfterGoal)) return;
+      resumeAfterGoal();
     }
     return;
   }
