@@ -321,13 +321,6 @@ export function startCorner(side = 1) {
     [HALF_L - 16.5, -game.cornerSide * 5.0],
   ];
   let bIdx = 0;
-  const boxTargets = [
-    [HALF_L - 7.5, game.cornerSide * 6.5],
-    [HALF_L - 10.5, 0],
-    [HALF_L - 8.5, -game.cornerSide * 7.5],
-    [HALF_L - 14.5, game.cornerSide * 4.5],
-    [HALF_L - 14.5, -game.cornerSide * 4.5],
-  ];
   // Les 2 DC (postes 2 et 3) montent dans la surface ; les latéraux (1 et 4) couvrent le contre
   const boxOrder = [9, 2, 3, 8, 10, 5, 6, 7];
   const boxMap = new Map();
