@@ -313,15 +313,38 @@ export function startCorner(side = 1) {
     [HALF_L - 16.5, -game.cornerSide * 5.0],
   ];
   let bIdx = 0;
+  const boxTargets = [
+    [HALF_L - 7.5, game.cornerSide * 6.5],
+    [HALF_L - 10.5, 0],
+    [HALF_L - 8.5, -game.cornerSide * 7.5],
+    [HALF_L - 14.5, game.cornerSide * 4.5],
+    [HALF_L - 14.5, -game.cornerSide * 4.5],
+  ];
+  // Les 2 DC (postes 2 et 3) montent dans la surface ; les latéraux (1 et 4) couvrent le contre
+  const boxOrder = [9, 2, 3, 8, 10, 5, 6, 7];
+  const boxMap = new Map();
+  let bIdx = 0;
+  for (const idx of boxOrder) {
+    if (bIdx >= boxTargets.length) break;
+    const pl = game.home[idx];
+    if (pl && pl.id !== taker.id && !pl.sentOff) {
+      boxMap.set(pl.id, boxTargets[bIdx++]);
+    }
+  }
   game.home.forEach((p, i) => {
     p.hidden = Boolean(p.sentOff); p.vx = 0; p.vy = 0; p.speed = 0; p.stopped = true;
     p.callRunTimer = 0; p.contactTimer = 0; p.boxTimer = 0; p.fallTimer = 0; p.oneTwoTarget = false;
     if (i === 0) { p.x = -49; p.y = 0; }
     else if (p.id === taker.id) { p.x = cornerX - 0.8; p.y = cornerY; }
-    else if (i >= 5 && bIdx < boxTargets.length) {
-      p.x = boxTargets[bIdx][0]; p.y = boxTargets[bIdx][1]; bIdx++;
+    else if (boxMap.has(p.id)) {
+      const [bx, by] = boxMap.get(p.id);
+      p.x = bx; p.y = by;
+    } else if (i === 1 || i === 4) {
+      // Latéraux en couverture du contre à la ligne médiane
+      p.x = 4; p.y = i === 1 ? -11 : 11;
     } else {
-      p.x = 6; p.y = (i - 2.5) * 9;
+      // Soutien aux abords de la surface
+      p.x = HALF_L - 21; p.y = (i % 2 === 0 ? -7 : 7);
     }
   });
 
@@ -329,11 +352,14 @@ export function startCorner(side = 1) {
     p.hidden = Boolean(p.sentOff); p.vx = 0; p.vy = 0; p.speed = 0;
     p.tackleTimer = 0; p.fallTimer = 0; p.diveTimer = 0; p.diveDelay = 0; p.rushing = false;
     if (i === 0) { p.x = HALF_L - 1.5; p.y = game.cornerSide * 1.2; }
-    else if (i <= 5) {
+    else if (i === 9) {
+      // Attaquant adverse prêt à partir en contre à la ligne médiane
+      p.x = 2; p.y = 0;
+    } else if (i <= 5) {
       p.x = HALF_L - 8.5 - (i % 2) * 3.0;
       p.y = (i - 3) * 4.2;
     } else {
-      p.x = HALF_L - 19; p.y = (i - 8) * 6;
+      p.x = HALF_L - 16; p.y = (i - 8) * 5.5;
     }
   });
 
@@ -1174,7 +1200,9 @@ function resolvePlayerCollisions() {
   const ownerId = game.ball.ownerTeam === 'home' ? game.ball.ownerId : null;
   const minDist = getPlayerRadius() * 2;
   for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
-    const a = all[i], b = all[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    const a = all[i], b = all[j];
+    if ((a.rushing && b.id === ownerId) || (b.rushing && a.id === ownerId)) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
     if (d > 0.0001 && d < minDist) {
       const ov = minDist - d, nx = dx / d, ny = dy / d;
       const aAnchor = a.id === ownerId && a.stopped;
@@ -1250,7 +1278,7 @@ function stepGoalkeeper(gk, dt, owner) {
     gk.x = clamp(gk.x + (dx / d) * 13.8 * dt, HALF_L - 15.5, HALF_L - 1.2);
     gk.y = clamp(gk.y + (dy / d) * 13.8 * dt, -13, 13);
     updatePlayerMotion(gk, prevX, prevY, dt);
-    if (d < 3.2 && owner.dribbleBoost <= 0.12) {
+    if (d < 3.85 && owner.dribbleBoost <= 0.12) {
       gk.diveTimer = 0.55; gk.diveDelay = 0; gk.diveDir = dy >= 0 ? 1 : -1;
       sfx.save(); sfx.crowdReact('MISS');
       spawnParticles(owner.x, owner.y, 9);
@@ -2005,7 +2033,8 @@ export function step(dt) {
       if (ai && ai.shouldPress) {
         const ownerShielded = Boolean(owner && (owner.dribbleBoost > 0 || (owner.graceTimer > 0 && !ai.boxCollapse)));
         const dOwner = owner ? distPt(owner.x, owner.y, p.x, p.y) : dBall;
-        const holdJockey = owner && (ownerShielded || (owner.stopped && dOwner < playerRadius * 2.55));
+        const inFinalZone = owner && owner.x > HALF_L - 20;
+        const holdJockey = owner && (ownerShielded || (owner.stopped && !inFinalZone && dOwner < playerRadius * 2.55));
         const tgtX = holdJockey ? clamp(owner.x + (ownerShielded ? 4.0 : 2.9), -32, HALF_L - 2.2) : (dBall < 4.5 ? game.ball.x : ai.x);
         const tgtY = holdJockey ? owner.y : (dBall < 4.5 ? game.ball.y : ai.y);
         const dx = tgtX - p.x, dy = tgtY - p.y, d = Math.hypot(dx, dy);
