@@ -78,7 +78,7 @@ function ensureMatchFloatingWidgets() {
     bar.style.cssText = 'position:absolute;left:10px;right:10px;bottom:12px;z-index:9;display:none;flex-direction:column;gap:6px;background:rgba(14,22,29,0.95);border:2px solid #eab308;border-radius:10px;padding:9px 10px;box-shadow:0 6px 18px rgba(0,0,0,0.55);';
     bar.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:900;color:#fde047;">
-        <span>🔄 60' · CHANGEMENTS RAPIDES</span>
+        <span id="qSubTitle">🔄 60' · CHANGEMENTS RAPIDES</span>
         <button id="qSubCloseBtn" style="flex:0 0 auto;padding:2px 7px;font-size:10px;background:transparent;border:1px solid rgba(255,255,255,0.25);">✕</button>
       </div>
       <div class="row" style="gap:6px;">
@@ -98,9 +98,11 @@ function hideMatchFloatingWidgets() {
   if (qb) qb.style.display = 'none';
 }
 
-function showQuickSubPrompt() {
+function showQuickSubPrompt(titleText = "🔄 60' · CHANGEMENTS RAPIDES") {
   ensureMatchFloatingWidgets();
   const qb = document.getElementById('quickSubBar');
+  const titleEl = document.getElementById('qSubTitle');
+  if (titleEl) titleEl.textContent = titleText;
   if (qb) qb.style.display = 'flex';
 }
 
@@ -114,7 +116,7 @@ function applyQuickAutoSubs(mode) {
 
   const candidatesOut = pitch
     .map((p, idx) => ({ p, idx }))
-    .filter(({ p, idx }) => idx > 0 && !p.hidden)
+    .filter(({ p, idx }) => idx > 0 && !p.hidden && !p.sentOff)
     .sort((a, b) => a.p.stamina - b.p.stamina);
 
   let made = 0;
@@ -610,6 +612,7 @@ function startHalf(n) {
   sfx.whistle(false);
   hideMatchFloatingWidgets();
   game.half = n; game.elapsed = 0; game.shootout = null; game.preshotMateId = null;
+  game.fatigueSubPrompted = false;
   if (n === 1) {
     game.quickSubPrompted = false;
     game.matchScorers = [];

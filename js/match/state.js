@@ -50,6 +50,7 @@ export const game = {
   cornerSide: 1,
   lastSetPieceWave: -3,
   quickSubPrompted: false,
+  fatigueSubPrompted: false,
   tuto: { active: false, stepIdx: 0, awaitingAction: false, phase: 0, runnerId: null, dribbledCount: 0 },
   tutoMatch: { active: false, seenDefenseTip: false, seenBackTip: false },
   half: 1, halfDuration: 90, elapsed: 0, wave: 0, waveTime: 0, waveMax: 24,

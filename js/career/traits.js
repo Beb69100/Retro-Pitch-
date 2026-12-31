@@ -179,7 +179,7 @@ export function getMatchTraitModifiers(rawTrait) {
       m.shotSpeedMult = 1 + 0.06 * k;
       break;
     case 'ROCKET':
-      m.speedMult = 1 + 0.065 * k;
+      m.speedMult = 1 + 0.048 * k;
       m.sprintDrainMult = clamp(1 - 0.16 * k, 0.65, 1);
       break;
     case 'MAESTRO':
