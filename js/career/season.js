@@ -21,6 +21,18 @@ const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const CUP_STAGE_1 = '16es de finale';
 const CUP_TRIGGER_ROUNDS = [6, 12, 18, 24, 30];
 
+const FORMATION_YOUTH_POOLS = {
+  '433': ['GK', 'DG', 'DC', 'DD', 'MDC', 'MC', 'AG', 'BU', 'AD'],
+  '442': ['GK', 'DG', 'DC', 'DD', 'MC', 'AG', 'AD', 'BU'],
+  '352': ['GK', 'DC', 'DC', 'DG', 'DD', 'MDC', 'MC', 'BU', 'BU'],
+  '343': ['GK', 'DC', 'DC', 'DG', 'DD', 'MC', 'AG', 'BU', 'AD'],
+  '532': ['GK', 'DG', 'DC', 'DC', 'DD', 'MDC', 'MC', 'BU', 'BU'],
+  '4231': ['GK', 'DG', 'DC', 'DD', 'MDC', 'MOC', 'AG', 'BU', 'AD'],
+  '541': ['GK', 'DG', 'DC', 'DC', 'DD', 'MDC', 'MC', 'BU'],
+  '442_DIAMOND': ['GK', 'DG', 'DC', 'DD', 'MDC', 'MC', 'MOC', 'BU', 'BU'],
+  '415': ['GK', 'DG', 'DC', 'DD', 'MDC', 'MC', 'AG', 'BU', 'AD'],
+};
+
 export function isSeasonOver(career) {
   if (!career || career.phase !== 'SEASON') return false;
   const total = career.roundFixtures?.length || 0;
@@ -70,14 +82,34 @@ export function buildSeasonFixtures(clubIds, countryId) {
   }));
 }
 
-function makeYouthPlayer(countryId, baseOvr, forcedPos = null) {
-  const positions = ['GK', 'DC', 'DG', 'DD', 'MDC', 'MC', 'MOC', 'AG', 'AD', 'BU'];
+function makeYouthPlayer(countryId, baseOvr, forcedPos = null, clubStyle = null) {
+  const formPool = clubStyle?.form ? FORMATION_YOUTH_POOLS[clubStyle.form] : null;
+  const positions = formPool || ['GK', 'DC', 'DG', 'DD', 'MDC', 'MC', 'MOC', 'AG', 'AD', 'BU'];
   const pos = forcedPos || pick(positions);
   const pool = NAME_POOLS[countryId] || NAME_POOLS.FRA || { first: ['Leo', 'Lucas', 'Alex'], last: ['Martin', 'Silva', 'Rossi'] };
   const age = randInt(17, 19);
   const ovr = clamp(baseOvr + randInt(-3, 3), 50, 76);
   const pot = clamp(ovr + randInt(7, 18), ovr + 4, 92);
   const st = generatePlayerStats(pos, ovr);
+
+  // ADN du club : léger biais de stats selon la stratégie du coach
+  if (clubStyle && pos !== 'GK') {
+    const sIdx = clubStyle.stratIdx ?? 1;
+    if (sIdx === 0) {
+      // Contre-attaque : joueurs rapides et solides
+      st[0] = clamp(st[0] + 3, 30, 95);
+      st[3] = clamp(st[3] + 2, 30, 95);
+    } else if (sIdx >= 2) {
+      // Pressing haut / All-In : joueurs techniques et vifs
+      st[2] = clamp(st[2] + 3, 30, 95);
+      st[0] = clamp(st[0] + 2, 30, 95);
+    } else {
+      // Équilibré : polyvalence
+      st[1] = clamp(st[1] + 2, 30, 95);
+      st[2] = clamp(st[2] + 2, 30, 95);
+    }
+  }
+
   const stMax = generatePlayerStatCaps(pos, st, ovr, pot);
   const val = calcPlayerValue(ovr, age, pot);
   return {
@@ -142,7 +174,7 @@ function recalcAllWages(career) {
 
 function initNationalCupForSeason(career) {
   const c = career.countries?.[career.countryId];
-  if (!c) return { active: false, roundName: '', opponentId: null, isHome: true, eliminated: false, won: false, stage: 0 };
+  if (!c) return { active: false, roundName: '', opponentId: null, isHome: true, eliminated: false, won: false, stage: 0, log: [] };
   const pool = [...c.leagues[1].clubIds, ...c.leagues[2].clubIds].filter((id) => id !== career.userClubId);
   const opp = pick(pool);
   return {
@@ -155,6 +187,7 @@ function initNationalCupForSeason(career) {
     pendingMatch: false,
     eliminated: false,
     won: false,
+    log: [],
   };
 }
 
@@ -243,7 +276,6 @@ export function prepareOffseason(career) {
     }
   }
 
-  // Compétition internationale d'été (Euro les saisons paires, Coupe du Monde tous les 4 ans)
   const summerTournament = runSummerTournament(career);
 
   let userEuroPerf = 'Non qualifié';
@@ -400,8 +432,9 @@ export function prepareOffseason(career) {
       const yLvl = club.infra?.youth || 1;
       const intakeCount = yLvl >= 4 ? 3 : 2;
       const baseOvr = (club.div === 1 ? 61 : 56) + yLvl * 2;
+      const style = { form: club.form, stratIdx: club.stratIdx };
       for (let i = 0; i < intakeCount; i++) {
-        const yp = makeYouthPlayer(userLoc.countryId, baseOvr);
+        const yp = makeYouthPlayer(userLoc.countryId, baseOvr, null, style);
         club.roster.push(yp);
         youthPromoted.push(`${yp.n} (${yp.pos}, ${yp.ovr})`);
       }
