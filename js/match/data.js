@@ -18,12 +18,18 @@ export const FORMATION_DROPS = {
   '433': { h9: [2, 3], h8: [2, 3, 6], a9: [8, 10], a8: [8, 9, 10] },
   '442': { h9: [2, 3], h8: [2, 3, 6], a9: [9, 10], a8: [6, 9, 10] },
   '352': { h9: [2, 6], h8: [2, 5, 7], a9: [9, 10], a8: [6, 9, 10] },
-  '343': { h9: [2, 5], h8: [2, 5, 6], a9: [8, 10], a8: [8, 9, 10] },
+  '343': { h9: [2, 5], h8: [2, 8, 10], a9: [8, 10], a8: [8, 9, 10] },
   '532': { h9: [2, 4], h8: [2, 3, 4], a9: [9, 10], a8: [7, 9, 10] },
-  '4231': { h9: [2, 3], h8: [2, 3, 6], a9: [8, 10], a8: [8, 9, 10] },
+  '4231': { h9: [2, 7], h8: [2, 6, 7], a9: [8, 10], a8: [8, 9, 10] },
   '541': { h9: [2, 4], h8: [2, 3, 4], a9: [6, 9], a8: [6, 9, 10] },
   '442_DIAMOND': { h9: [2, 3], h8: [2, 3, 5], a9: [9, 10], a8: [8, 9, 10] },
   '415': { h9: [2, 3], h8: [2, 3, 5], a9: [8, 10], a8: [8, 9, 10] },
+};
+
+// Bonus défensif de la formation du joueur en défense simulée (points de defBonus)
+export const FORMATION_DEF_BONUS = {
+  '415': -7, '343': -3, '433': -1, '442': 0, '442_DIAMOND': 1,
+  '4231': 1, '352': 2, '532': 4, '541': 7,
 };
 
 export const CENTER_SLOTS = {
@@ -79,10 +85,10 @@ export const FORMATIONS = [
 ];
 
 export const STRATEGIES = [
-  { id: 'LOW_BLOCK', label: 'Contre-attaque', press: 0.25, lineShift: -12, defBonus: 9 },
+  { id: 'LOW_BLOCK', label: 'Contre-attaque', press: 0.25, lineShift: -12, defBonus: 6 },
   { id: 'BALANCED', label: 'Équilibré', press: 0.65, lineShift: 0, defBonus: 0 },
-  { id: 'HIGH_PRESS', label: 'Pressing haut', press: 1.0, lineShift: 14, defBonus: -4 },
-  { id: 'ALL_IN', label: 'All-In', press: 1.2, lineShift: 22, defBonus: -9 },
+  { id: 'HIGH_PRESS', label: 'Pressing haut', press: 1.0, lineShift: 14, defBonus: -3 },
+  { id: 'ALL_IN', label: 'All-In', press: 1.2, lineShift: 22, defBonus: -6 },
 ];
 
 export const BASE_SHAPES = {

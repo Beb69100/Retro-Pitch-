@@ -155,6 +155,7 @@ export function getMatchTraitModifiers(rawTrait) {
     defDuelBonus: 0,
     contactResistBonus: 0,
     interceptReachBonus: 0,
+    aerialBonus: 0,
     timeSlowScale: 1,
     duoSynergy: 0,
   };
@@ -207,6 +208,7 @@ export function getMatchTraitModifiers(rawTrait) {
     case 'AERIAL_ACE':
       m.overBarMult = clamp(1 - 0.2 * k, 0.6, 1);
       m.contactResistBonus = 0.06 * k;
+      m.aerialBonus = 0.10 * k;
       break;
     case 'PISTON':
       m.speedMult = 1 + 0.035 * k;

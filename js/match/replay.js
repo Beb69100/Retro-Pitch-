@@ -1,6 +1,6 @@
 import { game, updateCamera } from './state.js';
 
-const MAX_FRAMES = 125;
+const MAX_FRAMES = 90;
 const SAMPLE_DT = 1 / 30;
 
 let buffer = [];
@@ -12,7 +12,8 @@ let replay = {
   pending: false,
   frames: [],
   idx: 0,
-  speed: 0.5,
+  speed: 0.65,
+  endHold: 0,
   scorer: '',
   minute: 0,
   savedLive: null,
@@ -73,7 +74,7 @@ function ensureReplayUI() {
     bar.style.cssText = 'position:absolute;left:10px;right:10px;bottom:12px;z-index:12;display:none;flex-direction:column;gap:6px;background:rgba(12,19,26,0.92);border:2px solid #eab308;border-radius:10px;padding:8px 10px;box-shadow:0 6px 18px rgba(0,0,0,0.6);';
     bar.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:900;color:#fde047;">
-        <span id="replayTitle">🎬 RALENTI (0.5×)</span>
+        <span id="replayTitle">🎬 RALENTI (0.65×)</span>
         <span id="replayStatus" style="font-size:10px;color:#cbd5e1;"></span>
       </div>
       <div class="row" style="gap:6px;">
@@ -84,7 +85,7 @@ function ensureReplayUI() {
     `;
     wrap.appendChild(bar);
     bar.querySelector('#replayAgainBtn').onclick = () => {
-      replay.idx = 0;
+      replay.idx = 0; replay.endHold = 0;
     };
     bar.querySelector('#replayShareBtn').onclick = () => {
       startClipExport();
@@ -180,6 +181,16 @@ export function clearReplayBuffer() {
 
 export function recordReplayFrame(dt) {
   if (replay.active) return;
+  captureFrames(dt);
+}
+
+// Enregistre quelques images supplémentaires pendant la pause du but (ballon dans le filet)
+export function recordPostGoalFrame(dt) {
+  if (replay.active || !replay.pending || postGoalFrames <= 0) return;
+  captureFrames(dt);
+}
+
+function captureFrames(dt) {
   sampleAcc += dt;
   if (sampleAcc < SAMPLE_DT) return;
   sampleAcc -= SAMPLE_DT;
@@ -189,7 +200,7 @@ export function recordReplayFrame(dt) {
 
   if (postGoalFrames > 0) {
     postGoalFrames -= 1;
-    if (postGoalFrames === 0 && replay.pending) {
+    if (replay.pending) {
       replay.frames = buffer.slice();
     }
   }
@@ -200,7 +211,7 @@ export function onGoalScoredForReplay(scorerName, minute) {
   replay.scorer = scorerName || 'But';
   replay.minute = minute || 0;
   replay.pending = true;
-  postGoalFrames = 10;
+  postGoalFrames = 12;
   replay.frames = buffer.slice();
 }
 
@@ -209,6 +220,7 @@ export function startPendingReplay(onExit = null) {
   replay.pending = false;
   replay.active = true;
   replay.idx = 0;
+  replay.endHold = 0;
   replay.onExit = onExit;
   replay.savedLive = captureFrame();
 
@@ -254,6 +266,10 @@ export function stepReplay(dt) {
       replay.recorder.stop();
     }
     replay.idx = replay.frames.length - 1;
+    if (!replay.recording) {
+      replay.endHold += dt;
+      if (replay.endHold >= 0.6) { stopReplay(); return; }
+    }
   }
 
   const f = replay.frames[Math.floor(replay.idx)];

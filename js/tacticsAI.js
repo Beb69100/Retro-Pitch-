@@ -363,7 +363,7 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       const wHuggingLine = Boolean(closeToW && Math.abs(sameSideW.y) > 21.5);
 
       const push = (onBallSide ? 12.0 : 4.0) + offQ * 5.0 + lineShift * 1.1;
-      const fbx = clamp(Math.max(p.baseX + 10.0, carrier.x + (onBallSide ? 4.0 : -3.0) + push), -24.0, Math.min(offsideCap - 2.5, 40.0));
+      const fbx = clamp(Math.max(p.baseX + 10.0, carrier.x + (onBallSide ? 4.0 : -3.0) + push), -24.0, Math.min(offsideCap - 2.5, 33.0));
       preferForward = onBallSide;
       isOutlet = !onBallSide;
       candidates = (onBallSide && wHuggingLine && offQ > 0.05)
@@ -392,12 +392,12 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       carrierUnderPressure: false, offQ, halfL, halfW,
     }, mem);
 
-    const sprintBoost = (carrierSprinting || isCutbackZone) && ['ST', 'W', 'CAM', 'CM', 'CDM', 'FB'].includes(p.role) ? 0.22 : 0;
+    const sprintBoost = (carrierSprinting || isCutbackZone) && ['ST', 'W', 'CAM', 'CM', 'CDM', 'FB'].includes(p.role) ? 0.10 : 0;
     results.set(p.id, {
       x: chosen.x, y: chosen.y, role: p.role,
       state: chosen.isPocket ? 'RUN' : state,
       shouldPress: false,
-      speedMult: (state === 'RUN' ? 1.24 : 1.04) + sprintBoost,
+      speedMult: (state === 'RUN' ? 1.10 : 1.02) + sprintBoost,
       laneOpen: chosen.laneOpen,
     });
     allocated.push({ id: p.id, x: chosen.x, y: chosen.y });
@@ -409,7 +409,7 @@ function applyDefensiveTriad(results, players, opponents, ball, oppCarrier, stra
   const pressLevel = clamp(strat.press ?? 0.65, 0.25, 1.35);
   const lineShift = clamp(strat.lineShift || 0, -14.0, 22.0);
   const inBox = ball.x < -halfL + 17.5 && Math.abs(ball.y) < 18.5;
-  const defLineX = clamp(Math.min(ball.x * 0.38 - 31.0 + pressLevel * 5.0 + lineShift * 0.25, ball.x - 6.0), -halfL + 8.5, -10.0);
+  const defLineX = clamp(Math.min(ball.x * 0.38 - 31.0 + pressLevel * 5.0 + lineShift * 0.25, ball.x - (4.0 + 3.0 * Math.min(1.2, pressLevel))), -halfL + 8.5, -10.0);
 
   // Étagement réaliste : le CDM ferme la poche juste devant les DC (7.5m), les CM à 11.5m
   const cdmLineX = clamp(defLineX + 7.5, -halfL + 15.0, 6.0);
@@ -482,7 +482,7 @@ export function computeTactics(input) {
     ownerId: bIn.ownerId ?? null, ownerTeam: bIn.ownerTeam || null,
     mode: bIn.mode || 'NONE', isFlying: Boolean(bIn.isFlying), isLoose: Boolean(bIn.isLoose),
   };
-  const offsideCap = Math.min(halfL - 2.2, Math.max(0, mirrorX(input.offsideLineX ?? (halfL - 14), isAway), ball.x) - 1.2);
+  const offsideCap = Math.min(halfL - 2.2, Math.max(0, mirrorX(input.offsideLineX ?? (halfL - 14), isAway), ball.x) - 0.6);
   const myCarrier = (ball.ownerTeam === team && ball.ownerId != null) ? (activePlayers.find((p) => p.id === ball.ownerId) || null) : null;
   const oppCarrier = (ball.ownerTeam && ball.ownerTeam !== team && ball.ownerId != null) ? (activeOpps.find((o) => o.id === ball.ownerId) || null) : null;
 

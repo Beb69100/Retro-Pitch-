@@ -94,12 +94,12 @@ export function applyActiveTeamSize() {
   const hDrops = new Set(sz === 11 ? [] : ((FORMATION_DROPS[game.homeFormation] || FORMATION_DROPS['433'])[`h${sz}`] || []));
   const aDrops = new Set(sz === 11 ? [] : ((FORMATION_DROPS[game.awayFormation] || FORMATION_DROPS['442'])[`a${sz}`] || []));
 
-  game.home.forEach((p, i) => { p.hidden = i !== 0 && hDrops.has(i); });
-  game.away.forEach((p, i) => { p.hidden = i !== 0 && aDrops.has(i); });
+  game.home.forEach((p, i) => { p.hidden = Boolean(p.sentOff) || (i !== 0 && hDrops.has(i)); });
+  game.away.forEach((p, i) => { p.hidden = Boolean(p.sentOff) || (i !== 0 && aDrops.has(i)); });
 
   if (game.ball.ownerId) {
     const owner = game.home.find((p) => p.id === game.ball.ownerId);
-    if (owner) owner.hidden = false;
+    if (owner && !owner.sentOff) owner.hidden = false;
   }
 }
 
@@ -123,21 +123,33 @@ export function resolveMatchKits(homeId, awayId) {
   return { homeKit, awayKit: useAway ? at.awayKit : at.homeKit, awayUsesAlt: useAway };
 }
 
-export function rollPlayedMatchEvents() {
+export function rollPlayedMatchEvents(includeInjuries = true) {
   const injuries = [];
   const cards = [];
-  const outfield = game.home.filter((p) => p.role !== 'GK');
-  if (outfield.length > 0 && Math.random() < 0.08) {
-    const p = outfield[Math.floor(Math.random() * outfield.length)];
-    injuries.push({ playerId: p.id, name: p.name, weeks: 1 + Math.floor(Math.random() * 3) });
+  if (includeInjuries) {
+    const outfield = game.home.filter((p) => p.role !== 'GK');
+    if (outfield.length > 0 && Math.random() < 0.08) {
+      const p = outfield[Math.floor(Math.random() * outfield.length)];
+      injuries.push({ playerId: p.id, name: p.name, weeks: 1 + Math.floor(Math.random() * 3) });
+    }
   }
-  const cardRolls = Math.random() < 0.45 ? (Math.random() < 0.25 ? 2 : 1) : 0;
-  const used = new Set();
-  for (let i = 0; i < cardRolls && i < outfield.length; i++) {
-    const p = outfield[Math.floor(Math.random() * outfield.length)];
-    if (used.has(p.id)) continue;
-    used.add(p.id);
-    cards.push({ playerId: p.id, name: p.name, type: Math.random() < 0.06 ? 'R' : 'Y' });
+  const seen = new Set();
+  const homePool = [...(game.homeSquad?.pitch || []), ...(game.homeSquad?.bench || [])];
+  for (const p of homePool) {
+    if (!p || seen.has(`h:${p.id}`)) continue;
+    if (p.sentOff || p.yellowCard) {
+      seen.add(`h:${p.id}`);
+      cards.push({ playerId: p.id, name: p.name, type: p.sentOff ? 'R' : 'Y' });
+    }
+  }
+  const awayShort = getTeamMeta('away')?.short || 'ADV';
+  const awayPool = [...(game.awaySquad?.pitch || []), ...(game.awaySquad?.bench || [])];
+  for (const p of awayPool) {
+    if (!p || seen.has(`a:${p.id}`)) continue;
+    if (p.sentOff || p.yellowCard) {
+      seen.add(`a:${p.id}`);
+      cards.push({ playerId: p.id, name: `${p.name} (${awayShort})`, type: p.sentOff ? 'R' : 'Y' });
+    }
   }
   return { injuries, cards };
 }

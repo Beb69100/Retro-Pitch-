@@ -532,7 +532,7 @@ function queueFullTimeScreen(penResult = null) {
     score: { ...game.score },
     scorers: [...game.matchScorers],
     stats: { home: { ...game.matchStats.home }, away: { ...game.matchStats.away }, players: { ...game.matchStats.players } },
-    events: isCareer ? rollPlayedMatchEvents() : { injuries: [], cards: [] },
+    events: rollPlayedMatchEvents(isCareer),
     homeMeta: getTeamMeta('home'), awayMeta: getTeamMeta('away'),
     kits: resolveMatchKits(game.homeTeamId, game.awayTeamId),
     weather: game.weather, committed: false,
@@ -699,7 +699,7 @@ function syncSettingsUi() {
 function doMatchSubSwap(pitchIdx, benchIdx) {
   const pOut = game.homeSquad.pitch[pitchIdx];
   const pIn = game.homeSquad.bench[benchIdx];
-  if (!pOut || !pIn) return;
+  if (!pOut || !pIn || pOut.sentOff) return;
   pIn.x = pOut.x; pIn.y = pOut.y; pIn.role = pOut.role; pOut.role = 'SUB';
   pIn.hidden = pOut.hidden; pOut.hidden = false;
   game.homeSquad.pitch[pitchIdx] = pIn;
