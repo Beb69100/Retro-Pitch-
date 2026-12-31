@@ -54,20 +54,14 @@ export const TUTO_STEPS = [
   {
     id: 'SPRINT',
     title: 'Accélérer',
-    desc: 'Touche l\'écran deux fois rapidement et garde ton doigt appuyé au deuxième contact pour faire sprinter ton joueur.',
-    hud: '2 appuis rapides en gardant le doigt posé',
+    desc: 'Maintiens simplement ton doigt posé sur le terrain (sans glisser) pour faire sprinter ton joueur.',
+    hud: 'Maintiens ton doigt posé sur le terrain pour sprinter',
   },
   {
     id: 'DRIBBLE',
     title: 'Éliminer 2 défenseurs',
     desc: 'Deux défenseurs arrivent l\'un après l\'autre ! Fais glisser ton doigt à gauche ou à droite juste devant le premier, puis recommence devant le second.',
     hud: 'Glisse à gauche ou à droite devant le 1er défenseur (0/2)',
-  },
-  {
-    id: 'ONE_TWO',
-    title: 'Le une-deux',
-    desc: 'Garde un doigt posé n\'importe où sur l\'écran et touche ton coéquipier avec un autre doigt : ton joueur passe et file en appel. Remets-lui ensuite le ballon dans sa course !',
-    hud: '1 doigt maintenu + touche le coéquipier',
   },
   {
     id: 'SHOT',
@@ -319,7 +313,6 @@ export function buildSquadFromPreset(presetId, side) {
 export function buildCareerSquad(payload, side) {
   return {
     pitch: payload.pitch.map((p, i) => {
-      // Seul le poste 0 porte le rôle 'GK' sur le terrain (évite le bug du 2e gardien fantôme)
       const slotRole = i === 0 ? 'GK' : (p.role === 'GK' ? (ROLES[i] || 'MC') : p.role);
       const natRole = i === 0 ? 'GK' : (p.naturalRole === 'GK' ? (ROLES[i] || 'MC') : (p.naturalRole || slotRole));
       return {
