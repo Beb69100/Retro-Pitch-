@@ -76,15 +76,17 @@ export const game = {
     lobApex: 0, pendingOffside: false, trail: [],
     shotGoalLineY: 0, shotOverBar: false, shotPower: 0.6, gkChecked: false, wallChecked: false,
   },
-  gkDiveY: 0, homeGkDiveY: 0, netShake: 0, botNetShake: 0, camShake: 0, clockAnim: 0,
+  gkDiveY: 0, homeGkDiveY: 0, netShake: 0, botNetShake: 0, goalImpactY: 0, camShake: 0, clockAnim: 0,
   camX: 0, camY: 0, camScale: 5.5,
   particles: [],
+  impactRings: [],
   selectedMateId: null, preshotMateId: null, pendingStopReport: null, lastEmptyTapTime: 0,
   pendingPass: null, afterGoalTurn: 'HOME',
   pendingSetPiece: null, pendingLoss: null, inputLockTimer: 0,
   activePointers: new Map(),
   slingshot: null,
   shotPreview: null,
+  throughPreview: null,
   subPick: { pitchIdx: null, benchIdx: null },
 };
 
@@ -177,6 +179,11 @@ export function spawnParticles(x, y, count = 6, color = 'rgba(240,235,210,0.72)'
     const ang = Math.random() * Math.PI * 2, spd = 2 + Math.random() * 6.5;
     game.particles.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, life: 0.3 + Math.random() * 0.22, maxLife: 0.52, color });
   }
+}
+
+export function spawnImpactRing(x, y, color = 'rgba(253, 224, 71, 0.85)', maxR = 16, life = 0.34) {
+  game.impactRings.push({ x, y, color, maxR, life, maxLife: life });
+  if (game.impactRings.length > 18) game.impactRings.shift();
 }
 
 export function syncHudControls() {

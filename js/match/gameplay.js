@@ -22,6 +22,7 @@ import {
   getTeamMeta,
   bumpPlayerStat,
   spawnParticles,
+  spawnImpactRing,
   syncHudControls,
   updateCamera,
   toScreen,
@@ -256,8 +257,12 @@ function applyKickOffPlacement() {
     p.hidden = Boolean(p.sentOff); p.x = awaySlots[i][0]; p.y = awaySlots[i][1]; p.vx = 0; p.vy = 0; p.speed = 0;
     p.tackleTimer = 0; p.fallTimer = 0; p.diveTimer = 0; p.diveDelay = 0; p.rushing = false;
   });
+  const koCarrier = (!game.home[9]?.sentOff ? game.home[9] : game.home.find((p, i) => i > 0 && !p.sentOff)) || game.home[9];
+  game.home.forEach((p) => { p.facing = 0; });
+  game.away.forEach((p) => { p.facing = Math.PI; });
+  koCarrier.x = -1.4; koCarrier.y = 0;
   game.ball.x = -1.4; game.ball.y = 0; game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.trail = [];
-  game.ball.ownerId = game.home[9].id; game.ball.ownerTeam = 'home';
+  game.ball.ownerId = koCarrier.id; game.ball.ownerTeam = 'home';
   game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE';
   game.ball.passerId = null; game.ball.targetPlayerId = null; game.ball.isOneTwoPass = false; game.ball.isCornerCross = false;
   game.preshotMateId = null;
@@ -266,6 +271,8 @@ function applyKickOffPlacement() {
   game.away.forEach((p) => { if (p.sentOff) p.hidden = true; });
   game.pendingStopReport = null; game.slingshot = null; game.shotPreview = null; game.simPlan = null;
   game.kickOffWaiting = true; game.waveWaiting = false; game.setPieceType = 'KICKOFF'; game.state = 'SET_PIECE';
+  separateInitialPlayers({ minDist: 3.9, carrierMargin: 4.5, isKickOff: true });
+  updateCamera(0, true);
   hooks.onCornerReady(false);
   syncHudControls();
 }
@@ -430,8 +437,15 @@ export function startCorner(side = 1) {
   game.ball.ownerId = taker.id; game.ball.ownerTeam = 'home';
   game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE'; game.ball.isCornerCross = false;
   applyActiveTeamSize();
-  game.home.forEach((p) => { if (p.sentOff) p.hidden = true; });
-  game.away.forEach((p) => { if (p.sentOff) p.hidden = true; });
+  game.home.forEach((p) => {
+    if (p.sentOff) p.hidden = true;
+    p.facing = p.id === taker.id ? Math.atan2(-cornerY, -6) : 0;
+  });
+  game.away.forEach((p) => {
+    if (p.sentOff) p.hidden = true;
+    p.facing = Math.PI;
+  });
+  separateInitialPlayers({ minDist: 3.6, carrierMargin: 5.0 });
   updateCamera(0, true);
   syncHudControls();
   showBanner('CORNER !', `${taker.name} au corner · Touche un coéquipier pour centrer`, 'setpiece', 1400);
@@ -526,8 +540,10 @@ function startPenalty(fouledPlayer, silent = false) {
   game.ball.x = penX; game.ball.y = 0; game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.trail = [];
   game.ball.ownerId = taker.id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE'; game.ball.isCornerCross = false;
   applyActiveTeamSize();
-  game.home.forEach((p) => { if (p.sentOff) p.hidden = true; });
-  game.away.forEach((p) => { if (p.sentOff) p.hidden = true; });
+  game.home.forEach((p) => { if (p.sentOff) p.hidden = true; p.facing = 0; });
+  game.away.forEach((p) => { if (p.sentOff) p.hidden = true; p.facing = Math.PI; });
+  separateInitialPlayers({ minDist: 3.8, carrierMargin: 5.0 });
+  updateCamera(0, true);
   syncHudControls();
   showBanner('PÉNALTY !', `${taker.name} s'élance · Glisse vers un coin du but`, 'setpiece', 1800);
 }
@@ -537,7 +553,7 @@ function startFreeKick(fx, fy, fouledPlayer, silent = false) {
   if (!game.tuto.active) game.matchStats.home.setPieces += 1;
   game.lastSetPieceWave = game.wave;
   game.setPieceType = 'FREE_KICK'; game.kickOffWaiting = true; game.waveWaiting = false; game.state = 'SET_PIECE'; game.waveTime = 0;
-  game.slingshot = null; game.shotPreview = null; game.activePointers.clear(); game.preshotMateId = null;
+  game.slingshot = null; game.shotPreview = null; game.throughPreview = null; game.activePointers.clear(); game.preshotMateId = null;
   game.inputLockTimer = Math.max(game.inputLockTimer, 0.55);
   document.getElementById('simCard').classList.remove('show', 'offside', 'safe');
   document.getElementById('tickerCard').classList.remove('show', 'offside', 'safe');
@@ -581,8 +597,16 @@ function startFreeKick(fx, fy, fouledPlayer, silent = false) {
   game.ball.x = kickX; game.ball.y = kickY; game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.trail = [];
   game.ball.ownerId = taker.id; game.ball.ownerTeam = 'home'; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE'; game.ball.isCornerCross = false;
   applyActiveTeamSize();
-  game.home.forEach((p) => { if (p.sentOff) p.hidden = true; });
-  game.away.forEach((p) => { if (p.sentOff) p.hidden = true; });
+  game.home.forEach((p) => {
+    if (p.sentOff) p.hidden = true;
+    p.facing = p.id === taker.id ? Math.atan2(toGoalY, toGoalX) : 0;
+  });
+  game.away.forEach((p) => {
+    if (p.sentOff) p.hidden = true;
+    p.facing = Math.PI;
+  });
+  separateInitialPlayers({ minDist: 3.8, carrierMargin: 5.5, preserveWall: true });
+  updateCamera(0, true);
   syncHudControls();
   showBanner('COUP FRANC !', `${taker.name} au ballon · Tire au-dessus du mur ou centre`, 'setpiece', 1800);
 }
@@ -597,7 +621,7 @@ export function startWave(isKickOff = false) {
   game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0; game.ball.looseTimer = 0;
   game.ball.trail = []; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE';
   game.ball.passerId = null; game.ball.targetPlayerId = null; game.ball.isOneTwoPass = false; game.ball.isCornerCross = false;
-  game.pendingStopReport = null; game.pendingPass = null; game.slingshot = null; game.shotPreview = null; game.simPlan = null;
+  game.pendingStopReport = null; game.pendingPass = null; game.slingshot = null; game.shotPreview = null; game.throughPreview = null; game.simPlan = null;
   document.getElementById('simCard').classList.remove('show', 'offside', 'safe');
   document.getElementById('tickerCard').classList.remove('show', 'offside', 'safe');
   if (isKickOff) { applyKickOffPlacement(); return; }
@@ -623,7 +647,7 @@ export function startWave(isKickOff = false) {
     p.hidden = Boolean(p.sentOff);
     p.x = i === 0 ? -49 : clamp(bx + shiftX, -44, 38);
     p.y = i === 0 ? 0 : by;
-    p.vx = 0; p.vy = 0; p.speed = 0;
+    p.vx = 0; p.vy = 0; p.speed = 0; p.facing = 0;
     p.graceTimer = 1.1; p.contactTimer = 0; p.boxTimer = 0; p.tackleTimer = 0; p.fallTimer = 0;
     p.diveTimer = 0; p.callRunTimer = 0; p.stopped = false; p.autoRun = false; p.oneTwoTarget = false;
   });
@@ -631,7 +655,7 @@ export function startWave(isKickOff = false) {
     const [ax, ay] = getFormationPoint(game.awayFormation, i, true);
     p.hidden = Boolean(p.sentOff);
     p.x = i === 0 ? HALF_L - 1.6 : clamp(-ax + stratShiftAway + (shiftX < 0 ? -3 : 0), -26, 46);
-    p.y = i === 0 ? 0 : ay; p.vx = 0; p.vy = 0; p.speed = 0;
+    p.y = i === 0 ? 0 : ay; p.vx = 0; p.vy = 0; p.speed = 0; p.facing = Math.PI;
     p.tackleTimer = 0; p.fallTimer = 0; p.diveTimer = 0; p.diveDelay = 0; p.rushing = false;
   });
   game.ball.ownerId = null;
@@ -644,6 +668,8 @@ export function startWave(isKickOff = false) {
   carrier.x = s.x; carrier.y = s.y;
   if (carrier.role === 'GK') carrier.stopped = true;
   game.ball.x = s.x + 1.2; game.ball.y = s.y; game.ball.ownerId = carrier.id; game.ball.ownerTeam = 'home'; game.state = 'WAVE_ATTACK';
+  separateInitialPlayers({ minDist: 3.9, carrierMargin: 4.6 });
+  updateCamera(0, true);
   syncHudControls();
 
   if (game.tutoMatch.active && game.tutoMatch.seenDefenseTip && !game.tutoMatch.seenBackTip) {
@@ -822,23 +848,56 @@ function simDefense(reason = '') {
 /* =========================================================================
    ACTIONS DU JOUEUR
    ========================================================================= */
-export function doDirectPass(mate, isLob = false) {
+export function doDirectPass(mate, isLob = false, manualLead = null) {
   const owner = game.home.find((p) => !p.hidden && p.id === game.ball.ownerId);
   if (!owner || !mate || mate.hidden || mate.id === owner.id || game.ball.ownerTeam !== 'home') return;
 
   const isCorner = game.state === 'SET_PIECE' && game.setPieceType === 'CORNER';
   const effLob = isCorner ? true : isLob;
+  const offsideX = computeOffsideLineX();
 
-  const isRunPass = mate.callRunTimer > 0 || mate.oneTwoTarget;
-  const isBoxCross = !isCorner && !game.tuto.active && owner.x > HALF_L - 21 && Math.abs(owner.y - mate.y) > 7 && mate.x > HALF_L - 28 && mate.x < HALF_L - 5;
+  let leadX = 0;
+  let leadY = 0;
+  let isThroughPass = false;
 
-  let leadX = isCorner ? 0 : (isRunPass ? (effLob ? 12.5 : 9.0) : clamp((mate.vx || 0) * 0.16, -2.5, 3.0));
-  let leadY = isCorner ? 0 : (isRunPass ? 0 : clamp((mate.vy || 0) * 0.14, -2.0, 2.0));
-  if (isBoxCross) {
-    const targetBoxX = Math.max(mate.x + 5.5, Math.min(owner.x + 1.5, HALF_L - 7.5));
-    leadX = clamp(targetBoxX - mate.x, 3.0, 10.0);
-    leadY = clamp(-Math.sign(mate.y || 1) * 1.5, -2.0, 2.0);
+  if (!isCorner) {
+    if (manualLead && typeof manualLead.dxWorld === 'number') {
+      // Passe en profondeur volontaire (glissement depuis le coéquipier vers l'espace)
+      leadX = clamp(manualLead.dxWorld, -4.0, Math.min(13.5, HALF_L - 3.6 - mate.x));
+      leadY = clamp(manualLead.dyWorld || 0, -10.5, 10.5);
+      isThroughPass = Math.hypot(leadX, leadY) >= 2.2;
+      if (leadX > 2.2) mate.callRunTimer = Math.max(mate.callRunTimer || 0, 1.45);
+    } else {
+      // Tap simple : passe dans les pieds par défaut ; profondeur auto uniquement en vrai boulevard ouvert
+      let openBoulevard = false;
+      if (!game.tuto.active && !effLob && (mate.callRunTimer > 0 || mate.oneTwoTarget) && mate.x > owner.x - 4 && mate.x < offsideX - 2.4) {
+        const candX = clamp(mate.x + 4.8, -HALF_L + 3, Math.min(HALF_L - 6.0, offsideX - 1.3));
+        const candY = clamp(mate.y, -HALF_W + 2.5, HALF_W - 2.5);
+        if (candX - mate.x >= 3.0) {
+          const blocked = game.away.some((o) => {
+            if (o.hidden || o.fallTimer > 0) return false;
+            const nearDest = distPt(o.x, o.y, candX, candY) < (o.role === 'GK' ? 7.5 : 6.6);
+            const inLane = o.role !== 'GK' && distPointToSegment(o.x, o.y, game.ball.x, game.ball.y, candX, candY) < 2.8;
+            return nearDest || inLane;
+          });
+          if (!blocked) {
+            openBoulevard = true;
+            leadX = candX - mate.x;
+            leadY = 0;
+            isThroughPass = true;
+          }
+        }
+      }
+      if (!openBoulevard) {
+        // Passe propre dans les pieds (légère compensation de foulée ≤ 1.0 m sans pousser hors-jeu)
+        const rawVxLead = clamp((mate.vx || 0) * 0.10, -0.9, 1.0);
+        const maxSafeLead = mate.x <= offsideX ? Math.max(0, offsideX - OFFSIDE_MARGIN - mate.x) : 1.0;
+        leadX = Math.min(rawVxLead, maxSafeLead);
+        leadY = clamp((mate.vy || 0) * 0.10, -0.9, 0.9);
+      }
+    }
   }
+
   const finalX = clamp(mate.x + leadX, -HALF_L + 2.5, HALF_L - 3.2);
   const finalY = clamp(mate.y + leadY, -HALF_W + 2.0, HALF_W - 2.0);
 
@@ -852,13 +911,12 @@ export function doDirectPass(mate, isLob = false) {
   if (effLob) sfx.lob(); else sfx.pass();
   spawnParticles(owner.x, owner.y, 5);
   owner.kickTimer = 0.28; owner.facing = Math.atan2(dy, dx); owner.stopped = false;
-  game.kickOffWaiting = false; game.waveWaiting = false; game.pendingPass = null;
+  game.kickOffWaiting = false; game.waveWaiting = false; game.pendingPass = null; game.throughPreview = null;
   if (!game.tuto.active) { game.state = 'WAVE_ATTACK'; game.setPieceType = 'KICKOFF'; hooks.onCornerReady(false); }
 
-  const offsideX = computeOffsideLineX();
   const strictOffside = !game.tuto.active && !isCorner && mate.x > offsideX + OFFSIDE_TOLERANCE && mate.x > game.ball.x + 1.5;
   // Appel mal synchronisé : une passe en profondeur vers un joueur collé à la ligne a 12 % de risque de hors-jeu
-  const mistimedRun = !game.tuto.active && !isCorner && isRunPass && finalX > offsideX && mate.x > offsideX - 0.9 && mate.x > game.ball.x + 1.5 && Math.random() < 0.12;
+  const mistimedRun = !game.tuto.active && !isCorner && isThroughPass && finalX > offsideX && mate.x > offsideX - 0.9 && mate.x > game.ball.x + 1.5 && Math.random() < 0.12;
   const isOffside = strictOffside || mistimedRun;
 
   // Passe et va automatique selon la note d'Offensif
@@ -881,7 +939,7 @@ export function doDirectPass(mate, isLob = false) {
     }
   }
 
-  const mode = effLob ? 'LOB' : ((isRunPass || isBoxCross) ? 'THROUGH' : 'PASS');
+  const mode = effLob ? 'LOB' : (isThroughPass ? 'THROUGH' : 'PASS');
   game.ball.passerId = owner.id;
   game.ball.ownerId = null; game.ball.ownerTeam = null;
   game.ball.targetPlayerId = mate.id;
@@ -905,13 +963,10 @@ export function doDirectPass(mate, isLob = false) {
   }
 }
 
-function computeShotAimY(owner, dx, dy) {
-  const p0 = toScreen(owner.x, owner.y);
-  const goalSy = toScreen(HALF_L, 0).sy;
-  const deltaSy = Math.max(10, p0.sy - goalSy);
-  const tRay = deltaSy / Math.max(1, -dy);
-  const hitSx = p0.sx + dx * tRay;
-  return toCanon(hitSx, goalSy).y;
+export function computeShotAimY(owner, dx, dy) {
+  const distX = Math.max(1.2, HALF_L - owner.x);
+  const rawY = owner.y + (dx / Math.max(2, -dy)) * distX;
+  return clamp(rawY, -GOAL_HALF_W - 3.2, GOAL_HALF_W + 3.2);
 }
 
 export function doShotFromSwipe(dx, dy, len) {
@@ -935,6 +990,7 @@ export function doShotFromSwipe(dx, dy, len) {
 
   const pwr = clamp((len - 18) / 145, 0.2, 1.0);
   if (pwr > 0.72) game.camShake = 0.22;
+  spawnImpactRing(owner.x, owner.y, pwr > 0.78 ? 'rgba(248, 113, 113, 0.85)' : 'rgba(253, 224, 71, 0.82)', 13 + pwr * 10, 0.32);
   const aimY = computeShotAimY(owner, dx, dy);
 
   const ownerOff = owner.stats?.offense ?? owner.stats?.shooting ?? 78;
@@ -1046,7 +1102,9 @@ export function doDribble(dirY) {
   owner.dribbleTimer = 0.24;
   owner.dribbleVx = (cuttingInside ? 0.8 : 9.2) * burstScale;
   owner.dribbleVy = dirY * (cuttingInside ? 16.0 : 14.0) * burstScale;
+  owner.facing = Math.atan2(owner.dribbleVy, owner.dribbleVx);
   owner.kickTimer = 0.2; owner.contactTimer = 0; owner.stopped = false;
+  spawnImpactRing(startX, startY, 'rgba(134, 239, 172, 0.75)', 12, 0.26);
 
   const nearOpps = game.away.filter((o) => {
     if (o.hidden || o.role === 'GK' || o.fallTimer > 0) return false;
@@ -1226,6 +1284,9 @@ function finishCatch(receiver) {
 
   sfx.control();
   spawnParticles(receiver.x, receiver.y, completedMode === 'LOB' ? 7 : 3, 'rgba(235,240,215,0.7)');
+  if (completedMode === 'LOB') {
+    spawnImpactRing(receiver.x, receiver.y, 'rgba(125, 211, 252, 0.82)', 15, 0.34);
+  }
 
   if (!game.tuto.active && game.preshotMateId && game.preshotMateId !== receiver.id) {
     const target = game.home.find((p) => !p.hidden && p.id === game.preshotMateId);
@@ -1251,6 +1312,8 @@ function finishCatch(receiver) {
 function triggerGoal() {
   sfx.goal();
   game.camShake = 0.35;
+  game.goalImpactY = clamp(game.ball.shotGoalLineY ?? game.ball.y ?? 0, -GOAL_HALF_W + 0.3, GOAL_HALF_W - 0.3);
+  spawnImpactRing(HALF_L, game.goalImpactY, 'rgba(250, 204, 21, 0.9)', 20, 0.42);
   game.netShake = 1.0; game.ball.ownerId = null; game.ball.z = 0; game.ball.vx = 0; game.ball.vy = 0;
   game.ball.trail = []; game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE'; game.ball.isCornerCross = false;
   game.preshotMateId = null;
@@ -1286,6 +1349,7 @@ function triggerGoal() {
 function triggerConcededGoal(scorer) {
   sfx.concede();
   game.camShake = 0.35;
+  game.goalImpactY = clamp(game.simPlan?.goalY ?? game.ball.y ?? 0, -GOAL_HALF_W + 0.3, GOAL_HALF_W - 0.3);
   game.score.away += 1;
   bumpPlayerStat(scorer, 'away', 'goals');
   if (game.simPlan && game.simPlan.pattern !== 'LONG_SHOT') {
@@ -1308,13 +1372,20 @@ function triggerConcededGoal(scorer) {
 function resolvePlayerCollisions() {
   const all = [...game.home, ...game.away].filter((p) => !p.hidden && p.fallTimer <= 0);
   const ownerId = game.ball.ownerTeam === 'home' ? game.ball.ownerId : null;
-  const minDist = getPlayerRadius() * 2;
+  const minDist = Math.max(3.5, getPlayerRadius() * 2);
   for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
     const a = all[i], b = all[j];
     if ((a.rushing && b.id === ownerId) || (b.rushing && a.id === ownerId)) continue;
-    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
-    if (d > 0.0001 && d < minDist) {
-      const ov = minDist - d, nx = dx / d, ny = dy / d;
+    let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    if (d < minDist) {
+      let nx, ny;
+      if (d < 0.001) {
+        const ang = ((i * 7 + j * 13) % 12) * (Math.PI / 6);
+        nx = Math.cos(ang); ny = Math.sin(ang); d = 0;
+      } else {
+        nx = dx / d; ny = dy / d;
+      }
+      const ov = minDist - d;
       const aAnchor = a.id === ownerId && a.stopped;
       const bAnchor = b.id === ownerId && b.stopped;
       const aShare = aAnchor && !bAnchor ? 0.0 : (!aAnchor && bAnchor ? 1.0 : 0.5);
@@ -1328,6 +1399,57 @@ function resolvePlayerCollisions() {
       if (aVn > 0 && aShare > 0) { a.vx -= aVn * nx; a.vy -= aVn * ny; }
       const bVn = b.vx * nx + b.vy * ny;
       if (bVn < 0 && bShare > 0) { b.vx -= bVn * nx; b.vy -= bVn * ny; }
+    }
+  }
+}
+
+function separateInitialPlayers({ minDist = 3.9, carrierMargin = 4.6, preserveWall = false, isKickOff = false } = {}) {
+  const ownerId = game.ball.ownerTeam === 'home' ? game.ball.ownerId : null;
+  const homeSet = new Set(game.home.map((p) => p.id));
+  const wallIds = preserveWall ? new Set([2, 3, 5].map((wi) => game.away[wi]?.id).filter(Boolean)) : null;
+
+  for (let pass = 0; pass < 6; pass++) {
+    const all = [...game.home, ...game.away].filter((p) => !p.hidden && p.fallTimer <= 0);
+    const offsideCap = game.state === 'WAVE_ATTACK' ? computeOffsideLineX() - OFFSIDE_MARGIN : HALF_L - 1.5;
+
+    for (let i = 0; i < all.length; i++) {
+      for (let j = i + 1; j < all.length; j++) {
+        const a = all[i], b = all[j];
+        if (wallIds && wallIds.has(a.id) && wallIds.has(b.id)) continue;
+        const aHome = homeSet.has(a.id), bHome = homeSet.has(b.id);
+        const carrierVsOpp = (a.id === ownerId && !bHome) || (b.id === ownerId && !aHome);
+        const reqDist = carrierVsOpp ? Math.max(minDist, carrierMargin) : minDist;
+
+        const dx = b.x - a.x, dy = b.y - a.y;
+        let d = Math.hypot(dx, dy);
+        if (d >= reqDist) continue;
+
+        let nx, ny;
+        if (d < 0.001) {
+          const ang = ((i * 5 + j * 11 + pass * 3) % 12) * (Math.PI / 6);
+          nx = Math.cos(ang); ny = Math.sin(ang); d = 0;
+        } else {
+          nx = dx / d; ny = dy / d;
+        }
+        const ov = reqDist - d;
+        const aFixed = a.id === ownerId || a.role === 'GK' || (wallIds && wallIds.has(a.id));
+        const bFixed = b.id === ownerId || b.role === 'GK' || (wallIds && wallIds.has(b.id));
+        const aShare = aFixed && !bFixed ? 0.0 : (!aFixed && bFixed ? 1.0 : 0.5);
+        const bShare = 1.0 - aShare;
+
+        if (aShare > 0) {
+          const maxAx = aHome && a.id !== ownerId ? (isKickOff ? 0 : Math.min(HALF_L - 1.5, offsideCap)) : HALF_L - 1.5;
+          const minAx = !aHome && isKickOff ? 1.5 : -HALF_L + 1.5;
+          a.x = clamp(a.x - nx * ov * aShare, minAx, maxAx);
+          a.y = clamp(a.y - ny * ov * aShare, -HALF_W + 1.6, HALF_W - 1.6);
+        }
+        if (bShare > 0) {
+          const maxBx = bHome && b.id !== ownerId ? (isKickOff ? 0 : Math.min(HALF_L - 1.5, offsideCap)) : HALF_L - 1.5;
+          const minBx = !bHome && isKickOff ? 1.5 : -HALF_L + 1.5;
+          b.x = clamp(b.x + nx * ov * bShare, minBx, maxBx);
+          b.y = clamp(b.y + ny * ov * bShare, -HALF_W + 1.6, HALF_W - 1.6);
+        }
+      }
     }
   }
 }
@@ -1728,12 +1850,16 @@ function stepSimDefenseAnimation(dt) {
 
 export function step(dt) {
   game.clockAnim += dt;
-  game.netShake = Math.max(0, game.netShake - dt * 2.5);
-  game.botNetShake = Math.max(0, game.botNetShake - dt * 2.5);
+  game.netShake = Math.max(0, game.netShake - dt * 1.9);
+  game.botNetShake = Math.max(0, game.botNetShake - dt * 1.9);
   game.camShake = Math.max(0, game.camShake - dt * 1.8);
   game.particles = game.particles.filter((pt) => {
     pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= dt;
     return pt.life > 0;
+  });
+  game.impactRings = game.impactRings.filter((rg) => {
+    rg.life -= dt;
+    return rg.life > 0;
   });
 
   if (['HOME', 'PRE_MATCH', 'HALF_TIME', 'FULL_TIME'].includes(game.state)) {

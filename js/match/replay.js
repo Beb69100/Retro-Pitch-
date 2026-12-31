@@ -28,6 +28,8 @@ function snapshotPlayers(arr) {
     x: p.x, y: p.y, facing: p.facing, stride: p.stride,
     kickTimer: p.kickTimer, fallTimer: p.fallTimer,
     tackleTimer: p.tackleTimer, diveTimer: p.diveTimer,
+    dribbleTimer: p.dribbleTimer || 0, dribbleVy: p.dribbleVy || 0,
+    callRunTimer: p.callRunTimer || 0, yellowCard: Boolean(p.yellowCard),
     hidden: p.hidden,
   }));
 }
@@ -43,11 +45,13 @@ function captureFrame() {
     ball: {
       x: game.ball.x, y: game.ball.y, z: game.ball.z,
       spin: game.ball.spin, mode: game.ball.mode,
-      trail: game.ball.trail.slice(-14).map((t) => ({ ...t })),
+      shotPower: game.ball.shotPower || 0.6,
+      trail: game.ball.trail.slice(-16).map((t) => ({ ...t })),
     },
     home: snapshotPlayers(game.home),
     away: snapshotPlayers(game.away),
     netShake: game.netShake,
+    goalImpactY: game.goalImpactY || 0,
   };
 }
 
@@ -58,8 +62,10 @@ function applyFrame(f) {
   game.ball.z = f.ball.z;
   game.ball.spin = f.ball.spin;
   game.ball.mode = f.ball.mode;
+  game.ball.shotPower = f.ball.shotPower ?? 0.6;
   game.ball.trail = f.ball.trail.map((t) => ({ ...t }));
   game.netShake = f.netShake;
+  game.goalImpactY = f.goalImpactY ?? 0;
   applyPlayers(game.home, f.home);
   applyPlayers(game.away, f.away);
 }
