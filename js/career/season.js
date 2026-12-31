@@ -4,6 +4,7 @@ import {
   rollWeather,
   sortTable,
   computeTeamOvr,
+  calcPlayerOvr,
   calcPlayerValue,
   calcPlayerWage,
   generatePlayerStats,
@@ -124,7 +125,7 @@ function makeYouthPlayer(countryId, baseOvr, forcedPos = null, clubStyle = null)
     st,
     stMax,
     attrV: 2,
-    econV: 3,
+    econV: 4,
     val,
     sal: calcPlayerWage(ovr),
     con: 3,
@@ -398,24 +399,47 @@ export function prepareOffseason(career) {
       if (!p.onLoanFrom && typeof p.con === 'number' && p.con > 0) p.con -= 1;
 
       const oldOvr = p.ovr;
+      let targetOvr = p.ovr;
       if (p.age <= 22 && p.ovr < (p.pot || p.ovr)) {
-        const gain = Math.random() < 0.35 ? 2 : 1;
-        p.ovr = Math.min(p.pot || 90, p.ovr + gain);
-      } else if (p.age <= 26 && p.ovr < (p.pot || p.ovr) && Math.random() < 0.55) {
-        p.ovr += 1;
-      } else if (p.age >= 31 && Math.random() < 0.55) {
-        p.ovr = Math.max(48, p.ovr - 1);
+        const gain = Math.random() < 0.20 ? 2 : 1;
+        targetOvr = Math.min(p.pot || 90, p.ovr + gain);
+      } else if (p.age <= 26 && p.ovr < (p.pot || p.ovr) && Math.random() < 0.35) {
+        targetOvr = p.ovr + 1;
+      } else if (p.age >= 32) {
+        const r = Math.random();
+        const loss = r < 0.15 ? 2 : (r < 0.85 ? 1 : 0);
+        targetOvr = Math.max(48, p.ovr - loss);
+      } else if (p.age >= 29 && Math.random() < 0.40) {
+        targetOvr = Math.max(48, p.ovr - 1);
       }
-      if (p.ovr !== oldOvr && Array.isArray(p.st)) {
-        const d = p.ovr - oldOvr;
-        if (p.pos === 'GK') p.st[4] = clamp(p.st[4] + d, 42, 98);
-        else for (let k = 0; k < 4; k++) p.st[k] = clamp(p.st[k] + d, 24, 98);
-        if (isUser && d > 0 && progressedNames.length < 5) progressedNames.push(`${p.n} (+${d} → ${p.ovr})`);
+      if (targetOvr !== oldOvr && Array.isArray(p.st)) {
+        const d = targetOvr - oldOvr;
+        if (d > 0) {
+          if (p.pos === 'GK') {
+            const cap4 = p.stMax?.[4] ?? 98;
+            p.st[4] = clamp(p.st[4] + d, 42, cap4);
+          } else {
+            for (let k = 0; k < 4; k++) {
+              const capK = p.stMax?.[k] ?? 98;
+              p.st[k] = clamp(p.st[k] + d, 24, capK);
+            }
+          }
+          p.ovr = clamp(Math.max(oldOvr, calcPlayerOvr(p.pos, p.st)), oldOvr, Math.min(p.pot || 98, targetOvr));
+        } else {
+          if (p.pos === 'GK') p.st[4] = clamp(p.st[4] + d, 42, 98);
+          else for (let k = 0; k < 4; k++) p.st[k] = clamp(p.st[k] + d, 24, 98);
+          p.ovr = targetOvr;
+        }
+        if (isUser && p.ovr > oldOvr && progressedNames.length < 5) {
+          progressedNames.push(`${p.n} (+${p.ovr - oldOvr} → ${p.ovr})`);
+        }
+      } else {
+        p.ovr = targetOvr;
       }
 
       p.val = calcPlayerValue(p.ovr, p.age, p.pot || p.ovr);
       p.sal = calcPlayerWage(p.ovr);
-      p.econV = 3;
+      p.econV = 4;
 
       if (p.age >= (p.ret || 36) && nextRoster.length + 1 >= 14) {
         if (isUser) retiredNames.push(p.n);

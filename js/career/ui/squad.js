@@ -29,12 +29,12 @@ import { esc, fmtMoney, posGroup, ovrClass, statTone } from './helpers.js';
 import { getTraitMeta } from '../traits.js';
 
 const TRAIN_CARDS = [
-  { key: 'BALANCED', icon: '⚖️', label: 'Équilibré', desc: 'Tous les attributs · +6% forme' },
-  { key: 'ATTACK', icon: '⚽', label: 'Offensif', desc: 'Tirs, passes, appels · +6% forme' },
-  { key: 'DEFENSE', icon: '🛡️', label: 'Défensif', desc: 'Placement, marquage · +6% forme' },
-  { key: 'FITNESS', icon: '⚡', label: 'Physique', desc: 'Vitesse & Force · -4% forme' },
-  { key: 'TACTICAL', icon: '📋', label: 'Tactique', desc: 'Accélère le rodage tactique' },
-  { key: 'REST', icon: '🔋', label: 'Repos', desc: '+16% forme · +2% moral' },
+  { key: 'BALANCED', icon: '⚖️', label: 'Équilibré', desc: 'Tous les attributs · +8% forme' },
+  { key: 'ATTACK', icon: '⚽', label: 'Offensif', desc: 'Tirs, passes, appels · +8% forme' },
+  { key: 'DEFENSE', icon: '🛡️', label: 'Défensif', desc: 'Placement, marquage · +8% forme' },
+  { key: 'FITNESS', icon: '⚡', label: 'Physique', desc: 'Vitesse & Force · +3% forme' },
+  { key: 'TACTICAL', icon: '📋', label: 'Tactique', desc: 'Accélère le rodage · +8% forme' },
+  { key: 'REST', icon: '🔋', label: 'Repos', desc: '+18% forme · +2% moral' },
 ];
 
 export const PITCH_LAYOUTS = {

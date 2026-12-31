@@ -359,35 +359,40 @@ function applyWeeklyTraining(career) {
   club.roster.forEach((p, idx) => {
     ensurePlayerFields(p);
     if (p.inj > 0) return;
-    const fitDelta = (plan === 'REST' ? 16 : (plan === 'FITNESS' ? -4 : 6)) + staffFx.extraFitRecovery;
+    const fitDelta = (plan === 'REST' ? 18 : (plan === 'FITNESS' ? 3 : 8)) + staffFx.extraFitRecovery;
     p.fit = clamp(p.fit + fitDelta, 45, 100);
     if (plan === 'REST') p.mor = clamp(p.mor + 2, 20, 100);
 
     const isFocus = p.id === career.focusPlayerId;
     const morMult = p.mor >= 80 ? 1.15 : (p.mor <= 45 ? 0.8 : 1.0);
-    const baseChance = (p.age <= 23 ? 0.22 : p.age <= 27 ? 0.10 : 0.03) * infraBonus * morMult * (isFocus ? 2.2 : 1);
-    if (p.ovr < p.pot && Math.random() < baseChance) {
+
+    // Déblocage / passage Argent → Or indépendant du plafond OVR (un joueur à son pic peut maîtriser son trait)
+    const traitGate = clamp(0.16 * infraBonus, 0.08, 0.30);
+    if (Math.random() < traitGate) {
       const traitNote = maybeUnlockOrUpgradeTrait(p, { isFocus, trainPlan: plan, morale: p.mor ?? 75 });
       if (traitNote && (idx < 16 || isFocus)) notes.push(traitNote);
-      let statIdx = 2;
-      if (p.pos === 'GK') statIdx = 4;
-      else if (plan === 'FITNESS') statIdx = Math.random() < 0.6 ? 0 : 1;
-      else if (plan === 'ATTACK') statIdx = 2;
-      else if (plan === 'DEFENSE') statIdx = 3;
-      else if (plan === 'TACTICAL') statIdx = ['DC', 'DG', 'DD', 'MDC'].includes(p.pos) ? 3 : 2;
-      else statIdx = Math.floor(Math.random() * 4);
+    }
 
-      const coachBonus = 1 + getCoachProgBonus(club, statIdx);
-      const cap = p.stMax?.[statIdx] ?? 98;
-      if (p.st[statIdx] < cap && Math.random() < Math.min(1, coachBonus)) {
-        p.st[statIdx] += 1;
-        const avg = calcPlayerOvr(p.pos, p.st);
-        if (avg > p.ovr && p.ovr < p.pot) {
-          p.ovr += 1;
-          p.val = calcPlayerValue(p.ovr, p.age, p.pot);
-          p.sal = calcPlayerWage(p.ovr);
-          if (idx < 16 || isFocus) notes.push(`${p.n} progresse (OVR ${p.ovr})`);
-        }
+    let statIdx = 2;
+    if (p.pos === 'GK') statIdx = 4;
+    else if (plan === 'FITNESS') statIdx = Math.random() < 0.6 ? 0 : 1;
+    else if (plan === 'ATTACK') statIdx = 2;
+    else if (plan === 'DEFENSE') statIdx = 3;
+    else if (plan === 'TACTICAL') statIdx = ['DC', 'DG', 'DD', 'MDC'].includes(p.pos) ? 3 : 2;
+    else statIdx = Math.floor(Math.random() * 4);
+
+    const ageBase = p.age <= 23 ? 0.14 : (p.age <= 27 ? 0.07 : 0.02);
+    const coachMult = 1 + getCoachProgBonus(club, statIdx);
+    const progChance = ageBase * infraBonus * coachMult * morMult * (isFocus ? 2.2 : 1);
+    const cap = p.stMax?.[statIdx] ?? 98;
+    if (p.ovr < p.pot && p.st[statIdx] < cap && Math.random() < progChance) {
+      p.st[statIdx] += 1;
+      const avg = calcPlayerOvr(p.pos, p.st);
+      if (avg > p.ovr && p.ovr < p.pot) {
+        p.ovr += 1;
+        p.val = calcPlayerValue(p.ovr, p.age, p.pot);
+        p.sal = calcPlayerWage(p.ovr);
+        if (idx < 16 || isFocus) notes.push(`${p.n} progresse (OVR ${p.ovr})`);
       }
     }
   });
@@ -771,8 +776,8 @@ export async function recordCareerMatchResult({
     ensurePlayerFields(p);
     if (p.inj > 0) p.inj = Math.max(0, p.inj - 1);
     if (p.sus > 0) p.sus = Math.max(0, p.sus - 1);
-    if (idx < 11) { p.gs[0] += 1; p.fit = clamp(p.fit - 9, 40, 100); }
-    else { p.fit = clamp(p.fit + 10, 40, 100); }
+    if (idx < 11) { p.gs[0] += 1; p.fit = clamp(p.fit - 8, 40, 100); }
+    else { p.fit = clamp(p.fit + 9, 40, 100); }
   });
   oppClub?.roster?.slice(0, 11).forEach((p) => { ensurePlayerFields(p); p.gs[0] += 1; });
 

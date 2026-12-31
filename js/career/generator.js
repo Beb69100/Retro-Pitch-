@@ -13,7 +13,7 @@ export const FORMATIONS_LIST = [
 ];
 
 export const STRATEGIES_LIST = [
-  { id: 'LOW_BLOCK', label: 'Contre-attaque', atk: -2, def: 4 },
+  { id: 'LOW_BLOCK', label: 'Contre-attaque', atk: -3, def: 3 },
   { id: 'BALANCED', label: 'Équilibré', atk: 0, def: 0 },
   { id: 'HIGH_PRESS', label: 'Pressing haut', atk: 2, def: -2 },
   { id: 'ALL_IN', label: 'All-In', atk: 4, def: -5 },
@@ -133,14 +133,14 @@ export function calcPlayerValue(ovr, age = 25, pot = ovr) {
   return Math.max(60000, Math.round((baseVal * ageFactor * potBonus) / 10000) * 10000);
 }
 
-// Formule unique de salaire hebdomadaire (liée à la note)
+// Formule unique de salaire hebdomadaire (liée à la note, econV = 4)
 export function calcPlayerWage(ovr) {
   const safeOvr = clamp(ovr || 60, 45, 96);
-  const raw = 2400 * Math.pow(1.148, safeOvr - 60);
-  return Math.max(1100, Math.round(raw / 100) * 100);
+  const raw = 4300 * Math.pow(1.124, safeOvr - 60);
+  return Math.max(1600, Math.round(raw / 100) * 100);
 }
 
-// Migration automatique des sauvegardes existantes vers attributs v2, plafonds & prix v3
+// Migration automatique des sauvegardes existantes vers attributs v2, plafonds & salaires v4
 export function migratePlayerV2(p) {
   if (!p) return p;
   if (!Array.isArray(p.st) || p.st.length < 5) {
@@ -168,10 +168,10 @@ export function migratePlayerV2(p) {
   if (!Array.isArray(p.stMax) || p.stMax.length < 5) {
     p.stMax = generatePlayerStatCaps(p.pos || 'MC', p.st, p.ovr, p.pot);
   }
-  if ((p.econV || 1) < 3) {
+  if ((p.econV || 1) < 4) {
     p.val = calcPlayerValue(p.ovr, p.age ?? 25, p.pot ?? p.ovr);
     p.sal = calcPlayerWage(p.ovr);
-    p.econV = 3;
+    p.econV = 4;
   }
   return p;
 }
@@ -237,7 +237,7 @@ function createPlayer(countryId, clubRep, div, pos, idx, isStarter) {
     st,
     stMax,
     attrV: 2,
-    econV: 3,
+    econV: 4,
     val,
     sal,
     con: randInt(1, 4),
@@ -430,8 +430,8 @@ export function simulateMatch(homeClub, awayClub, opts = {}) {
   const aDiff = (aOvr + aStrat.atk + aAdapt) - (hOvr + hStrat.def + hAdapt);
   const wxGoals = weather.id === 'SNOW' ? 0.85 : (weather.id === 'WIND' ? 0.90 : 1.0);
 
-  const hExp = clamp((1.32 + hDiff * 0.068) * wxGoals, 0.25, 4.2);
-  const aExp = clamp((1.08 + aDiff * 0.065) * wxGoals, 0.20, 3.8);
+  const hExp = clamp((1.32 + hDiff * 0.050) * wxGoals, 0.35, 4.2);
+  const aExp = clamp((1.08 + aDiff * 0.048) * wxGoals, 0.35, 3.8);
 
   const sampleGoals = (lam) => {
     const L = Math.exp(-lam);

@@ -85,7 +85,10 @@ function isPitchShootoutOver(so) {
     return { over: true, won: so.myScore > so.oppScore };
   }
   if (so.myKicks >= 12 && so.oppKicks >= 12) {
-    return { over: true, won: so.myScore >= so.oppScore };
+    if (so.myScore !== so.oppScore) return { over: true, won: so.myScore > so.oppScore };
+    const myGk = game.home[0]?.stats?.gk ?? game.home[0]?.ovr ?? 75;
+    const oppGk = game.away[0]?.stats?.gk ?? game.away[0]?.ovr ?? 75;
+    return { over: true, won: myGk >= oppGk };
   }
   return { over: false, won: false };
 }

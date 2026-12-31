@@ -150,7 +150,7 @@ export function ensureFreeAgents(career) {
         n: `${pick(pool.first)} ${pick(pool.last)}`,
         num: randInt(12, 49),
         pos, age, ret: randInt(34, 39), ovr, pot, st, stMax,
-        attrV: 2, econV: 3, val, sal, con: 0, fit: 92, mor: 75,
+        attrV: 2, econV: 4, val, sal, con: 0, fit: 92, mor: 75,
         inj: 0, yc: 0, sus: 0, known: false, sc: 0,
         gs: [0, 0, 0, 0, 0, 0, 0], hist: [],
       });
@@ -635,12 +635,12 @@ export function counterTransferOffer(career, playerId, offerId, pct = 12) {
 export function sellPlayer(career, playerId) { return requestTransferOffers(career, playerId); }
 
 export const INFRA_DEFS = [
-  { key: 'stadium', label: 'Stade', desc: '+6 000 places & recettes billetterie', upgradeCosts: [8000000, 18000000, 38000000, 72000000], upkeepByLvl: [7000, 19000, 38000, 72000, 125000], wearRange: [10, 17] },
-  { key: 'training', label: 'Centre d\'entraînement', desc: 'Progression des attributs + rapide', upgradeCosts: [900000, 2200000, 5200000, 11000000], upkeepByLvl: [4500, 11000, 22000, 42000, 72000], wearRange: [13, 21] },
-  { key: 'youth', label: 'Centre de formation', desc: 'Meilleurs jeunes promus chaque été', upgradeCosts: [750000, 1800000, 4400000, 9500000], upkeepByLvl: [3500, 9000, 19000, 36000, 62000], wearRange: [12, 20] },
-  { key: 'scouting', label: 'Centre de recrutement', desc: 'Plafond banque crédits (15→90) & places recruteurs', upgradeCosts: [500000, 1300000, 3200000, 7200000], upkeepByLvl: [2800, 7200, 14500, 27000, 48000], wearRange: [11, 18] },
-  { key: 'medical', label: 'Centre kiné', desc: 'Moins de blessures & + de places kinés', upgradeCosts: [600000, 1500000, 3800000, 8500000], upkeepByLvl: [3200, 8200, 17500, 33000, 56000], wearRange: [11, 18] },
-  { key: 'merch', label: 'Boutique & Merchandising', desc: 'Revenus hebdomadaires (maillots & produits)', upgradeCosts: [700000, 1800000, 4500000, 10000000], upkeepByLvl: [2800, 7000, 15000, 28000, 48000], wearRange: [10, 16] },
+  { key: 'stadium', label: 'Stade', desc: '+6 000 places & recettes billetterie', upgradeCosts: [12000000, 27000000, 57000000, 108000000], upkeepByLvl: [7000, 19000, 38000, 72000, 125000], wearRange: [10, 17] },
+  { key: 'training', label: 'Centre d\'entraînement', desc: 'Progression des attributs + rapide', upgradeCosts: [1350000, 3300000, 7800000, 16500000], upkeepByLvl: [4500, 11000, 22000, 42000, 72000], wearRange: [13, 21] },
+  { key: 'youth', label: 'Centre de formation', desc: 'Meilleurs jeunes promus chaque été', upgradeCosts: [1150000, 2700000, 6600000, 14250000], upkeepByLvl: [3500, 9000, 19000, 36000, 62000], wearRange: [12, 20] },
+  { key: 'scouting', label: 'Centre de recrutement', desc: 'Plafond banque crédits (15→90) & places recruteurs', upgradeCosts: [750000, 1950000, 4800000, 10800000], upkeepByLvl: [2800, 7200, 14500, 27000, 48000], wearRange: [11, 18] },
+  { key: 'medical', label: 'Centre kiné', desc: 'Moins de blessures & + de places kinés', upgradeCosts: [900000, 2250000, 5700000, 12750000], upkeepByLvl: [3200, 8200, 17500, 33000, 56000], wearRange: [11, 18] },
+  { key: 'merch', label: 'Boutique & Merchandising', desc: 'Revenus hebdomadaires (maillots & produits)', upgradeCosts: [1050000, 2700000, 6750000, 15000000], upkeepByLvl: [2800, 7000, 15000, 28000, 48000], wearRange: [10, 16] },
 ];
 
 export function getInfraUpgradeCost(key, currentLvl) {
@@ -695,11 +695,11 @@ export function computeWeeklyFinance(career, isHomeMatch = false) {
 
   const effRep = Math.max(club.rep || 60, computeTeamOvr(club));
   const tv = club.div === 1
-    ? Math.round(125000 + Math.pow(Math.max(0, effRep - 58), 1.68) * 7400)
-    : Math.round(40000 + Math.max(0, effRep - 48) * 4400);
+    ? Math.round((125000 + Math.pow(Math.max(0, effRep - 58), 1.68) * 7400) * 0.75)
+    : Math.round((40000 + Math.pow(Math.max(0, effRep - 48), 1.35) * 2600) * 0.75);
 
   const fillRate = clamp(0.58 + (effRep - 60) * 0.01, 0.52, 0.96);
-  const ticketPrice = club.div === 1 ? Math.round(22 + Math.max(0, effRep - 66) * 1.15) : 16;
+  const ticketPrice = club.div === 1 ? Math.round(18 + Math.max(0, effRep - 66) * 0.90) : 16;
   const tickets = isHomeMatch ? Math.round((club.stadiumCap || 10000) * fillRate * ticketPrice) : 0;
 
   const merchLvl = clamp(club.infra.merch || 1, 1, 5);
