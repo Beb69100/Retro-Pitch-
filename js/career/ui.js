@@ -63,6 +63,7 @@ const ui = {
   inspectClubSubTab: 'COMPO',
   menuOpen: false,
   coachModalOpen: false,
+  guideModalOpen: false,
   pickSwapIdx: null,
   _lastScrollKey: '',
   _savedScrollTop: 0,
@@ -83,6 +84,7 @@ export async function openCareerScreen() {
   ui.inspectClubId = null;
   ui.menuOpen = false;
   ui.coachModalOpen = false;
+  ui.guideModalOpen = false;
   ui.noticeMsg = '';
   await render();
 }
@@ -105,6 +107,7 @@ export async function returnToCareerFromMatch(report) {
   ui.inspectClubId = null;
   ui.menuOpen = false;
   ui.coachModalOpen = false;
+  ui.guideModalOpen = false;
   ui.noticeMsg = '';
   await render();
 }
@@ -119,6 +122,7 @@ const goHub = () => {
   }
   ui.menuOpen = false;
   ui.coachModalOpen = false;
+  ui.guideModalOpen = false;
   render();
 };
 
@@ -678,6 +682,39 @@ function renderCoachHistoryModal(career) {
   `;
 }
 
+function renderManagerGuideModal() {
+  if (!ui.guideModalOpen) return '';
+  return `
+    <div class="cr-modal-bg top" id="crGuideBg">
+      <div class="cr-modal">
+        <div class="cr-head" style="padding-bottom:8px;">
+          <div>
+            <h2 style="font-size:16px;">📖 Guide du Manager</h2>
+            <div class="cr-head-sub">L'essentiel en 30 secondes</div>
+          </div>
+        </div>
+        <div class="cr-panel">
+          <label class="cr-lbl">👕 Compo & Tactique</label>
+          <div class="cr-meta">Glisse-dépose les joueurs pour changer ton XI ou ton banc (touche un nom pour ouvrir sa fiche). Choisis tes <b>tireurs attitrés</b> en bas de la compo. <b>Contre-attaque</b> ouvre des espaces dans le dos adverse ; <b>Pressing haut / All-In</b> joue plus haut mais expose ta défense.</div>
+        </div>
+        <div class="cr-panel">
+          <label class="cr-lbl">⚡ Entraînement & Centre de formation</label>
+          <div class="cr-meta">Mets une étoile (<b>★ Focus</b>) sur un jeune dans <i>Effectif</i> pour doubler sa progression. Chaque été, ton centre de formation sort des jeunes adaptés à ta <b>formation</b> et à ta <b>stratégie</b>.</div>
+        </div>
+        <div class="cr-panel">
+          <label class="cr-lbl">💼 Mercato & Scouting</label>
+          <div class="cr-meta">Tes recruteurs remplissent ta <b>banque d'observation</b> chaque semaine. Scanne un joueur pour voir ses vraies stats, ses plafonds et son Trait avant de l'acheter ou de le prendre en prêt.</div>
+        </div>
+        <div class="cr-panel">
+          <label class="cr-lbl">🏟️ Club, Staff & Conseil</label>
+          <div class="cr-meta">Rénove tes infrastructures si leur état chute sous 35 %. Surveille ta <b>Confiance conseil</b> : trop de défaites peuvent mener au licenciement (avec offres de rebond).</div>
+        </div>
+        <button class="cr-btn-primary full" id="crGuideClose" style="margin-top:6px;">Compris !</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderCareerMenuModal(club) {
   if (!ui.menuOpen) return '';
   return `
@@ -691,6 +728,7 @@ function renderCareerMenuModal(club) {
         </div>
         <div class="cr-stack">
           <button class="cr-btn-gold full" id="crMenuCoach">👤 Carrière du Coach</button>
+          <button class="cr-btn-ghost full" id="crMenuGuide">📖 Guide du Manager</button>
           <button class="cr-btn-primary full" id="crMenuResume">Continuer la carrière</button>
           <button class="cr-btn-ghost full" id="crMenuSlots">Changer de sauvegarde (Slots)</button>
           <button class="cr-btn-danger full" id="crMenuHome">Quitter vers l'accueil</button>
@@ -742,6 +780,7 @@ function renderHub() {
     ${renderClubInspectModal(career, club)}
     ${renderPlayerModal(career, club, ui)}
     ${renderCoachHistoryModal(career)}
+    ${renderManagerGuideModal()}
     ${renderCareerMenuModal(club)}
   `;
 
@@ -749,9 +788,10 @@ function renderHub() {
   const menuBg = rootEl.querySelector('#crMenuBg');
   if (menuBg) menuBg.onclick = (e) => { if (e.target === menuBg) { ui.menuOpen = false; render(); } };
   rootEl.querySelector('#crMenuCoach')?.addEventListener('click', () => { ui.menuOpen = false; ui.coachModalOpen = true; render(); });
+  rootEl.querySelector('#crMenuGuide')?.addEventListener('click', () => { ui.menuOpen = false; ui.guideModalOpen = true; render(); });
   rootEl.querySelector('#crMenuResume')?.addEventListener('click', () => { ui.menuOpen = false; render(); });
   rootEl.querySelector('#crMenuSlots')?.addEventListener('click', () => {
-    ui.menuOpen = false; view = 'SLOTS'; ui.detailPlayerId = null; ui.inspectClubId = null; ui.coachModalOpen = false; ui.noticeMsg = ''; render();
+    ui.menuOpen = false; view = 'SLOTS'; ui.detailPlayerId = null; ui.inspectClubId = null; ui.coachModalOpen = false; ui.guideModalOpen = false; ui.noticeMsg = ''; render();
   });
   rootEl.querySelector('#crMenuHome')?.addEventListener('click', () => { ui.menuOpen = false; closeCareerScreen(); });
 
@@ -759,9 +799,13 @@ function renderHub() {
   if (coachBg) coachBg.onclick = (e) => { if (e.target === coachBg) { ui.coachModalOpen = false; render(); } };
   rootEl.querySelector('#crCoachClose')?.addEventListener('click', () => { ui.coachModalOpen = false; render(); });
 
+  const guideBg = rootEl.querySelector('#crGuideBg');
+  if (guideBg) guideBg.onclick = (e) => { if (e.target === guideBg) { ui.guideModalOpen = false; render(); } };
+  rootEl.querySelector('#crGuideClose')?.addEventListener('click', () => { ui.guideModalOpen = false; render(); });
+
   rootEl.querySelectorAll('[data-tab]').forEach((b) => {
     b.onclick = () => {
-      ui.currentTab = b.dataset.tab; ui.pickSwapIdx = null; ui.detailPlayerId = null; ui.inspectClubId = null; ui.coachModalOpen = false; ui.noticeMsg = ''; render();
+      ui.currentTab = b.dataset.tab; ui.pickSwapIdx = null; ui.detailPlayerId = null; ui.inspectClubId = null; ui.coachModalOpen = false; ui.guideModalOpen = false; ui.noticeMsg = ''; render();
     };
   });
 
