@@ -480,8 +480,6 @@ export function startWave(isKickOff = false) {
     { x: 8, y: -16, owner: 8, shiftX: 8 },
   ];
   const s = starts[(game.wave + Math.floor(Math.random() * 2)) % starts.length];
-  // Contre-attaque (0) : bloc plus bas mais défense adverse haute (espaces dans le dos)
-  // Pressing haut (2) / All-in (3) : bloc plus haut, adversaire regroupé devant sa surface
   const stratShiftHome = game.homeStratIdx === 0 ? -5 : (game.homeStratIdx === 2 ? 5 : (game.homeStratIdx === 3 ? 9 : 0));
   const stratShiftAway = game.homeStratIdx === 0 ? -11 : (game.homeStratIdx === 2 ? 5 : (game.homeStratIdx === 3 ? 7 : 0));
   const shiftX = (s.shiftX || 0) + stratShiftHome;
@@ -664,7 +662,6 @@ export function doDirectPass(mate, isLob = false) {
   const effLob = isCorner ? true : isLob;
 
   const isRunPass = mate.callRunTimer > 0 || mate.oneTwoTarget;
-  // Débordement dans les 20 derniers mètres : devance la course vers le 2e poteau devant les défenseurs
   const isBoxCross = !isCorner && !game.tuto.active && owner.x > HALF_L - 21 && Math.abs(owner.y - mate.y) > 7 && mate.x > HALF_L - 28 && mate.x < HALF_L - 5;
 
   let leadX = isCorner ? 0 : (isRunPass ? (effLob ? 12.5 : 9.0) : clamp((mate.vx || 0) * 0.16, -2.5, 3.0));
@@ -693,6 +690,26 @@ export function doDirectPass(mate, isLob = false) {
   const offsideX = computeOffsideLineX();
   const isOffside = !game.tuto.active && !isCorner && mate.x > offsideX + 1.4 && mate.x > game.ball.x + 1.5;
 
+  // Passe et va automatique : après une passe en retrait ou latérale, un bon joueur offensif plonge dans l'espace
+  if (!game.tuto.active && !isCorner && !game.shootout?.active && owner.role !== 'GK' && owner.stamina > 45) {
+    const ownerRole = owner.naturalRole || owner.role;
+    const isAtt = ['BU', 'AG', 'AD', 'MOC', 'MG', 'MD'].includes(ownerRole);
+    const isMid = ['MC', 'MDC', 'DG', 'DD'].includes(ownerRole);
+    const isBackOrSidePass = mate.x <= owner.x + 3.5;
+    const hasSpaceAhead = owner.x > -10 && owner.x < Math.min(HALF_L - 12, offsideX - 2.5);
+    if ((isAtt || isMid) && isBackOrSidePass && hasSpaceAhead) {
+      const ownerOff = owner.stats?.offense ?? owner.stats?.passing ?? 75;
+      const runProb = isAtt
+        ? clamp((ownerOff - 66) * 0.032, 0.06, 0.76)
+        : clamp((ownerOff - 70) * 0.022, 0.02, 0.45);
+      if (Math.random() < runProb) {
+        owner.callRunTimer = 2.6;
+        owner.oneTwoTarget = true;
+        owner.stamina = clamp(owner.stamina - 2.0, 20, 100);
+      }
+    }
+  }
+
   const mode = effLob ? 'LOB' : ((isRunPass || isBoxCross) ? 'THROUGH' : 'PASS');
   game.ball.passerId = owner.id;
   game.ball.ownerId = null; game.ball.ownerTeam = null;
@@ -711,51 +728,8 @@ export function doDirectPass(mate, isLob = false) {
 
   if (game.tuto.active && game.tuto.awaitingAction) {
     const curStep = TUTO_STEPS[game.tuto.stepIdx]?.id;
-    if ((curStep === 'CALL_AND_PASS' || curStep === 'ONE_TWO') && game.tuto.phase === 0) {
-      hooks.reportTutoAction('PASS');
-    } else if (!['PASS', 'LOB', 'CALL_AND_PASS', 'ONE_TWO'].includes(curStep)) {
+    if (!['PASS', 'LOB'].includes(curStep)) {
       hooks.reportTutoAction(effLob ? 'LOB' : 'PASS');
-    }
-  }
-}
-
-export function doOneTwoPass(mate) {
-  if (!mate || game.ball.ownerTeam !== 'home') return;
-  const owner = game.home.find((p) => p.id === game.ball.ownerId);
-  if (!owner || mate.id === owner.id) return;
-
-  game.kickOffWaiting = false; game.waveWaiting = false;
-  if (!game.tuto.active) { game.state = 'WAVE_ATTACK'; game.setPieceType = 'KICKOFF'; hooks.onCornerReady(false); }
-
-  const tx = clamp(mate.x, -44, 47.5), ty = clamp(mate.y, -31, 31);
-  const dx = tx - game.ball.x, dy = ty - game.ball.y, d = Math.max(1, Math.hypot(dx, dy));
-  if (!game.tuto.active) game.matchStats.home.passes += 1;
-  sfx.pass();
-  spawnParticles(owner.x, owner.y, 5);
-  owner.kickTimer = 0.28; owner.facing = Math.atan2(dy, dx); owner.stopped = false;
-  owner.callRunTimer = 3.6; owner.runOffsetX = 26; owner.oneTwoTarget = true;
-
-  game.ball.passerId = owner.id;
-  game.ball.ownerId = null; game.ball.ownerTeam = null;
-  game.ball.targetPlayerId = mate.id;
-  game.pendingPass = null;
-  game.ball.isOneTwoPass = true;
-  game.ball.isCornerCross = false;
-  game.ball.mode = 'PASS'; game.ball.prevMode = 'PASS';
-  game.ball.startX = game.ball.x; game.ball.startY = game.ball.y;
-  game.ball.targetX = tx; game.ball.targetY = ty;
-  game.ball.vx = 0; game.ball.vy = 0; game.ball.looseTimer = 0;
-  game.ball.flightTime = 0; game.ball.flightDur = clamp(d / 68, 0.18, 0.95);
-  game.ball.lobApex = 0; game.ball.pendingOffside = false; game.ball.trail = [];
-
-  if (game.tuto.active && game.tuto.awaitingAction) {
-    const curStep = TUTO_STEPS[game.tuto.stepIdx]?.id;
-    if (curStep === 'ONE_TWO' && game.tuto.phase === 0) {
-      game.tuto.phase = 1;
-      game.tuto.runnerId = owner.id;
-      document.getElementById('tutoHudGoal').textContent = `Bien ! Touche ${owner.name} pour lui remettre dans sa course !`;
-    } else {
-      hooks.reportTutoAction('ONE_TWO');
     }
   }
 }
@@ -1030,7 +1004,6 @@ function finishCatch(receiver) {
     }
   }
 
-  // Sur un centre de corner, duel aérien réaliste avant la tête automatique
   if (wasCornerCross && !game.tuto.active && !game.shootout?.active) {
     const gk = game.away[0];
     if (receiver.x > HALF_L - 8.5 && Math.abs(receiver.y) < 9.0) {
@@ -1088,11 +1061,6 @@ function finishCatch(receiver) {
     } else if (curStep === 'LOB') {
       if (completedMode === 'LOB') hooks.reportTutoAction('LOB', 'Magnifique lob retombé pile sur le pied !', 420);
       else hooks.showTutoModal('FAIL', 'Ta passe est restée au sol. Fais un double tap rapide sur ton coéquipier pour la lober !');
-    } else if (curStep === 'CALL_AND_PASS' && game.tuto.phase === 1) {
-      hooks.reportTutoAction('CALL_AND_PASS', 'Superbe ! Ton appel puis ta passe en profondeur ont ouvert la défense.', 420);
-    } else if (curStep === 'ONE_TWO' && game.tuto.phase === 1 && receiver.id === game.tuto.runnerId) {
-      receiver.oneTwoTarget = false;
-      hooks.reportTutoAction('ONE_TWO', 'Magnifique une-deux mené jusqu\'au bout !', 420);
     }
   }
 }
@@ -2136,7 +2104,7 @@ export function step(dt) {
     const isGroundPass = game.ball.mode === 'PASS' || game.ball.mode === 'THROUGH';
     const isDroppingLob = game.ball.mode === 'LOB' && game.ball.flightTime > 0.14 && t > 0.72 && game.ball.z < 3.0;
     const checkTutoLobIntercept = game.tuto.active && TUTO_STEPS[game.tuto.stepIdx]?.id === 'LOB';
-    if (!game.shootout?.active && !game.ball.isCornerCross && (!game.tuto.active || checkTutoLobIntercept || TUTO_STEPS[game.tuto.stepIdx]?.id === 'CALL_AND_PASS' || TUTO_STEPS[game.tuto.stepIdx]?.id === 'ONE_TWO') && (isGroundPass || isDroppingLob)) {
+    if (!game.shootout?.active && !game.ball.isCornerCross && (!game.tuto.active || checkTutoLobIntercept) && (isGroundPass || isDroppingLob)) {
       for (const opp of game.away) {
         if (opp.hidden || opp.fallTimer > 0) continue;
         if (game.ball.flightTime < 0.12 && distPt(opp.x, opp.y, game.ball.startX, game.ball.startY) < 2.8) continue;
