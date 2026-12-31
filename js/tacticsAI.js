@@ -11,6 +11,8 @@ const LOCK_SECONDS = 1.15;
 const FORMATION_ROLES = {
   '433': ['GK', 'FB', 'CB', 'CB', 'FB', 'CM', 'CDM', 'CM', 'W', 'ST', 'W'],
   '442': ['GK', 'FB', 'CB', 'CB', 'FB', 'W', 'CM', 'CM', 'W', 'ST', 'ST'],
+  '352': ['GK', 'CB', 'CB', 'CB', 'W', 'CM', 'CDM', 'CM', 'W', 'ST', 'ST'],
+  '343': ['GK', 'CB', 'CB', 'CB', 'W', 'CM', 'CM', 'W', 'W', 'ST', 'W'],
   '532': ['GK', 'FB', 'CB', 'CB', 'CB', 'FB', 'CM', 'CDM', 'CM', 'ST', 'ST'],
   '4231': ['GK', 'FB', 'CB', 'CB', 'FB', 'CDM', 'CDM', 'CAM', 'W', 'ST', 'W'],
   '541': ['GK', 'FB', 'CB', 'CB', 'CB', 'FB', 'W', 'CM', 'CM', 'W', 'ST'],
@@ -163,7 +165,9 @@ function scoreAttackCandidate(pt, ctx) {
 function pickBestCandidate(candidates, ctx, mem) {
   const prev = mem.locks.get(ctx.player.id);
   let validLock = null;
-  if (prev && prev.until > mem.time && (prev.carrierId === ctx.carrier.id || (ctx.isBuildUp && prev.isBuildUp))) {
+  // Casse le verrou plus tôt pour le BU si la défense a reculé et ouvert une poche devant lui
+  const pocketOpened = ctx.player.role === 'ST' && prev && (ctx.offsideCap - prev.x) > 5.0;
+  if (prev && !pocketOpened && prev.until > mem.time && (prev.carrierId === ctx.carrier.id || (ctx.isBuildUp && prev.isBuildUp))) {
     const laneOpenLock = evaluatePassLaneOpenness(ctx.carrier, prev.x, prev.y, ctx.opponents);
     if (laneOpenLock > 0.34 && prev.x <= ctx.offsideCap + 0.5) {
       validLock = { x: prev.x, y: prev.y, score: prev.score, laneOpen: laneOpenLock, isPocket: Boolean(prev.wasPocket) };
@@ -191,16 +195,14 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
   const gaps = findDefensiveGaps(opponents, offsideCap, halfL, halfW);
   const allSTs = players.filter((p) => p.role === 'ST');
   const cdms = players.filter((p) => p.role === 'CDM');
+  const cbs = players.filter((p) => p.role === 'CB');
   const ballSideSign = ball.y >= 0 ? 1 : -1;
+  // Zone neutre au centre (-7 à +7) pour éviter l'effet aimant / miroir des milieux
+  const ballSide = ball.y < -7.0 ? -1 : (ball.y > 7.0 ? 1 : 0);
   const lineShift = clamp((strat.lineShift || 0) * 0.25, -4.0, 5.5);
   const isDeepBuildUp = (carrier.role === 'CB' || carrier.role === 'FB' || carrier.role === 'GK') && carrier.x < -8.0;
   const carrierSprinting = Boolean(carrier.sprintHeld);
-  const isCutbackZone = carrier.x > halfL - 24.0 && Math.abs(carrier.y) > 10.5;
-
-  // En 4-2-3-1, le double pivot se répartit toujours en diagonale (même à la relance)
-  const boxToBoxCdmId = cdms.length >= 2
-    ? cdms.slice().sort((a, b) => dist(a.x, a.y, ball.x + 14, -ballSideSign * 10) - dist(b.x, b.y, ball.x + 14, -ballSideSign * 10))[0].id
-    : null;
+  const isCutbackZone = carrier.x > halfL - 32.0 && Math.abs(carrier.y) > 10.5;
 
   let supportStId = null;
   if (allSTs.length >= 2) {
@@ -215,57 +217,83 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
     if (p.role === 'GK' || p.id === carrier.id) continue;
     const pOff = p.offense ?? 75;
     const offQ = clamp((pOff - 75) / 20, -1.2, 1.1);
-    const anchorSide = Math.abs(p.baseY) < 2.0 ? -ballSideSign : (p.baseY >= 0 ? 1 : -1);
+    const isCenterAnchor = Math.abs(p.baseY) < 3.0;
+    const anchorSide = isCenterAnchor ? 0 : (p.baseY >= 0 ? 1 : -1);
     let candidates = [{ x: p.baseX, y: p.baseY }];
     let preferForward = true;
     let isOutlet = false;
     let state = 'SUPPORT';
 
     if (p.role === 'CDM' && cdms.length >= 2) {
-      if (p.id === boxToBoxCdmId) {
-        // 2e MDF : se projette en soutien/relais dans le demi-espace opposé
+      // Double pivot (4-2-3-1) : balancier en duo sans croisement
+      const onBallSide = (ballSide !== 0 && ballSide === anchorSide) || (ballSide === 0 && anchorSide === -1);
+      if (onBallSide) {
         const runX = isDeepBuildUp
-          ? clamp(carrier.x + 17.0, -16.0, 12.0)
-          : clamp(carrier.x + 14.5, -10.0, offsideCap - 3.0);
+          ? clamp(carrier.x + 15.0, -16.0, 12.0)
+          : clamp(carrier.x + 9.0 + offQ * 3.0 + lineShift, -12.0, offsideCap - 4.0);
         candidates = [
-          { x: runX, y: clamp(-ballSideSign * 10.5, -18, 18) },
-          { x: runX + 4.0, y: clamp(-ballSideSign * 5.0, -14, 14) },
+          { x: runX, y: clamp(anchorSide * 10.5, -16, 16) },
+          { x: runX - 4.0, y: clamp(anchorSide * 12.5, -18, 18) },
         ];
         state = 'RUN';
       } else {
-        // 1er MDF : reste en appui décalé côté ballon (jamais collé au centre)
         preferForward = isDeepBuildUp;
         isOutlet = true;
         const holdX = isDeepBuildUp
-          ? clamp(carrier.x + 10.5, -24.0, 4.0)
-          : clamp(carrier.x - 7.0, -24.0, 14.0);
+          ? clamp(carrier.x + 9.0, -24.0, 4.0)
+          : clamp(carrier.x - 7.5 + lineShift * 0.5, -24.0, 16.0);
         candidates = [
-          { x: holdX, y: clamp(ballSideSign * 9.5, -16, 16) },
-          { x: holdX + 3.0, y: clamp(anchorSide * 11.0, -18, 18) },
+          { x: holdX, y: clamp(anchorSide * (ballSide !== 0 ? 3.5 : 9.0), -14, 14) },
         ];
         state = 'SUPPORT';
       }
     } else if (p.role === 'CDM') {
       preferForward = isDeepBuildUp;
       isOutlet = true;
-      candidates = [{ x: clamp(isDeepBuildUp ? carrier.x + 11.0 : carrier.x - 8.0, -26.0, 12.0), y: clamp(-ball.y * 0.35, -14, 14) }];
+      candidates = [{ x: clamp(isDeepBuildUp ? carrier.x + 11.0 : carrier.x - 8.5, -26.0, 16.0), y: clamp(-ball.y * 0.25, -11, 11) }];
     } else if (p.role === 'CM' || p.role === 'CAM') {
-      if (isCutbackZone) {
+      if (isCutbackZone && (p.role === 'CAM' || ballSide !== anchorSide)) {
         // Appel au point de pénalty / entrée de surface pour le centre en retrait
         const cutX = Math.min(offsideCap - 1.2, halfL - 14.5);
         candidates = [
           { x: cutX, y: clamp(-ballSideSign * 4.5, -10, 10) },
-          { x: cutX - 3.5, y: 0 },
+          { x: cutX - 4.0, y: 0 },
+        ];
+        state = 'RUN';
+      } else if (p.role === 'CAM') {
+        const floorX = clamp(Math.max(p.baseX + lineShift, carrier.x + (carrierSprinting ? 16.0 : 11.0)), -halfL + 18.0, offsideCap - 1.8);
+        candidates = [
+          { x: floorX, y: clamp(-ball.y * 0.28, -11, 11) },
+          { x: floorX + 4.0, y: 0 },
         ];
         state = 'RUN';
       } else {
-        const sprintLead = carrierSprinting ? 16.5 : 11.5;
-        const floorX = clamp(Math.max(p.baseX + lineShift, carrier.x + sprintLead), -halfL + 18.0, offsideCap - 1.8);
-        candidates = [
-          { x: floorX, y: clamp(ball.y * 0.22 + anchorSide * 13.5, -halfW + 6, halfW - 6) },
-          { x: floorX + 4.5, y: clamp(-ballSideSign * 11.0, -halfW + 7, halfW - 7) },
-        ];
-        state = (carrierSprinting || floorX > p.x + 2.5) ? 'RUN' : 'SUPPORT';
+        // Duo de MC : coulissement coordonné (jamais de croisement miroir, jamais collé au milieu latéral)
+        const sprintLead = carrierSprinting ? 15.0 : 9.5;
+        const ballIsWide = Math.abs(ball.y) > 16.0;
+        const onBallSide = anchorSide !== 0 && ballSide === anchorSide;
+        const oppBallSide = anchorSide !== 0 && ballSide === -anchorSide;
+
+        if (onBallSide) {
+          const rx = clamp(Math.max(p.baseX + lineShift, carrier.x + (ballIsWide ? 4.5 : sprintLead)), -halfL + 16.0, offsideCap - 2.2);
+          candidates = [
+            { x: rx, y: anchorSide * 11.0 },
+            { x: rx - 4.5, y: anchorSide * 9.5 },
+          ];
+          state = rx > p.x + 3.0 ? 'RUN' : 'SUPPORT';
+        } else if (oppBallSide) {
+          // Glisse vers l'axe pour occuper la poche vide (sans traverser sur l'autre couloir)
+          const ox = clamp(Math.max(p.baseX + lineShift, carrier.x + (carrier.x > 16 ? 10.0 : 3.5)), -halfL + 16.0, offsideCap - 2.0);
+          candidates = [
+            { x: ox, y: anchorSide * 3.0 },
+            { x: ox + 4.5, y: anchorSide * 5.5 },
+          ];
+          state = carrier.x > 16 ? 'RUN' : 'SUPPORT';
+        } else {
+          const cx = clamp(Math.max(p.baseX + lineShift, carrier.x + sprintLead), -halfL + 16.0, offsideCap - 2.2);
+          candidates = [{ x: cx, y: anchorSide !== 0 ? anchorSide * 10.0 : 0 }];
+          state = cx > p.x + 3.0 ? 'RUN' : 'SUPPORT';
+        }
       }
     } else if (p.role === 'ST' && allSTs.length >= 2 && p.id === supportStId && !isCutbackZone) {
       candidates = [{ x: clamp(offsideCap - 11.0, -8.0, offsideCap - 5.5), y: clamp(ball.y * 0.35 - anchorSide * 7.5, -16, 16) }];
@@ -273,32 +301,74 @@ function applyOffensiveDynamics(results, players, opponents, ball, carrier, offs
       isOutlet = true;
     } else if (p.role === 'ST') {
       if (isCutbackZone) {
-        // Buteur attaque le point de pénalty / premier poteau
+        // Buteur attaque franchement la poche d'espace dans la surface
         candidates = [
-          { x: Math.min(offsideCap - 0.9, halfL - 10.5), y: clamp(-ballSideSign * 2.5, -8, 8) },
-          { x: Math.min(offsideCap - 0.9, halfL - 13.5), y: clamp(ballSideSign * 3.5, -8, 8) },
+          { x: Math.min(offsideCap - 0.9, halfL - 9.5), y: clamp(-ballSideSign * 3.5, -8, 8), isPocket: true },
+          { x: Math.min(offsideCap - 0.9, halfL - 13.0), y: clamp(ballSideSign * 3.0, -8, 8), isPocket: true },
         ];
       } else {
         const stLead = carrierSprinting ? 20.0 : 16.0;
         candidates = [
-          { x: Math.min(offsideCap - 0.9, Math.max(carrier.x + stLead, offsideCap - 1.4)), y: clamp(ball.y * 0.35 + anchorSide * 5.5, -15, 15) },
+          { x: Math.min(offsideCap - 0.9, Math.max(carrier.x + stLead, offsideCap - 1.4)), y: clamp(ball.y * 0.30 + anchorSide * 5.5, -14, 14), isPocket: true },
           ...gaps.slice(0, 2),
         ];
       }
       state = 'RUN';
     } else if (p.role === 'W') {
       const wingSide = p.baseY < 0 ? -1 : 1;
+      const carrierOnMyLane = carrier.id !== p.id && Math.sign(carrier.y) === wingSide && Math.abs(carrier.y) > 15.0;
+      const sameSideFb = players.find((m) => m.role === 'FB' && Math.sign(m.baseY) === wingSide);
+      const fbWide = sameSideFb && sameSideFb.x > carrier.x - 3.0 && Math.abs(sameSideFb.y) > 22.0;
+
       if (isCutbackZone && wingSide !== ballSideSign) {
-        // Ailier opposé coupe au second poteau
-        candidates = [{ x: Math.min(offsideCap - 0.9, halfL - 9.5), y: -ballSideSign * 9.5 }];
+        candidates = [{ x: Math.min(offsideCap - 0.9, halfL - 9.5), y: -ballSideSign * 9.5, isPocket: true }];
       } else {
-        const wLead = carrierSprinting ? 19.0 : 15.0;
-        candidates = [{ x: Math.min(offsideCap - 1.2, Math.max(p.baseX + lineShift, carrier.x + wLead)), y: wingSide * 22.0 }];
+        const wLead = carrierSprinting ? 19.0 : 14.5;
+        const wx = Math.min(offsideCap - 1.2, Math.max(p.baseX + lineShift, carrier.x + wLead));
+        if (carrierOnMyLane || fbWide) {
+          // Si le latéral ou le porteur prend déjà la ligne, l'ailier repique dans le demi-espace
+          candidates = [
+            { x: wx, y: wingSide * 13.5, isPocket: true },
+            { x: wx - 2.0, y: wingSide * 27.5 },
+          ];
+        } else {
+          candidates = [
+            { x: wx, y: wingSide * 26.0 },
+            { x: wx + 2.0, y: wingSide * (14.5 - offQ * 2.0) },
+          ];
+        }
       }
       state = 'RUN';
+    } else if (p.role === 'FB') {
+      // Latéraux : larges sur leur couloir, montent offrir une solution (overlap ou underlap)
+      const fbSide = p.baseY < 0 ? -1 : 1;
+      const onBallSide = ballSide === fbSide;
+      const sameSideW = players.find((m) => m.role === 'W' && Math.sign(m.baseY) === fbSide);
+      const wHuggingLine = sameSideW && Math.abs(sameSideW.y) > 22.5;
+      const push = (onBallSide ? 9.0 : 3.0) + offQ * 5.0 + lineShift * 1.1;
+      const fbx = clamp(Math.max(p.baseX + 8.0, carrier.x - 4.0 + push), -26.0, Math.min(offsideCap - 3.5, 36.0));
+      preferForward = onBallSide;
+      isOutlet = !onBallSide;
+      candidates = (onBallSide && wHuggingLine && offQ > 0.1)
+        ? [{ x: fbx, y: fbSide * 16.5 }, { x: fbx - 2.0, y: fbSide * 27.5 }]
+        : [{ x: fbx, y: fbSide * 26.5 }, { x: fbx - 3.0, y: fbSide * 21.0 }];
+      state = (onBallSide && fbx > p.x + 5.0) ? 'RUN' : 'SUPPORT';
     } else {
+      // Défenseurs centraux (CB) : gestion distincte défense à 3 vs défense à 4
       preferForward = false;
-      candidates = [{ x: clamp(Math.max(carrier.x - 4.0, -36.5), -36.5, 4.0), y: anchorSide * 13.0 }];
+      isOutlet = true;
+      if (cbs.length >= 3 && isCenterAnchor) {
+        // DC central en 3-5-2 / 3-4-3 / 5-x : garde l'axe en soutien bas
+        candidates = [{ x: clamp(Math.min(carrier.x - 15.0, 6.0) + lineShift * 0.4, -38.0, 10.0), y: clamp(ball.y * 0.14, -4.5, 4.5) }];
+      } else if (cbs.length >= 3) {
+        // DC excentrés en défense à 3 : s'écartent pour former des triangles (et montent un peu si le piston est haut)
+        const wbUp = players.some((m) => (m.role === 'W' || m.role === 'FB') && Math.sign(m.baseY) === anchorSide && m.x > carrier.x + 4.0);
+        const cbx = clamp(Math.min(carrier.x - 10.0, 14.0) + (wbUp ? 4.5 : 0) + lineShift * 0.45, -35.0, 18.0);
+        candidates = [{ x: cbx, y: anchorSide * (wbUp ? 18.0 : 15.5) }];
+      } else {
+        // Défense à 4 : les deux DC restent chacun de leur côté
+        candidates = [{ x: clamp(Math.min(carrier.x - 14.0, 6.0) + lineShift * 0.4, -36.5, 10.0), y: anchorSide * 9.0 + clamp(ball.y * 0.12, -3.0, 3.0) }];
+      }
       state = 'HOLD';
     }
 
