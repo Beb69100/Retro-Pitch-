@@ -3,6 +3,7 @@ import { COACH_ROLES, ensureClubStaff } from '../staff.js';
 import {
   swapSquadPlayers,
   setClubTactics,
+  setClubSetPieceTakers,
   setTrainingPlan,
   setFocusPlayer,
   getRenewalCost,
@@ -273,6 +274,16 @@ function renderCompareBox(target, mate) {
 }
 
 function renderCompoSubTab(career, club) {
+  const outfieldXi = club.roster.slice(1, 11);
+  const sp = club.setPieces || { pen: null, fk: null, cor: null };
+  const opts = (selectedId) => [
+    `<option value="">Auto</option>`,
+    ...outfieldXi.map((p) => {
+      const shortN = p.n.split(' ').slice(-1)[0];
+      return `<option value="${p.id}" ${selectedId === p.id ? 'selected' : ''}>#${p.num} ${esc(shortN)} (${p.pos} · OFF ${p.st?.[2] ?? p.ovr})</option>`;
+    }),
+  ].join('');
+
   return `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:0 2px;">
       <span class="cr-meta">Glisse-dépose pour permuter · touche un <b>nom</b> pour sa fiche</span>
@@ -292,6 +303,12 @@ function renderCompoSubTab(career, club) {
       <label class="cr-lbl" style="margin-top:8px;">Stratégie</label>
       <div class="cr-pill-row">
         ${STRATEGIES_LIST.map((s, idx) => `<button class="cr-pill ${club.stratIdx === idx ? 'active' : ''}" data-strat="${idx}">${s.label}</button>`).join('')}
+      </div>
+      <label class="cr-lbl" style="margin-top:10px;">🎯 Tireurs attitrés</label>
+      <div style="display:grid;grid-template-columns:1fr;gap:6px;margin-top:4px;">
+        <div class="cr-kv"><span>Pénaltys</span><select id="crSpPen" class="cr-input" style="width:62%;padding:5px 8px;font-size:11px;">${opts(sp.pen)}</select></div>
+        <div class="cr-kv"><span>Coups francs</span><select id="crSpFk" class="cr-input" style="width:62%;padding:5px 8px;font-size:11px;">${opts(sp.fk)}</select></div>
+        <div class="cr-kv"><span>Corners</span><select id="crSpCor" class="cr-input" style="width:62%;padding:5px 8px;font-size:11px;">${opts(sp.cor)}</select></div>
       </div>
     </div>
   `;
@@ -615,6 +632,9 @@ export function bindSquadEvents(rootEl, ui, rerender) {
   });
   rootEl.querySelectorAll('[data-form]').forEach((b) => { b.onclick = () => { setClubTactics({ form: b.dataset.form }); rerender(); }; });
   rootEl.querySelectorAll('[data-strat]').forEach((b) => { b.onclick = () => { setClubTactics({ stratIdx: Number(b.dataset.strat) }); rerender(); }; });
+  rootEl.querySelector('#crSpPen')?.addEventListener('change', (e) => { setClubSetPieceTakers({ pen: e.target.value || null }); });
+  rootEl.querySelector('#crSpFk')?.addEventListener('change', (e) => { setClubSetPieceTakers({ fk: e.target.value || null }); });
+  rootEl.querySelector('#crSpCor')?.addEventListener('change', (e) => { setClubSetPieceTakers({ cor: e.target.value || null }); });
   rootEl.querySelectorAll('[data-train]').forEach((b) => { b.onclick = () => { setTrainingPlan(b.dataset.train); rerender(); }; });
   rootEl.querySelectorAll('[data-focus]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); setFocusPlayer(b.dataset.focus); rerender(); }; });
   rootEl.querySelectorAll('[data-tlist]').forEach((b) => {
@@ -670,7 +690,6 @@ export function bindSquadEvents(rootEl, ui, rerender) {
         document.body.appendChild(ghost);
       };
 
-      // Sur le banc : un maintien de 180 ms attrape la carte (permet aussi de réordonner à l'horizontale)
       if (isBench) {
         holdTimer = setTimeout(() => startDrag(startX, startY), 180);
       }
