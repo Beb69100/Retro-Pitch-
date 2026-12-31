@@ -30,6 +30,14 @@ import {
   showBanner,
   showCoachTip,
 } from './state.js';
+import {
+  clearReplayBuffer,
+  recordReplayFrame,
+  onGoalScoredForReplay,
+  startPendingReplay,
+  isReplayActive,
+  stepReplay,
+} from './replay.js';
 
 let hooks = {
   showTutoModal: () => {},
@@ -528,6 +536,7 @@ function startFreeKick(fx, fy, fouledPlayer, silent = false) {
 export function startWave(isKickOff = false) {
   game.wave += 1; game.waveTime = 0; game.gkDiveY = 0; game.homeGkDiveY = 0;
   resetTacticsAI();
+  clearReplayBuffer();
   hooks.onCornerReady(false);
   game.pendingSetPiece = null; game.pendingLoss = null; game.inputLockTimer = 0;
   game.preshotMateId = null;
@@ -1158,6 +1167,7 @@ function triggerGoal() {
     showBanner('BUT !', `${scorer.name}`, 'goal', 820);
     hooks.reportTutoAction('SHOT', 'Superbe tir cadré au fond des filets !', 700);
   } else {
+    onGoalScoredForReplay(scorer.name, getMinute());
     game.score.home += 1; game.goalPause = 1.3;
     game.afterGoalTurn = 'AWAY';
     bumpPlayerStat(scorer, 'home', 'goals');
@@ -1609,6 +1619,10 @@ export function step(dt) {
     return;
   }
   if (game.paused) return;
+  if (isReplayActive()) {
+  stepReplay(dt);
+  return;
+}
   updateCamera(dt);
 
   if (game.shootout?.active) {
@@ -1723,7 +1737,8 @@ export function step(dt) {
   if (game.goalPause > 0) {
     game.goalPause -= dt;
     if (game.goalPause <= 0 && !game.tuto.active) {
-      if (game.afterGoalTurn === 'AWAY') {
+   if (startPendingReplay()) return;
+   if (game.afterGoalTurn === 'AWAY') {
         game.afterGoalTurn = 'HOME';
         simDefense('Engagement adverse');
       } else {
@@ -2341,4 +2356,7 @@ export function step(dt) {
     }
   }
   if (!game.tuto.active && !game.shootout?.active && game.waveTime >= game.waveMax && game.ball.ownerTeam === 'home') simDefense('Fin de possession');
+  if (!game.tuto.active && !game.shootout?.active && (game.state === 'WAVE_ATTACK' || game.state === 'SET_PIECE')) {
+    recordReplayFrame(dt);
+  }
 }
