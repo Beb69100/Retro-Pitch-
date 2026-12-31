@@ -45,7 +45,6 @@ import {
   bindGameplayHooks,
   startWave,
   doDirectPass,
-  doOneTwoPass,
   doShotFromSwipe,
   doDribble,
   startPitchShootout,
@@ -252,10 +251,8 @@ function setupTutoDrill(stepIdx) {
 
   if (st.id === 'PASS') { mate.hidden = false; owner.x = -6; owner.y = 2; mate.x = 16; mate.y = -10; }
   else if (st.id === 'LOB') { mate.hidden = false; game.away[2].hidden = false; owner.x = -10; owner.y = 4; mate.x = 22; mate.y = -8; game.away[2].x = 6; game.away[2].y = -2; }
-  else if (st.id === 'CALL_AND_PASS') { mate.hidden = false; game.away[2].hidden = false; owner.x = -16; owner.y = 2; mate.x = 2; mate.y = 10; game.away[2].x = 14; game.away[2].y = 2; }
   else if (st.id === 'STOP' || st.id === 'SPRINT') { owner.x = -24; owner.y = 0; owner.autoRun = true; }
   else if (st.id === 'DRIBBLE') { game.away[2].hidden = false; game.away[3].hidden = false; owner.x = -28; owner.y = 0; owner.autoRun = true; game.away[2].x = -2; game.away[2].y = 0; game.away[3].x = 20; game.away[3].y = 1.5; }
-  else if (st.id === 'ONE_TWO') { mate.hidden = false; game.away[2].hidden = false; owner.x = -14; owner.y = -6; mate.x = 4; mate.y = 10; game.away[2].x = 0; game.away[2].y = -4; }
   else if (st.id === 'SHOT') { game.away[0].hidden = false; owner.x = 25; owner.y = 0; game.away[0].x = HALF_L - 1.6; game.away[0].y = 0; }
 
   game.ball.x = owner.x + 1.4; game.ball.y = owner.y; game.ball.ownerId = owner.id; game.ball.ownerTeam = 'home';
@@ -817,7 +814,7 @@ function renderTacticsDrawer() {
 }
 
 /* =========================================================================
-   CONTRÔLES TACTILES DU TERRAIN
+   CONTRÔLES TACTILES DU TERRAIN (APPUI MAINTENU = SPRINT)
    ========================================================================= */
 function findTappedMateScreen(sx, sy, ownerId, maxPx = 44) {
   let best = null, bestD = maxPx;
@@ -844,7 +841,7 @@ function isSwipeAimedAtGoal(owner, dx, dy, isPenalty) {
 
 canvas.addEventListener('pointerdown', (e) => {
   if (game.state === 'SIM_DEFENSE' || game.paused || game.inputLockTimer > 0 || game.pendingSetPiece || game.pendingLoss) return;
-  const r = canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, now = performance.now();
+  const r = canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
 
   if (game.shootout?.active && game.shootout.phase === 'SAVE') {
     handleShootoutSaveInput(clamp(sx / Math.max(1, r.width), 0, 1));
@@ -853,6 +850,7 @@ canvas.addEventListener('pointerdown', (e) => {
 
   const owner = game.home.find((m) => !m.hidden && m.id === game.ball.ownerId);
   const isPenalty = game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY';
+  const isCorner = game.state === 'SET_PIECE' && game.setPieceType === 'CORNER';
 
   if (!isPenalty && !owner && ['PASS', 'LOB', 'THROUGH'].includes(game.ball.mode)) {
     const preshotMate = findTappedMateScreen(sx, sy, game.ball.targetPlayerId, 48);
@@ -868,38 +866,34 @@ canvas.addEventListener('pointerdown', (e) => {
     if (owner) owner.graceTimer = Math.max(owner.graceTimer, 1.05);
   }
 
-  if (!isPenalty && game.activePointers.size > 0 && owner && game.ball.ownerTeam === 'home') {
-    const mate = findTappedMateScreen(sx, sy, owner.id, 52);
-    const hasOtherHeld = [...game.activePointers.values()].some((p) => p.mateId !== mate?.id && Math.hypot(p.sx - p.startX, p.sy - p.startY) < 26);
-    if (mate && hasOtherHeld) {
-      for (const held of game.activePointers.values()) held.usedForOneTwo = true;
-      game.pendingStopReport = null; game.pendingPass = null;
-      doOneTwoPass(mate);
-      return;
-    }
-  }
-
   const directMate = (!isPenalty && game.ball.ownerTeam === 'home' && owner)
     ? findTappedMateScreen(sx, sy, owner.id, 44)
     : null;
 
-  game.activePointers.set(e.pointerId, {
+  const pt = {
     sx, sy, startX: sx, startY: sy,
     mateId: directMate ? directMate.id : null,
-    isDoubleTapSprint: false, usedForOneTwo: false,
-  });
+    isHoldSprint: false,
+    holdTimer: null,
+  };
+  game.activePointers.set(e.pointerId, pt);
 
-  if (!isPenalty && game.ball.ownerTeam === 'home' && owner) {
+  if (!isPenalty && !isCorner && game.ball.ownerTeam === 'home' && owner) {
     game.selectedMateId = directMate ? directMate.id : null;
     if (!directMate) {
-      if (now - game.lastEmptyTapTime < 340) {
+      // Appui maintenu (~200 ms sans glisser) = Sprint
+      pt.holdTimer = setTimeout(() => {
+        pt.holdTimer = null;
+        if (!game.activePointers.has(e.pointerId)) return;
+        const curOwner = game.home.find((m) => !m.hidden && m.id === game.ball.ownerId);
+        if (!curOwner || game.ball.ownerTeam !== 'home' || game.shotPreview) return;
+        if (Math.hypot(pt.sx - pt.startX, pt.sy - pt.startY) >= 16) return;
         game.pendingStopReport = null;
-        owner.sprintHeld = true; owner.stopped = false;
-        const pt = game.activePointers.get(e.pointerId);
-        if (pt) pt.isDoubleTapSprint = true;
+        curOwner.sprintHeld = true;
+        curOwner.stopped = false;
+        pt.isHoldSprint = true;
         reportTutoAction('SPRINT', 'Parfait ! Ton joueur accélère nettement.', 620);
-      }
-      game.lastEmptyTapTime = now;
+      }, 200);
     }
   }
 });
@@ -909,16 +903,17 @@ canvas.addEventListener('pointermove', (e) => {
   if (game.inputLockTimer > 0 || game.pendingSetPiece || game.pendingLoss) { game.shotPreview = null; return; }
   const r = canvas.getBoundingClientRect(); pt.sx = e.clientX - r.left; pt.sy = e.clientY - r.top;
   const dx = pt.sx - pt.startX, dy = pt.sy - pt.startY, len = Math.hypot(dx, dy);
-  if (len > 16) game.pendingStopReport = null;
+  if (len > 16) {
+    game.pendingStopReport = null;
+    if (pt.holdTimer) { clearTimeout(pt.holdTimer); pt.holdTimer = null; }
+  }
 
   const isPenalty = game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY';
   const isCorner = game.state === 'SET_PIECE' && game.setPieceType === 'CORNER';
   const owner = game.home.find((m) => !m.hidden && m.id === game.ball.ownerId);
   const isHorizontalDribble = !isPenalty && !isCorner && Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.15;
-  // L'appel de balle manuel n'est actif que dans le tutoriel (en match, glisser vers le haut tire toujours)
-  const isDirectCallRun = game.tuto.active && !isPenalty && pt.mateId && dy < -20 && Math.abs(dx) < 38 && len < 130;
 
-  if (!isCorner && !pt.usedForOneTwo && !pt.isDoubleTapSprint && !isHorizontalDribble && !isDirectCallRun && owner && game.ball.ownerTeam === 'home' && isSwipeAimedAtGoal(owner, dx, dy, isPenalty)) {
+  if (!isCorner && !pt.isHoldSprint && !isHorizontalDribble && owner && game.ball.ownerTeam === 'home' && isSwipeAimedAtGoal(owner, dx, dy, isPenalty)) {
     game.shotPreview = { pointerId: e.pointerId, dx, dy, power: clamp((len - 18) / 145, 0.2, 1.0) };
   } else if (game.shotPreview && game.shotPreview.pointerId === e.pointerId) {
     game.shotPreview = null;
@@ -926,25 +921,31 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 function clearPointer(pointerId) {
+  const pt = game.activePointers.get(pointerId);
+  if (pt?.holdTimer) clearTimeout(pt.holdTimer);
   game.activePointers.delete(pointerId);
   if (game.shotPreview && game.shotPreview.pointerId === pointerId) game.shotPreview = null;
 }
 
-canvas.addEventListener('pointercancel', (e) => clearPointer(e.pointerId));
+canvas.addEventListener('pointercancel', (e) => {
+  const owner = game.home.find((m) => !m.hidden && m.id === game.ball.ownerId);
+  if (owner) owner.sprintHeld = false;
+  clearPointer(e.pointerId);
+});
 
 canvas.addEventListener('pointerup', (e) => {
-  const pt = game.activePointers.get(e.pointerId); game.activePointers.delete(e.pointerId);
+  const pt = game.activePointers.get(e.pointerId);
+  if (pt?.holdTimer) clearTimeout(pt.holdTimer);
+  game.activePointers.delete(e.pointerId);
   if (game.shotPreview && game.shotPreview.pointerId === e.pointerId) game.shotPreview = null;
   if (!pt) return;
   if (game.inputLockTimer > 0 || game.pendingSetPiece || game.pendingLoss) { game.activePointers.clear(); game.shotPreview = null; return; }
   const dx = pt.sx - pt.startX, dy = pt.sy - pt.startY, len = Math.hypot(dx, dy);
   const owner = game.home.find((m) => !m.hidden && m.id === game.ball.ownerId);
 
-  if (pt.usedForOneTwo) { game.selectedMateId = null; return; }
-
   if (owner) {
     owner.sprintHeld = false;
-    if (pt.isDoubleTapSprint) { game.selectedMateId = null; return; }
+    if (pt.isHoldSprint) { game.selectedMateId = null; return; }
     const isPenalty = game.state === 'SET_PIECE' && game.setPieceType === 'PENALTY';
     const isCorner = game.state === 'SET_PIECE' && game.setPieceType === 'CORNER';
 
@@ -958,18 +959,6 @@ canvas.addEventListener('pointerup', (e) => {
 
     if (!isPenalty && Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.15) {
       doDribble(dx > 0 ? 1 : -1);
-      game.selectedMateId = null; return;
-    }
-    // Appel manuel réservé au tutoriel uniquement
-    if (game.tuto.active && !isPenalty && pt.mateId && dy < -20 && Math.abs(dx) < 38 && len < 130) {
-      const mate = game.home.find((m) => !m.hidden && m.id === pt.mateId);
-      if (mate) {
-        mate.callRunTimer = 3.4; mate.runOffsetX = 22;
-        if (game.tuto.awaitingAction && TUTO_STEPS[game.tuto.stepIdx]?.id === 'CALL_AND_PASS') {
-          game.tuto.phase = 1; game.tuto.runnerId = mate.id;
-          document.getElementById('tutoHudGoal').textContent = '2. Super ! Touche-le pour envoyer la passe devant sa course !';
-        } else { reportTutoAction('CALL_AND_PASS'); }
-      }
       game.selectedMateId = null; return;
     }
     if (!isPenalty && len < 18) {
@@ -991,9 +980,7 @@ canvas.addEventListener('pointerup', (e) => {
         game.selectedMateId = null; return;
       }
       const curTutoId = game.tuto.active ? TUTO_STEPS[game.tuto.stepIdx]?.id : null;
-      if (curTutoId === 'SPRINT') {
-        game.pendingStopReport = { timer: 0.34 };
-      } else {
+      if (curTutoId !== 'SPRINT') {
         owner.stopped = !owner.stopped; owner.autoRun = false;
         if (owner.stopped) {
           sfx.control(); spawnParticles(owner.x, owner.y, 5, 'rgba(220,235,205,0.7)');
