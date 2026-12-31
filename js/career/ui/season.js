@@ -14,8 +14,16 @@ import {
 } from '../state.js';
 import { esc, fmtMoney, kitBadge } from './helpers.js';
 
+const CUP_STAGES = [
+  { stage: 1, label: '16es de finale' },
+  { stage: 2, label: '8es de finale' },
+  { stage: 3, label: 'Quarts de finale' },
+  { stage: 4, label: 'Demi-finale' },
+  { stage: 5, label: 'FINALE' },
+];
+
 function ensureTableUiState(career, ui) {
-  if (!ui.tableSubTab || !['LEAGUE', 'PLAYERS', 'EUROPE', 'NATIONS', 'BALLON'].includes(ui.tableSubTab)) {
+  if (!ui.tableSubTab || !['LEAGUE', 'CUP', 'PLAYERS', 'EUROPE', 'NATIONS', 'BALLON'].includes(ui.tableSubTab)) {
     ui.tableSubTab = 'LEAGUE';
   }
   if (!ui.tableCountry || !career.countries?.[ui.tableCountry]) {
@@ -45,6 +53,82 @@ function renderLeagueSelector(career, ui) {
       <div class="cr-seg">
         <button class="${ui.tableDiv === 1 ? 'active' : ''}" data-tdiv="1">Division 1</button>
         <button class="${ui.tableDiv === 2 ? 'active' : ''}" data-tdiv="2">Division 2</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderCupSubTab(career, club) {
+  const cup = career.cup;
+  const flag = COUNTRIES[career.countryId]?.flag || '🏆';
+  if (!cup || !cup.active) {
+    return `
+      <div class="cr-panel">
+        <label class="cr-lbl">${flag} Coupe Nationale</label>
+        <div class="cr-meta">La Coupe Nationale démarre en Saison 1 (5 tours à élimination directe, des 16es jusqu'à la Finale).</div>
+      </div>
+    `;
+  }
+
+  const log = Array.isArray(cup.log) ? cup.log : [];
+  const statusBadge = cup.won
+    ? `<span class="cr-badge win">🏆 VAINQUEUR</span>`
+    : cup.eliminated
+      ? `<span class="cr-badge loss">Éliminé</span>`
+      : `<span class="cr-badge gold">${esc(cup.roundName || 'En lice')}</span>`;
+
+  const oppClub = cup.opponentId ? career.clubs?.[cup.opponentId] : null;
+
+  return `
+    <div class="cr-panel ${cup.won ? 'accent-gold' : ''}">
+      <div class="cr-kv" style="margin-bottom:4px;">
+        <strong>${flag} Coupe Nationale · S${career.season}</strong>
+        ${statusBadge}
+      </div>
+      ${!cup.won && !cup.eliminated && oppClub ? `
+        <div class="cr-meta">Prochain tour : <b data-club-id="${oppClub.id}" style="cursor:pointer;text-decoration:underline;">${esc(oppClub.name)}</b> (${cup.isHome ? 'Dom.' : 'Ext.'} · OVR ${computeTeamOvr(oppClub)})</div>
+      ` : ''}
+    </div>
+
+    <div class="cr-panel">
+      <label class="cr-lbl">🌳 Parcours de ${esc(club.name)}</label>
+      <div class="cr-stack" style="margin-top:6px;">
+        ${CUP_STAGES.map(({ stage, label }) => {
+          const entry = log.find((x) => x.stage === stage);
+          if (entry) {
+            return `
+              <div class="cr-card" style="cursor:pointer;" data-club-id="${entry.oppId}">
+                <span class="cr-badge ${entry.won ? 'win' : 'loss'}">${entry.won ? '✓' : '✕'}</span>
+                <div class="cr-grow">
+                  <strong>${label}</strong>
+                  <span class="cr-meta">${entry.isHome ? 'Dom.' : 'Ext.'} vs ${esc(entry.oppName)}</span>
+                </div>
+                <span class="cr-badge ${entry.won ? 'win' : 'loss'}">${esc(entry.score || (entry.won ? 'Qualifié' : 'Éliminé'))}</span>
+              </div>
+            `;
+          }
+          if (!cup.won && !cup.eliminated && cup.stage === stage && oppClub) {
+            return `
+              <div class="cr-card picked" style="cursor:pointer;" data-club-id="${oppClub.id}">
+                <span class="cr-badge gold">●</span>
+                <div class="cr-grow">
+                  <strong>${label}</strong>
+                  <span class="cr-meta">${cup.isHome ? 'Dom.' : 'Ext.'} vs ${esc(oppClub.name)} (OVR ${computeTeamOvr(oppClub)})</span>
+                </div>
+                <span class="cr-badge gold">${cup.pendingMatch ? 'À jouer' : 'Qualifié'}</span>
+              </div>
+            `;
+          }
+          return `
+            <div class="cr-card" style="opacity:0.45;">
+              <span class="cr-badge">—</span>
+              <div class="cr-grow">
+                <strong>${label}</strong>
+                <span class="cr-meta">${cup.eliminated ? 'Non atteint' : 'À venir'}</span>
+              </div>
+            </div>
+          `;
+        }).join('')}
       </div>
     </div>
   `;
@@ -138,6 +222,8 @@ export function renderTableTab(career, club, _userLg, ui) {
           : `<span><i class="dot promo"></i>Montée D1</span>`}
       </div>
     `;
+  } else if (ui.tableSubTab === 'CUP') {
+    inner = renderCupSubTab(career, club);
   } else if (ui.tableSubTab === 'PLAYERS' && selLg) {
     const ls = getLeagueStats(career, ui.tableCountry, ui.tableDiv);
     inner = `
@@ -320,9 +406,10 @@ export function renderTableTab(career, club, _userLg, ui) {
 
   return `
     <div class="cr-seg" style="margin-bottom:6px;">
-      <button class="${ui.tableSubTab === 'LEAGUE' ? 'active' : ''}" data-tsub="LEAGUE">Ligues</button>
+      <button class="${ui.tableSubTab === 'LEAGUE' ? 'active' : ''}" data-tsub="LEAGUE">Ligue</button>
+      <button class="${ui.tableSubTab === 'CUP' ? 'active' : ''}" data-tsub="CUP">Coupe</button>
+      <button class="${ui.tableSubTab === 'EUROPE' ? 'active' : ''}" data-tsub="EUROPE">Euro</button>
       <button class="${ui.tableSubTab === 'PLAYERS' ? 'active' : ''}" data-tsub="PLAYERS">Stats</button>
-      <button class="${ui.tableSubTab === 'EUROPE' ? 'active' : ''}" data-tsub="EUROPE">Europe</button>
       <button class="${ui.tableSubTab === 'NATIONS' ? 'active' : ''}" data-tsub="NATIONS">🌍</button>
       <button class="${ui.tableSubTab === 'BALLON' ? 'active' : ''}" data-tsub="BALLON">🏅</button>
     </div>
