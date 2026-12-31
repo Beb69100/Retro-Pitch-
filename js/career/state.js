@@ -69,10 +69,10 @@ export async function openCareerFromSlot(slot) {
 
 function initNationalCup(career) {
   if (!career || career.phase === 'INTRO') {
-    return { active: false, roundName: '', opponentId: null, isHome: true, eliminated: false, won: false, stage: 0 };
+    return { active: false, roundName: '', opponentId: null, isHome: true, eliminated: false, won: false, stage: 0, log: [] };
   }
   const c = career.countries?.[career.countryId];
-  if (!c) return { active: false, roundName: '', opponentId: null, isHome: true, eliminated: false, won: false, stage: 0 };
+  if (!c) return { active: false, roundName: '', opponentId: null, isHome: true, eliminated: false, won: false, stage: 0, log: [] };
   const pool = [...c.leagues[1].clubIds, ...c.leagues[2].clubIds].filter((id) => id !== career.userClubId);
   const opp = pool[Math.floor(Math.random() * pool.length)];
   return {
@@ -85,6 +85,7 @@ function initNationalCup(career) {
     pendingMatch: false,
     eliminated: false,
     won: false,
+    log: [],
   };
 }
 
@@ -111,6 +112,7 @@ function ensureCareerFields(career, runWorldMigration = false) {
   if (!Array.isArray(career.incomingOffers)) career.incomingOffers = [];
   if (!Array.isArray(career.manager?.trophies) && career.manager) career.manager.trophies = [];
   if (!career.cup) career.cup = initNationalCup(career);
+  if (career.cup && !Array.isArray(career.cup.log)) career.cup.log = [];
   if (!career.europe) {
     career.europe = career.phase === 'SEASON'
       ? buildEuropeanCups(career)
@@ -124,6 +126,7 @@ function ensureCareerFields(career, runWorldMigration = false) {
     for (const c of Object.values(career.clubs || {})) {
       ensureClubInfraState(c);
       ensureClubStaff(c);
+      if (!c.setPieces) c.setPieces = { pen: null, fk: null, cor: null };
       if (Array.isArray(c.roster)) {
         c.roster.forEach(ensurePlayerFields);
         c.weeklyWageTotal = c.roster.reduce((s, p) => s + (p.sal || 0), 0);
@@ -136,6 +139,7 @@ function ensureCareerFields(career, runWorldMigration = false) {
     if (userClub) {
       ensureClubInfraState(userClub);
       ensureClubStaff(userClub);
+      if (!userClub.setPieces) userClub.setPieces = { pen: null, fk: null, cor: null };
       if (userClub.roster) userClub.roster.forEach(ensurePlayerFields);
     }
   }
@@ -214,6 +218,17 @@ export function setClubTactics({ form, stratIdx }) {
   if (form && form !== club.form) { club.form = form; changed = true; }
   if (typeof stratIdx === 'number' && stratIdx !== club.stratIdx) { club.stratIdx = stratIdx; changed = true; }
   if (changed) club.adaptLeft = 2;
+  saveActiveCareer();
+}
+
+export function setClubSetPieceTakers({ pen, fk, cor } = {}) {
+  if (!activeCareer) return;
+  const club = activeCareer.clubs[activeCareer.userClubId];
+  if (!club) return;
+  if (!club.setPieces) club.setPieces = { pen: null, fk: null, cor: null };
+  if (typeof pen !== 'undefined') club.setPieces.pen = pen || null;
+  if (typeof fk !== 'undefined') club.setPieces.fk = fk || null;
+  if (typeof cor !== 'undefined') club.setPieces.cor = cor || null;
   saveActiveCareer();
 }
 
@@ -536,13 +551,25 @@ function simulateOtherLeaguesRound(career) {
   }
 }
 
-function applyCupEuroOutcome(career, comp, wonTie, penLabel = '') {
+function applyCupEuroOutcome(career, comp, wonTie, penLabel = '', scoreText = '') {
   const userClub = career.clubs[career.userClubId];
   if (comp === 'EURO') {
     const res = resolveEuroMatch(career, wonTie);
     return `${res.note}${penLabel}`;
   }
   const cup = career.cup;
+  if (!Array.isArray(cup.log)) cup.log = [];
+  const oppClub = career.clubs?.[cup.opponentId];
+  cup.log.push({
+    stage: cup.stage,
+    roundName: cup.roundName,
+    oppId: cup.opponentId,
+    oppName: oppClub?.name || 'Adversaire',
+    oppShort: oppClub?.short || 'ADV',
+    isHome: cup.isHome,
+    score: `${scoreText}${penLabel}`,
+    won: wonTie,
+  });
   cup.pendingMatch = false;
   if (wonTie) {
     if (cup.stage >= 5) {
@@ -596,7 +623,8 @@ async function finalizeShootout(career, wonTie, myPen, oppPen) {
   if (!so) return null;
   const userClub = career.clubs[career.userClubId];
   const penLabel = ` (t.a.b. ${myPen}-${oppPen})`;
-  const cupNote = applyCupEuroOutcome(career, so.comp, wonTie, penLabel);
+  const scoreTxt = career.lastMatchReport ? `${career.lastMatchReport.hg}-${career.lastMatchReport.ag}` : '0-0';
+  const cupNote = applyCupEuroOutcome(career, so.comp, wonTie, penLabel, scoreTxt);
   const outcome = wonTie ? 'W' : 'L';
   applyOutcomeMoraleAndRep(career, userClub, outcome);
 
@@ -699,14 +727,14 @@ export async function recordCareerMatchResult({
         while (!so.finished) stepShootoutKick(so, PEN_DIRS[Math.floor(Math.random() * PEN_DIRS.length)]);
         outcome = so.won ? 'W' : 'L';
         penScore = `${so.myScore}-${so.oppScore}`;
-        cupNote = applyCupEuroOutcome(activeCareer, comp, so.won, ` (t.a.b. ${penScore})`);
+        cupNote = applyCupEuroOutcome(activeCareer, comp, so.won, ` (t.a.b. ${penScore})`, `${myG}-${opG}`);
       } else {
         activeCareer.pendingShootout = so;
         shootoutPending = true;
         cupNote = 'Égalité ! Séance de tirs au but à jouer.';
       }
     } else {
-      cupNote = applyCupEuroOutcome(activeCareer, comp, myG > opG, '');
+      cupNote = applyCupEuroOutcome(activeCareer, comp, myG > opG, '', `${myG}-${opG}`);
     }
   } else {
     const rf = activeCareer.roundFixtures[activeCareer.roundIdx];
@@ -911,6 +939,7 @@ export function toEngineTeamPayload(club) {
     id: club.id, name: club.name, short: club.short, ovr,
     formation: club.form, stratIdx: club.stratIdx,
     homeKit: club.homeKit, awayKit: club.awayKit, adaptLeft: club.adaptLeft || 0,
+    setPieces: club.setPieces || { pen: null, fk: null, cor: null },
     pitch: club.roster.slice(0, 11).map((p, i) => mapPlayer(p, i, false)),
     bench: club.roster.slice(11, 16).map((p, i) => mapPlayer(p, i, true)),
   };
