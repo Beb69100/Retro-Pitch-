@@ -6,8 +6,12 @@ export const EURO_COMPS = {
     name: 'Ligue des Champions',
     short: 'LDC',
     icon: '🏆',
-    winPrize: 1800000,
-    trophyPrize: 8000000,
+    entryPrize: 12000000,
+    winPrize: 1500000,
+    qfPrize: 6000000,
+    sfPrize: 8000000,
+    finalPrize: 10000000,
+    trophyPrize: 6000000,
     repWin: 5,
   },
   UEL: {
@@ -15,8 +19,12 @@ export const EURO_COMPS = {
     name: 'Ligue Europa',
     short: 'EL',
     icon: '🥈',
-    winPrize: 950000,
-    trophyPrize: 4200000,
+    entryPrize: 4000000,
+    winPrize: 600000,
+    qfPrize: 2200000,
+    sfPrize: 3000000,
+    finalPrize: 4000000,
+    trophyPrize: 3000000,
     repWin: 3.5,
   },
   UECL: {
@@ -24,8 +32,12 @@ export const EURO_COMPS = {
     name: 'Ligue Conférence',
     short: 'CONF',
     icon: '🥉',
-    winPrize: 550000,
-    trophyPrize: 2400000,
+    entryPrize: 2000000,
+    winPrize: 350000,
+    qfPrize: 1100000,
+    sfPrize: 1500000,
+    finalPrize: 2000000,
+    trophyPrize: 1600000,
     repWin: 2.0,
   },
 };
@@ -334,7 +346,14 @@ export function resolveEuroMatch(career, wonTie) {
     }
     sortEuroTable(table);
 
-    const prize = wonTie ? Math.round(meta.winPrize * 0.65) : 0;
+    let entryBonus = 0;
+    if (!euro.entryPaid && meta.entryPrize) {
+      euro.entryPaid = true;
+      entryBonus = Math.round(meta.entryPrize * 0.80);
+    }
+    const winBonus = wonTie ? meta.winPrize : 0;
+    const balanceBonus = (euro.stage === 4 && meta.entryPrize) ? Math.round(meta.entryPrize * 0.20) : 0;
+    const prize = entryBonus + winBonus + balanceBonus;
     if (prize && userClub) userClub.budget = Math.round(userClub.budget + prize);
 
     const myRank = table.findIndex((r) => r.clubId === career.userClubId) + 1;
@@ -364,7 +383,8 @@ export function resolveEuroMatch(career, wonTie) {
       const myQf = br.qf.find((t) => t.aId === career.userClubId || t.bId === career.userClubId);
       euro.opponentId = myQf ? (myQf.aId === career.userClubId ? myQf.bId : myQf.aId) : pickRandomOpponent(top8, [career.userClubId]);
       euro.isHome = Math.random() < 0.5;
-      return { note: `${meta.icon} Qualifié en Quarts (${myRank}e de la Phase de ligue) !`, prize };
+      const prizeTxt = prize ? ` (+${(prize / 1e6).toFixed(2)} M€)` : '';
+      return { note: `${meta.icon} Qualifié en Quarts (${myRank}e de la Phase de ligue) !${prizeTxt}`, prize };
     }
     euro.eliminated = true;
     return { note: `${meta.icon} Éliminé en Phase de ligue (${myRank}e/16 · Top 8 requis).`, prize };
@@ -380,7 +400,7 @@ export function resolveEuroMatch(career, wonTie) {
     if (euro.stage >= 7) {
       euro.won = true;
       euro.userLastStage = 'Vainqueur';
-      prize = meta.trophyPrize;
+      prize = (meta.finalPrize || meta.winPrize) + (meta.trophyPrize || 0);
       if (userClub) userClub.budget = Math.round(userClub.budget + prize);
       euro.champions[euro.userComp] = career.userClubId;
       if (!Array.isArray(career.manager.trophies)) career.manager.trophies = [];
@@ -388,7 +408,7 @@ export function resolveEuroMatch(career, wonTie) {
       career.manager.rep = Math.min(99, Math.round(((career.manager.rep || 50) + meta.repWin) * 10) / 10);
       note = `${meta.icon} VAINQUEUR : ${meta.name} ! (+${(prize / 1e6).toFixed(2)} M€)`;
     } else {
-      prize = meta.winPrize;
+      prize = euro.stage === 5 ? (meta.qfPrize || meta.winPrize) : (meta.sfPrize || meta.winPrize);
       if (userClub) userClub.budget = Math.round(userClub.budget + prize);
       euro.stage += 1;
       euro.roundName = EURO_STAGE_NAMES[euro.stage] || 'Tour suivant';

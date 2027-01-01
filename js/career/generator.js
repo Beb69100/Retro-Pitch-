@@ -116,7 +116,27 @@ export function generatePlayerStatCaps(pos, st, ovr, pot) {
   });
 }
 
-// Formule unique de valeur marchande cohérente avec les revenus du club (econV = 3)
+// Hiérarchie salariale par poste (rapport européen : ATT 100, MIL ~85-90, DEF ~75-80, GK ~65-75)
+export function getPosWageFactor(pos) {
+  if (['BU', 'AG', 'AD'].includes(pos)) return 1.0;
+  if (['MOC', 'MG', 'MD', 'MC'].includes(pos)) return 0.88;
+  if (pos === 'MDC') return 0.86;
+  if (['DC', 'DG', 'DD'].includes(pos)) return 0.78;
+  if (pos === 'GK') return 0.70;
+  return 0.88;
+}
+
+// Surcote transferts par poste (ATT +42% vs DC/latéraux, +69% vs gardiens)
+export function getPosValueFactor(pos) {
+  if (['BU', 'AG', 'AD'].includes(pos)) return 1.35;
+  if (['MOC', 'MG', 'MD'].includes(pos)) return 1.15;
+  if (['MC', 'MDC'].includes(pos)) return 1.05;
+  if (['DC', 'DG', 'DD'].includes(pos)) return 0.95;
+  if (pos === 'GK') return 0.80;
+  return 1.0;
+}
+
+// Formule unique de valeur marchande cohérente avec les revenus du club (econV = 5)
 export function calcPlayerValue(ovr, age = 25, pot = ovr, opts = null) {
   const safeOvr = clamp(ovr || 60, 45, 96);
   const baseVal = 260000 * Math.pow(1.158, safeOvr - 60);
@@ -132,8 +152,10 @@ export function calcPlayerValue(ovr, age = 25, pot = ovr, opts = null) {
   const potBonus = (age <= 24 && (pot || safeOvr) > safeOvr + 3)
     ? clamp(1 + (pot - safeOvr - 3) * 0.015, 1, 1.15)
     : 1.0;
+  let posMult = 1.0;
   let contextMult = 1.0;
   if (opts && typeof opts === 'object') {
+    if (opts.pos) posMult = getPosValueFactor(opts.pos);
     const con = opts.con ?? 2;
     if (con >= 4) contextMult *= 1.12;
     else if (con === 3) contextMult *= 1.05;
@@ -145,17 +167,18 @@ export function calcPlayerValue(ovr, age = 25, pot = ovr, opts = null) {
       if (gpm >= 0.45) contextMult *= clamp(1 + (gpm - 0.35) * 0.45, 1, 1.25);
     }
   }
-  return Math.max(60000, Math.round((baseVal * eliteMult * ageFactor * potBonus * contextMult) / 10000) * 10000);
+  return Math.max(60000, Math.round((baseVal * eliteMult * ageFactor * potBonus * posMult * contextMult) / 10000) * 10000);
 }
 
-// Formule unique de salaire hebdomadaire (liée à la note, econV = 4)
-export function calcPlayerWage(ovr) {
+// Formule unique de salaire hebdomadaire (note + poste, econV = 5)
+export function calcPlayerWage(ovr, pos = null) {
   const safeOvr = clamp(ovr || 60, 45, 96);
-  const raw = 4300 * Math.pow(1.124, safeOvr - 60);
-  return Math.max(1600, Math.round(raw / 100) * 100);
+  const posFactor = pos ? getPosWageFactor(pos) : 1.0;
+  const raw = 5600 * Math.pow(1.124, safeOvr - 60) * posFactor;
+  return Math.max(1500, Math.round(raw / 100) * 100);
 }
 
-// Migration automatique des sauvegardes existantes vers attributs v2, plafonds & salaires v4
+// Migration automatique des sauvegardes existantes vers attributs v2, plafonds & économie v5
 export function migratePlayerV2(p) {
   if (!p) return p;
   if (!Array.isArray(p.st) || p.st.length < 5) {
@@ -183,10 +206,11 @@ export function migratePlayerV2(p) {
   if (!Array.isArray(p.stMax) || p.stMax.length < 5) {
     p.stMax = generatePlayerStatCaps(p.pos || 'MC', p.st, p.ovr, p.pot);
   }
-  if ((p.econV || 1) < 4) {
-    p.val = calcPlayerValue(p.ovr, p.age ?? 25, p.pot ?? p.ovr);
-    p.sal = calcPlayerWage(p.ovr);
-    p.econV = 4;
+  if ((p.econV || 1) < 5) {
+    const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0];
+    p.val = calcPlayerValue(p.ovr, p.age ?? 25, p.pot ?? p.ovr, { pos: p.pos, con: p.con, apps: gs[0], goals: gs[1] });
+    p.sal = calcPlayerWage(p.ovr, p.pos);
+    p.econV = 5;
   }
   return p;
 }
@@ -236,8 +260,8 @@ function createPlayer(countryId, clubRep, div, pos, idx, isStarter) {
 
   const st = generatePlayerStats(pos, ovr);
   const stMax = generatePlayerStatCaps(pos, st, ovr, pot);
-  const val = calcPlayerValue(ovr, age, pot);
-  const sal = calcPlayerWage(ovr);
+  const val = calcPlayerValue(ovr, age, pot, { pos });
+  const sal = calcPlayerWage(ovr, pos);
   const known = ovr >= 82 || (div === 1 && clubRep >= 82 && isStarter && ovr >= 78);
 
   return {
@@ -252,7 +276,7 @@ function createPlayer(countryId, clubRep, div, pos, idx, isStarter) {
     st,
     stMax,
     attrV: 2,
-    econV: 4,
+    econV: 5,
     val,
     sal,
     con: randInt(1, 4),

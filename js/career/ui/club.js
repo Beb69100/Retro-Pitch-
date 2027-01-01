@@ -161,11 +161,13 @@ export function renderClubTab(career, club, fix, ui) {
     body = `
       <div class="cr-panel">
         <label class="cr-lbl">Finances hebdomadaires (${fix?.isHome ? 'domicile' : 'extérieur'})</label>
+        ${fin.phaseLabel ? `<div class="cr-meta" style="margin-bottom:4px;">📅 ${esc(fin.phaseLabel)}</div>` : ''}
         <div class="cr-kv"><span>Trésorerie</span><strong class="${club.budget >= 0 ? 'pos' : 'neg'}">${fmtMoney(club.budget)}</strong></div>
         <div class="cr-kv"><span>Droits TV</span><span class="pos">+${fmtMoney(fin.tv)}</span></div>
         <div class="cr-kv"><span>Merchandising (N${club.infra?.merch || 1})</span><span class="pos">+${fmtMoney(fin.merch || 0)}</span></div>
         <div class="cr-kv"><span>Billetterie</span><span class="${fin.tickets > 0 ? 'pos' : 'cr-meta'}">${fin.tickets > 0 ? `+${fmtMoney(fin.tickets)}` : '0 €'}</span></div>
         <div class="cr-kv"><span>Salaires joueurs (${fin.playerCount})</span><span class="neg">-${fmtMoney(fin.wages)}</span></div>
+        ${fin.charges > 0 ? `<div class="cr-kv"><span>Charges & primes hivernales</span><span class="neg">-${fmtMoney(fin.charges)}</span></div>` : ''}
         <div class="cr-kv"><span>Salaires staff</span><span class="neg">-${fmtMoney(staffWage)}</span></div>
         <div class="cr-kv"><span>Entretien infras</span><span class="neg">-${fmtMoney(fin.upkeep)}</span></div>
         <div class="cr-kv total"><span>Net estimé / sem.</span><strong class="${fin.net >= 0 ? 'pos' : 'neg'}">${fin.net >= 0 ? '+' : ''}${fmtMoney(fin.net)}</strong></div>

@@ -104,7 +104,7 @@ function ensurePlayerFields(p) {
   if (typeof p.fit !== 'number') p.fit = 100;
   migratePlayerV2(p);
   ensurePlayerTrait(p);
-  p.val = calcPlayerValue(p.ovr, p.age ?? 25, p.pot ?? p.ovr, { con: p.con, apps: p.gs[0], goals: p.gs[1] });
+  p.val = calcPlayerValue(p.ovr, p.age ?? 25, p.pot ?? p.ovr, { pos: p.pos, con: p.con, apps: p.gs[0], goals: p.gs[1] });
 }
 
 function getCompStatsBucket(p, comp) {

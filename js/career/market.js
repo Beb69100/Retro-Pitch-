@@ -634,13 +634,45 @@ export function counterTransferOffer(career, playerId, offerId, pct = 12) {
 
 export function sellPlayer(career, playerId) { return requestTransferOffers(career, playerId); }
 
+export const COUNTRY_ECON = {
+  ENG: { tvD1: 1.55, tvD2: 1.45, ticket: 1.25 },
+  GER: { tvD1: 1.15, tvD2: 1.18, ticket: 1.15 },
+  ESP: { tvD1: 1.10, tvD2: 0.90, ticket: 0.95 },
+  ITA: { tvD1: 0.95, tvD2: 0.86, ticket: 0.90 },
+  FRA: { tvD1: 0.80, tvD2: 0.78, ticket: 0.82 },
+  POR: { tvD1: 0.68, tvD2: 0.65, ticket: 0.70 },
+  NED: { tvD1: 0.65, tvD2: 0.62, ticket: 0.72 },
+};
+
+export function getCountryEcon(countryId) {
+  return COUNTRY_ECON[countryId] || { tvD1: 0.85, tvD2: 0.80, ticket: 0.85 };
+}
+
+// Cycle de trésorerie européen sur la saison (moyenne annuelle neutre ≈ 1.0)
+export function getSeasonCashflowPhase(roundIdx = 0, totalRounds = 34) {
+  const frac = totalRounds > 1 ? clamp(roundIdx / (totalRounds - 1), 0, 1) : 0.5;
+  if (frac <= 0.14) {
+    return { key: 'SUMMER', label: 'Juil.–Août · Abonnements & 1re tranche TV', tvMult: 1.75, ticketMult: 1.40, chargePct: 0 };
+  }
+  if (frac <= 0.42) {
+    return { key: 'AUTUMN', label: 'Sept.–Nov. · Régime stable', tvMult: 0.85, ticketMult: 1.00, chargePct: 0 };
+  }
+  if (frac <= 0.62) {
+    return { key: 'WINTER', label: 'Déc.–Janv. · Tension hivernale & charges', tvMult: 0.58, ticketMult: 0.88, chargePct: 0.12 };
+  }
+  if (frac <= 0.90) {
+    return { key: 'SPRING', label: 'Fév.–Mai · Tranches TV & coupes', tvMult: 0.96, ticketMult: 1.00, chargePct: 0 };
+  }
+  return { key: 'JUNE', label: 'Juin · Clôture fiscale (30 juin)', tvMult: 1.25, ticketMult: 1.05, chargePct: 0 };
+}
+
 export const INFRA_DEFS = [
-  { key: 'stadium', label: 'Stade', desc: '+6 000 places & recettes billetterie', upgradeCosts: [12000000, 27000000, 57000000, 108000000], upkeepByLvl: [7000, 19000, 38000, 72000, 125000], wearRange: [10, 17] },
-  { key: 'training', label: 'Centre d\'entraînement', desc: 'Progression des attributs + rapide', upgradeCosts: [1350000, 3300000, 7800000, 16500000], upkeepByLvl: [4500, 11000, 22000, 42000, 72000], wearRange: [13, 21] },
-  { key: 'youth', label: 'Centre de formation', desc: 'Meilleurs jeunes promus chaque été', upgradeCosts: [1150000, 2700000, 6600000, 14250000], upkeepByLvl: [3500, 9000, 19000, 36000, 62000], wearRange: [12, 20] },
-  { key: 'scouting', label: 'Centre de recrutement', desc: 'Plafond banque crédits (15→90) & places recruteurs', upgradeCosts: [750000, 1950000, 4800000, 10800000], upkeepByLvl: [2800, 7200, 14500, 27000, 48000], wearRange: [11, 18] },
-  { key: 'medical', label: 'Centre kiné', desc: 'Moins de blessures & + de places kinés', upgradeCosts: [900000, 2250000, 5700000, 12750000], upkeepByLvl: [3200, 8200, 17500, 33000, 56000], wearRange: [11, 18] },
-  { key: 'merch', label: 'Boutique & Merchandising', desc: 'Revenus hebdomadaires (maillots & produits)', upgradeCosts: [1050000, 2700000, 6750000, 15000000], upkeepByLvl: [2800, 7000, 15000, 28000, 48000], wearRange: [10, 16] },
+  { key: 'stadium', label: 'Stade', desc: '+6 000 places & recettes billetterie', upgradeCosts: [12000000, 27000000, 57000000, 108000000], upkeepByLvl: [4500, 14000, 34000, 72000, 135000], wearRange: [10, 17] },
+  { key: 'training', label: 'Centre d\'entraînement', desc: 'Progression des attributs + rapide', upgradeCosts: [1350000, 3300000, 7800000, 16500000], upkeepByLvl: [2800, 8500, 20000, 42000, 78000], wearRange: [13, 21] },
+  { key: 'youth', label: 'Centre de formation', desc: 'Meilleurs jeunes promus chaque été', upgradeCosts: [1150000, 2700000, 6600000, 14250000], upkeepByLvl: [2200, 7000, 18000, 38000, 72000], wearRange: [12, 20] },
+  { key: 'scouting', label: 'Centre de recrutement', desc: 'Plafond banque crédits (15→90) & places recruteurs', upgradeCosts: [750000, 1950000, 4800000, 10800000], upkeepByLvl: [1600, 5500, 13500, 28000, 54000], wearRange: [11, 18] },
+  { key: 'medical', label: 'Centre kiné', desc: 'Moins de blessures & + de places kinés', upgradeCosts: [900000, 2250000, 5700000, 12750000], upkeepByLvl: [1800, 6000, 16000, 34000, 62000], wearRange: [11, 18] },
+  { key: 'merch', label: 'Boutique & Merchandising', desc: 'Revenus hebdomadaires (maillots & produits)', upgradeCosts: [1050000, 2700000, 6750000, 15000000], upkeepByLvl: [1600, 5500, 14000, 28000, 52000], wearRange: [10, 16] },
 ];
 
 export function getInfraUpgradeCost(key, currentLvl) {
@@ -688,33 +720,41 @@ export function renovateInfra(career, key) {
   return { ok: true, msg: 'Rénovation terminée : état remis à 100% !' };
 }
 
-export function computeWeeklyFinance(career, isHomeMatch = false) {
+export function computeWeeklyFinance(career, isHomeMatch = false, opts = {}) {
   const club = career.clubs[career.userClubId];
-  if (!club) return { tv: 0, tickets: 0, merch: 0, wages: 0, staffWages: 0, playerCount: 0, upkeep: 0, upkeepItems: [], net: 0 };
+  if (!club) return { tv: 0, tickets: 0, merch: 0, wages: 0, staffWages: 0, charges: 0, playerCount: 0, upkeep: 0, upkeepItems: [], net: 0, phaseKey: 'AUTUMN', phaseLabel: '' };
   ensureClubInfraState(club);
 
+  const cEcon = getCountryEcon(club.country || career.countryId);
+  const phase = opts.annualized
+    ? { key: 'ANNUAL', label: 'Base annuelle lissée', tvMult: 1.0, ticketMult: 1.0, chargePct: 0 }
+    : getSeasonCashflowPhase(career.roundIdx || 0, career.totalRounds || career.roundFixtures?.length || 34);
+
   const effRep = Math.max(club.rep || 60, computeTeamOvr(club));
-  const tv = club.div === 1
-    ? Math.round((125000 + Math.pow(Math.max(0, effRep - 58), 1.68) * 7400) * 0.75)
-    : Math.round((40000 + Math.pow(Math.max(0, effRep - 48), 1.35) * 2600) * 0.75);
+  const tvRaw = club.div === 1
+    ? (115000 + Math.pow(Math.max(0, effRep - 58), 1.72) * 7200) * cEcon.tvD1 * 0.72
+    : (42000 + Math.pow(Math.max(0, effRep - 48), 1.38) * 2800) * cEcon.tvD2 * 0.78;
+  const tv = Math.round(tvRaw * phase.tvMult);
 
   const fillRate = clamp(0.58 + (effRep - 60) * 0.01, 0.52, 0.96);
-  const ticketPrice = club.div === 1 ? Math.round(18 + Math.max(0, effRep - 66) * 0.90) : 16;
-  const tickets = isHomeMatch ? Math.round((club.stadiumCap || 10000) * fillRate * ticketPrice) : 0;
+  const baseTicketPrice = club.div === 1 ? (19 + Math.max(0, effRep - 66) * 0.95) : 16;
+  const ticketPrice = Math.max(11, Math.round(baseTicketPrice * cEcon.ticket));
+  const tickets = isHomeMatch ? Math.round((club.stadiumCap || 10000) * fillRate * ticketPrice * phase.ticketMult) : 0;
 
   const merchLvl = clamp(club.infra.merch || 1, 1, 5);
   const merchCond = clamp((club.infraCond?.merch ?? 100) / 100, 0.55, 1.0);
-  const merchBase = [18000, 42000, 82000, 150000, 260000][merchLvl - 1] || 18000;
-  const repMult = clamp(0.65 + (effRep - 55) * 0.028, 0.6, 1.9);
-  const merch = Math.round(merchBase * repMult * merchCond);
+  const merchBase = [18000, 44000, 90000, 175000, 320000][merchLvl - 1] || 18000;
+  const repMult = clamp(0.65 + (effRep - 55) * 0.032, 0.6, 2.15);
+  const merch = Math.round(merchBase * repMult * merchCond * (club.div === 1 ? Math.max(0.85, cEcon.ticket) : 0.85));
 
   const wages = club.roster.reduce((s, p) => s + getEffectiveWage(p), 0);
   club.weeklyWageTotal = wages;
+  const charges = Math.round(wages * phase.chargePct);
   const upkeepItems = INFRA_DEFS.map((d) => ({ key: d.key, label: d.label, lvl: club.infra[d.key] || 1, amount: getInfraUpkeep(d.key, club.infra[d.key] || 1) }));
   const upkeep = upkeepItems.reduce((sum, x) => sum + x.amount, 0);
   const staffWages = getWeeklyStaffWage(club);
-  const net = tv + tickets + merch - wages - upkeep - staffWages;
-  return { tv, tickets, merch, wages, staffWages, playerCount: club.roster.length, upkeep, upkeepItems, net };
+  const net = tv + tickets + merch - wages - charges - upkeep - staffWages;
+  return { tv, tickets, merch, wages, staffWages, charges, playerCount: club.roster.length, upkeep, upkeepItems, net, phaseKey: phase.key, phaseLabel: phase.label };
 }
 
 export function applyWeeklyFinance(career, isHomeMatch = false) {

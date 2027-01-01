@@ -112,7 +112,7 @@ function makeYouthPlayer(countryId, baseOvr, forcedPos = null, clubStyle = null)
   }
 
   const stMax = generatePlayerStatCaps(pos, st, ovr, pot);
-  const val = calcPlayerValue(ovr, age, pot);
+  const val = calcPlayerValue(ovr, age, pot, { pos });
   return {
     id: `y_${Date.now()}_${Math.floor(Math.random() * 999999)}`,
     n: `${pick(pool.first)} ${pick(pool.last)}`,
@@ -125,9 +125,9 @@ function makeYouthPlayer(countryId, baseOvr, forcedPos = null, clubStyle = null)
     st,
     stMax,
     attrV: 2,
-    econV: 4,
+    econV: 5,
     val,
-    sal: calcPlayerWage(ovr),
+    sal: calcPlayerWage(ovr, pos),
     con: 3,
     fit: 100,
     mor: 82,
@@ -447,9 +447,9 @@ export function prepareOffseason(career) {
         p.ovr = targetOvr;
       }
 
-      p.val = calcPlayerValue(p.ovr, p.age, p.pot || p.ovr);
-      p.sal = calcPlayerWage(p.ovr);
-      p.econV = 4;
+      p.val = calcPlayerValue(p.ovr, p.age, p.pot || p.ovr, { pos: p.pos, con: p.con });
+      p.sal = calcPlayerWage(p.ovr, p.pos);
+      p.econV = 5;
 
       if (p.age >= (p.ret || 36) && nextRoster.length + 1 >= 14) {
         if (isUser) retiredNames.push(p.n);
