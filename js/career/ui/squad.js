@@ -187,7 +187,7 @@ export function renderPitchVisual(club, { editable = false, userClub = null } = 
         const rev = editable || isPlayerRevealed(p);
         const ovrTxt = rev ? `${p.ovr}` : getScoutedOvrDisplay(p, userClub || club);
         const attrs = editable
-          ? `data-swap="${idx}" data-label="#${p.num} ${esc(shortName)} (${p.pos} ${p.ovr})" style="user-select:none;"`
+          ? `data-swap="${idx}" data-label="#${p.num} ${esc(shortName)} (${p.pos} ${p.ovr})" style="touch-action:pan-x;user-select:none;"`
           : `data-detail="${p.id}"`;
         return `
           <div class="cr-bench-card" ${attrs}>
@@ -592,8 +592,11 @@ export function renderPlayerModal(career, userClub, ui) {
             <div class="cr-kv"><span>Trait (${traitMeta.tierLabel})</span><strong style="color:${traitMeta.tierColor};">${traitMeta.icon} ${esc(traitMeta.label)}</strong></div>
             <div class="cr-meta" style="margin:-2px 0 6px;">${esc(traitMeta.desc)}</div>
           ` : ''}
-          <div class="cr-kv"><span>Matchs / Buts / Passes déc.</span><strong>${gs[0] || 0} m · ${gs[1] || 0} b · ${gs[2] || 0} pd</strong></div>
-          <div class="cr-kv"><span>Cartons (saison)</span><span>🟨 ${gs[4] || 0} (${p.yc || 0}/5) · 🟥 ${gs[5] || 0}</span></div>
+          <div class="cr-kv"><span>Championnat</span><strong>${gs[0] || 0} m · ${gs[1] || 0} b · ${gs[2] || 0} pd</strong></div>
+          ${(p.gsBy?.EURO?.[0] || 0) > 0 ? `<div class="cr-kv"><span>Coupe d'Europe</span><strong>${p.gsBy.EURO[0]} m · ${p.gsBy.EURO[1]} b · ${p.gsBy.EURO[2]} pd</strong></div>` : ''}
+          ${(p.gsBy?.CUP?.[0] || 0) > 0 ? `<div class="cr-kv"><span>Coupe nat.</span><strong>${p.gsBy.CUP[0]} m · ${p.gsBy.CUP[1]} b · ${p.gsBy.CUP[2]} pd</strong></div>` : ''}
+          ${(p.gsBy?.NAT?.[0] || 0) > 0 ? `<div class="cr-kv"><span>Sélection</span><strong>${p.gsBy.NAT[0]} m · ${p.gsBy.NAT[1]} b · ${p.gsBy.NAT[2]} pd</strong></div>` : ''}
+          <div class="cr-kv"><span>Cartons (champ.)</span><span>🟨 ${gs[4] || 0} (${p.yc || 0}/5) · 🟥 ${gs[5] || 0}</span></div>
           ${isMine ? `<div class="cr-kv"><span>Valeur marchande</span><span>${fmtMoney(p.val)}</span></div>` : ''}
           ${p.inj > 0 ? `<div class="cr-kv"><span>Infirmerie</span><strong class="neg">🚑 ${p.inj} sem.</strong></div>` : ''}
           ${p.sus > 0 ? `<div class="cr-kv"><span>Statut</span><strong class="neg">🟥 Suspendu</strong></div>` : ''}
@@ -691,7 +694,7 @@ export function bindSquadEvents(rootEl, ui, rerender) {
       };
 
       if (isBench) {
-        holdTimer = setTimeout(() => startDrag(startX, startY), 180);
+        holdTimer = setTimeout(() => startDrag(startX, startY), 160);
       }
 
       const onMove = (ev) => {
@@ -701,13 +704,15 @@ export function bindSquadEvents(rootEl, ui, rerender) {
 
         if (!started) {
           if (isBench) {
-            if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            if (dy < -6 || (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx) * 0.7)) {
+              startDrag(ev.clientX, ev.clientY);
+            } else if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.4) {
               clearTimeout(holdTimer);
               cleanup();
               return;
+            } else {
+              return;
             }
-            if (Math.abs(dy) > 10) startDrag(ev.clientX, ev.clientY);
-            else return;
           } else {
             if (dist < 6) return;
             startDrag(ev.clientX, ev.clientY);
@@ -733,10 +738,15 @@ export function bindSquadEvents(rootEl, ui, rerender) {
         clearTimeout(holdTimer);
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
+        window.removeEventListener('pointercancel', onCancel);
         el.style.opacity = '';
         if (lastHover) lastHover.classList.remove('picked');
         if (ghost) ghost.remove();
+      };
+
+      const onCancel = () => {
+        if (started) return;
+        cleanup();
       };
 
       const onUp = (ev) => {
@@ -747,16 +757,32 @@ export function bindSquadEvents(rootEl, ui, rerender) {
           if (hit) {
             const toIdx = Number(hit.dataset.swap);
             if (!Number.isNaN(toIdx) && toIdx !== fromIdx) {
+              rootEl._pickSwapIdx = null;
               swapSquadPlayers(fromIdx, toIdx);
               rerender();
             }
           }
+          return;
+        }
+        // Fallback tactile/souris : appui simple sur un joueur puis sur un autre pour échanger
+        if (rootEl._pickSwapIdx !== null && rootEl._pickSwapIdx !== undefined) {
+          const prev = Number(rootEl._pickSwapIdx);
+          rootEl._pickSwapIdx = null;
+          if (!Number.isNaN(prev) && prev !== fromIdx) {
+            swapSquadPlayers(prev, fromIdx);
+            rerender();
+            return;
+          }
+          rerender();
+        } else {
+          rootEl._pickSwapIdx = fromIdx;
+          el.classList.add('picked');
         }
       };
 
       window.addEventListener('pointermove', onMove, { passive: false });
       window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
+      window.addEventListener('pointercancel', onCancel);
     });
   });
 }

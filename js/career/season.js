@@ -384,14 +384,24 @@ export function prepareOffseason(career) {
     const nextRoster = [];
     for (const p of club.roster) {
       const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0, 0, 0, 0, 0];
-      if (gs[0] > 0) {
+      const euro = Array.isArray(p.gsBy?.EURO) ? p.gsBy.EURO : [0, 0, 0, 0, 0, 0, 0];
+      const cup = Array.isArray(p.gsBy?.CUP) ? p.gsBy.CUP : [0, 0, 0, 0, 0, 0, 0];
+      const nat = Array.isArray(p.gsBy?.NAT) ? p.gsBy.NAT : [0, 0, 0, 0, 0, 0, 0];
+      const totMp = (gs[0] || 0) + (euro[0] || 0) + (cup[0] || 0) + (nat[0] || 0);
+      if (totMp > 0) {
         if (!Array.isArray(p.hist)) p.hist = [];
-        p.hist.unshift({ s: career.season, club: club.short, ovr: p.ovr, mp: gs[0], g: gs[1], a: gs[2] });
+        p.hist.unshift({
+          s: career.season, club: club.short, ovr: p.ovr,
+          mp: gs[0] || 0, g: gs[1] || 0, a: gs[2] || 0,
+          euroMp: euro[0] || 0, euroG: euro[1] || 0, euroA: euro[2] || 0,
+          cupMp: cup[0] || 0, cupG: cup[1] || 0, cupA: cup[2] || 0,
+        });
         if (p.hist.length > 10) p.hist.pop();
       }
 
       p.age = (p.age || 24) + 1;
       p.gs = [0, 0, 0, 0, 0, 0, 0];
+      p.gsBy = { EURO: [0, 0, 0, 0, 0, 0, 0], CUP: [0, 0, 0, 0, 0, 0, 0], NAT: [0, 0, 0, 0, 0, 0, 0] };
       p.fit = 100;
       p.inj = 0;
       p.sus = 0;

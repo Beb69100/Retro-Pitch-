@@ -347,44 +347,15 @@ export function startCorner(side = 1) {
   const cornerY = game.cornerSide * (HALF_W - 1.4);
   const taker = getSetPieceTaker('cor', 7);
   const cs = game.cornerSide;
-  const cornerSchemes = [
-    // Classique : 1er poteau, penalty, 2e poteau, 2 retraits
-    [
-      [HALF_L - 7.5, cs * 6.5],
-      [HALF_L - 10.5, 0],
-      [HALF_L - 8.5, -cs * 7.5],
-      [HALF_L - 17.5, cs * 4.5],
-      [HALF_L - 16.5, -cs * 5.0],
-    ],
-    // Coupe au 1er poteau
-    [
-      [HALF_L - 6.3, cs * 8.2],
-      [HALF_L - 7.4, cs * 2.2],
-      [HALF_L - 11.8, -cs * 3.5],
-      [HALF_L - 9.4, -cs * 9.2],
-      [HALF_L - 18.0, cs * 2.5],
-    ],
-    // Train au 2e poteau / point de penalty
-    [
-      [HALF_L - 7.2, -cs * 8.4],
-      [HALF_L - 9.4, -cs * 2.2],
-      [HALF_L - 8.2, cs * 5.6],
-      [HALF_L - 13.5, cs * 1.2],
-      [HALF_L - 18.2, -cs * 5.2],
-    ],
+  // Placement lisible : 4 zones nettes dans la surface (1er poteau, penalty, 2e poteau, retrait axe) sans chevauchement
+  const boxTargets = [
+    [HALF_L - 7.8, cs * 6.8],    // 1er poteau
+    [HALF_L - 10.8, 0],          // point de penalty
+    [HALF_L - 8.4, -cs * 7.2],   // 2e poteau
+    [HALF_L - 17.6, cs * 2.2],   // retrait entrée de surface
   ];
-  const rawScheme = cornerSchemes[Math.floor(Math.random() * cornerSchemes.length)];
-  const boxTargets = rawScheme.map(([tx, ty]) => [
-    clamp(tx + (Math.random() - 0.5) * 1.2, HALF_L - 20, HALF_L - 5.2),
-    clamp(ty + (Math.random() - 0.5) * 1.4, -14, 14),
-  ]);
-  // Les 2 DC (postes 2 et 3) montent dans la surface ; les latéraux (1 et 4) couvrent le contre
-  const boxOrders = [
-    [9, 2, 3, 8, 10, 5, 6, 7],
-    [2, 9, 3, 10, 8, 5, 6, 7],
-    [3, 9, 2, 8, 10, 6, 5, 7],
-  ];
-  const boxOrder = boxOrders[Math.floor(Math.random() * boxOrders.length)];
+  // 4 monteurs prioritaires (BU + 2 DC + ailier opposé) ; les autres couvrent le bord/contre
+  const boxOrder = [9, 2, 3, 8, 10, 5, 6, 7];
   const boxMap = new Map();
   let bIdx = 0;
   for (const idx of boxOrder) {
@@ -404,31 +375,29 @@ export function startCorner(side = 1) {
       p.x = bx; p.y = by;
     } else if (i === 1 || i === 4) {
       // Latéraux en couverture du contre à la ligne médiane
-      p.x = 4; p.y = i === 1 ? -11 : 11;
+      p.x = 2; p.y = i === 1 ? -12 : 12;
     } else {
-      // Soutien aux abords de la surface
-      p.x = HALF_L - 21; p.y = (i % 2 === 0 ? -7 : 7);
+      // Soutien très espacé loin de la surface pour aérer le corner
+      p.x = HALF_L - 25.5; p.y = (i % 2 === 0 ? -10.5 : 10.5);
     }
   });
 
+  const defMarkOrder = [2, 3, 4, 5];
   game.away.forEach((p, i) => {
     p.hidden = Boolean(p.sentOff); p.vx = 0; p.vy = 0; p.speed = 0;
     p.tackleTimer = 0; p.fallTimer = 0; p.diveTimer = 0; p.diveDelay = 0; p.rushing = false;
-    if (i === 0) { p.x = HALF_L - 1.5; p.y = game.cornerSide * 1.2; }
+    if (i === 0) { p.x = HALF_L - 1.5; p.y = game.cornerSide * 1.1; }
     else if (i === 9) {
       // Attaquant adverse prêt à partir en contre à la ligne médiane
-      p.x = 2; p.y = 0;
-    } else if (i <= 5) {
-      const markTgt = boxTargets[i - 1];
-      if (markTgt) {
-        p.x = clamp(markTgt[0] + 1.8, HALF_L - 15.5, HALF_L - 4.2);
-        p.y = clamp(markTgt[1] * 0.88, -13, 13);
-      } else {
-        p.x = HALF_L - 8.5 - (i % 2) * 3.0;
-        p.y = (i - 3) * 4.2;
-      }
+      p.x = 4; p.y = 0;
+    } else if (defMarkOrder.includes(i)) {
+      const mIdx = defMarkOrder.indexOf(i);
+      const markTgt = boxTargets[mIdx];
+      p.x = clamp(markTgt[0] + 2.4, HALF_L - 16.0, HALF_L - 4.4);
+      p.y = clamp(markTgt[1] + (mIdx % 2 === 0 ? -1.1 : 1.1), -13.5, 13.5);
     } else {
-      p.x = HALF_L - 16; p.y = (i - 8) * 5.5;
+      // Milieux adverses hors de la surface pour éviter l'attroupement
+      p.x = HALF_L - 21.5; p.y = (i % 2 === 0 ? -9.5 : 9.5);
     }
   });
 
@@ -445,10 +414,10 @@ export function startCorner(side = 1) {
     if (p.sentOff) p.hidden = true;
     p.facing = Math.PI;
   });
-  separateInitialPlayers({ minDist: 3.6, carrierMargin: 5.0 });
+  separateInitialPlayers({ minDist: 4.4, carrierMargin: 5.5 });
   updateCamera(0, true);
   syncHudControls();
-  showBanner('CORNER !', `${taker.name} au corner · Touche un coéquipier pour centrer`, 'setpiece', 1400);
+  showBanner('CORNER !', `${taker.name} au corner · Touche un coéquipier libre`, 'setpiece', 1400);
 }
 
 export function executeCornerZone() {}
@@ -746,7 +715,7 @@ function simDefense(reason = '') {
   const probGoalRaw = clamp(0.072 - defBonus * 0.003 - gkBonus + (homeSentOffCount - awaySentOffCount) * 0.015 + (attAvg - defAvg) * 0.0032 + awayStrat.lineShift * 0.0014, 0.015, 0.15);
   // Après un but marqué, l'engagement adverse ne doit pas être une occasion « gratuite »
   const probGoal = isKickoffReply ? probGoalRaw * 0.35 : probGoalRaw;
-  const defStamDrain = game.homeStratIdx >= 2 ? 1.15 : (game.homeStratIdx === 0 ? 0.65 : 0.9);
+  const defStamDrain = game.homeStratIdx >= 2 ? 0.95 : (game.homeStratIdx === 0 ? 0.50 : 0.72);
   game.home.forEach((p, i) => { if (i > 0) p.stamina = clamp(p.stamina - defStamDrain, 20, 100); });
 
   const roll = Math.random();
@@ -1037,6 +1006,7 @@ export function doShotFromSwipe(dx, dy, len) {
   const rayRatio = (endX - owner.x) / distGoalX;
   const endY = clamp(owner.y + (goalLineY - owner.y) * rayRatio, -HALF_W - 2, HALF_W + 2);
 
+  const shotDist = isPen ? 11 : Math.hypot(HALF_L - owner.x, owner.y);
   const gk = game.away[0];
   gk.rushing = false;
   if (isPen) {
@@ -1045,9 +1015,11 @@ export function doShotFromSwipe(dx, dy, len) {
     game.gkDiveY = gkGuessRight ? clamp(goalLineY, -GOAL_HALF_W + 0.35, GOAL_HALF_W - 0.35) : (-guessSide * 3.4);
     gk.diveDelay = 0.06;
   } else {
-    if (Math.abs(goalLineY) <= GOAL_HALF_W + 2.2) game.gkDiveY = clamp(goalLineY, -GOAL_HALF_W + 0.3, GOAL_HALF_W - 0.3);
+    const gkErr = (isUnmarkedShot && shotDist < 18) ? (Math.random() - 0.5) * 0.9 : 0;
+    if (Math.abs(goalLineY) <= GOAL_HALF_W + 2.2) game.gkDiveY = clamp(goalLineY + gkErr, -GOAL_HALF_W + 0.3, GOAL_HALF_W - 0.3);
     else game.gkDiveY = clamp(goalLineY * 0.45, -GOAL_HALF_W + 0.35, GOAL_HALF_W - 0.35);
-    gk.diveDelay = game.tuto.active ? 0.22 : clamp(0.085 - ((gk.stats.gk || 80) - 80) * 0.0015, 0.03, 0.12);
+    const baseDelay = (isUnmarkedShot && shotDist < 18) ? 0.16 : 0.105;
+    gk.diveDelay = game.tuto.active ? 0.24 : clamp(baseDelay - ((gk.stats.gk || 80) - 80) * 0.0022, 0.065, 0.22);
   }
   gk.diveTimer = 0.75;
   gk.diveDir = game.gkDiveY >= gk.y ? 1 : -1;
@@ -1071,6 +1043,9 @@ export function doShotFromSwipe(dx, dy, len) {
   game.ball.shotGoalLineY = goalLineY;
   game.ball.shotOverBar = isOverBar;
   game.ball.shotPower = pwr;
+  game.ball.shotDist = shotDist;
+  game.ball.shotIsUnmarked = isUnmarkedShot;
+  game.ball.shotOffense = ownerOff;
   game.ball.gkChecked = false;
   game.ball.wallChecked = !isFK;
 
@@ -1237,7 +1212,7 @@ function finishCatch(receiver) {
   if (wasCornerCross && !game.tuto.active && !game.shootout?.active) {
     const gk = game.away[0];
     if (receiver.x > HALF_L - 8.5 && Math.abs(receiver.y) < 9.0) {
-      const gkClaimProb = clamp(0.22 + ((gk?.stats?.gk || 75) - 75) * 0.01, 0.14, 0.40);
+      const gkClaimProb = clamp(0.16 + ((gk?.stats?.gk || 75) - 75) * 0.008, 0.10, 0.28);
       if (Math.random() < gkClaimProb) {
         sfx.save(); sfx.crowdReact('MISS');
         spawnParticles(receiver.x, receiver.y, 8);
@@ -1259,21 +1234,25 @@ function finishCatch(receiver) {
       const proxPen = closeDefD < 3.4 ? -0.10 : 0;
       const attAerialBonus = getMatchTraitModifiers(receiver.trait).aerialBonus;
       const defAerialBonus = getMatchTraitModifiers(closeDef.trait).aerialBonus;
-      const pWinHeader = clamp(0.42 + (attAir - defAir) * 0.012 + proxPen + attAerialBonus - defAerialBonus, 0.20, 0.72);
+      const pWinHeader = clamp(0.44 + (attAir - defAir) * 0.012 + proxPen + attAerialBonus - defAerialBonus, 0.22, 0.74);
       if (Math.random() > pWinHeader) {
         closeDef.kickTimer = 0.3;
         sfx.pass(); sfx.crowdReact('MISS');
         spawnParticles(closeDef.x, closeDef.y, 8);
-        const dropX = clamp(closeDef.x - 14, 16, HALF_L - 20);
-        const dropY = clamp(closeDef.y * 0.5 + (Math.random() - 0.5) * 10, -18, 18);
+        if (Math.random() < 0.40) {
+          simDefense(`Corner dégagé par ${closeDef.name} !`);
+          return;
+        }
+        const dropX = HALF_L - 23;
+        const dropY = clamp(closeDef.y * 0.35, -10, 10);
         game.ball.ownerId = null; game.ball.ownerTeam = null;
-        game.ball.x = closeDef.x - 1.2; game.ball.y = closeDef.y; game.ball.z = 2.2;
-        game.ball.vx = (dropX - game.ball.x) * 2.7;
-        game.ball.vy = (dropY - game.ball.y) * 2.7;
+        game.ball.x = closeDef.x - 1.2; game.ball.y = closeDef.y; game.ball.z = 2.0;
+        game.ball.vx = (dropX - game.ball.x) * 2.5;
+        game.ball.vy = (dropY - game.ball.y) * 2.5;
         game.ball.isSecondBall = true; game.ball.dropX = dropX; game.ball.dropY = dropY;
         game.ball.mode = 'LOOSE'; game.ball.prevMode = 'LOOSE';
         game.ball.looseTimer = 0;
-        showBanner('SECOND BALLON', `Corner repoussé · ${closeDef.name}`, 'setpiece', 900);
+        showBanner('SECOND BALLON', `Corner dégagé par ${closeDef.name}`, 'setpiece', 950);
         return;
       }
     }
@@ -2014,17 +1993,22 @@ export function step(dt) {
 
   if (!game.tuto.active && !game.shootout?.active) {
     game.elapsed += dt;
-    if (game.homeSquad.bench.length > 0) {
-      if (!game.fatigueSubPrompted) {
-        const tired = game.home.find((p, idx) => idx > 0 && !p.hidden && !p.sentOff && p.stamina < 45);
-        if (tired) {
-          game.fatigueSubPrompted = true;
-          hooks.onQuickSubPrompt(`⚠️ FATIGUE (${tired.name} ${Math.round(tired.stamina)}%) · CHANGEMENTS`);
-        }
-      }
-      if (game.half === 2 && !game.quickSubPrompted && getMinute() >= 60) {
+    if (game.homeSquad.bench.length > 0 && game.half === 2 && (game.subsMade || 0) < 6) {
+      const min = getMinute();
+      const wave = game.subWave || 0;
+      const tiredStarters = game.home.filter((p, idx) => idx > 0 && !p.hidden && !p.sentOff && p.stamina < 48);
+      if (wave === 0 && (min >= 60 || (min >= 52 && tiredStarters.length >= 2))) {
+        game.subWave = 1;
         game.quickSubPrompted = true;
-        hooks.onQuickSubPrompt("🔄 60' · CHANGEMENTS RAPIDES");
+        const left = 6 - (game.subsMade || 0);
+        const label = min < 60 && tiredStarters.length >= 2
+          ? `⚠️ ${min}' · FATIGUE (${tiredStarters.length} joueurs) · VAGUE 1/2`
+          : `🔄 ${min}' · REMPLACEMENTS (Vague 1/2 · ${left} restants)`;
+        hooks.onQuickSubPrompt(label);
+      } else if (wave === 1 && (min >= 75 || (min >= 70 && tiredStarters.filter((p) => p.stamina < 44).length >= 2))) {
+        game.subWave = 2;
+        const left = 6 - (game.subsMade || 0);
+        hooks.onQuickSubPrompt(`🔄 ${min}' · 2e VAGUE DE REMPLACEMENTS (${left} restants)`);
       }
     }
     if (game.elapsed >= game.halfDuration) {
@@ -2531,7 +2515,14 @@ export function step(dt) {
             const sh = game.home.find((p) => p.id === game.ball.passerId);
             if (sh) bumpPlayerStat(sh, 'home', 'onTarget');
           }
-          const reach = (game.tuto.active ? 1.45 : 2.15) + ((gk.stats.gk || 80) - 75) * 0.015 - (game.ball.shotPower > 0.80 ? 0.22 : 0);
+          const gkStat = gk.stats?.gk ?? gk.ovr ?? 80;
+          const shotOff = game.ball.shotOffense ?? 75;
+          const shotDist = game.ball.shotDist ?? 18;
+          const closePen = shotDist < 14 ? 0.26 : (shotDist < 18 ? 0.12 : 0);
+          const unmarkPen = game.ball.shotIsUnmarked ? 0.22 : 0;
+          const powerPen = (game.ball.shotPower ?? 0.6) > 0.72 ? 0.26 : 0;
+          const rawReach = (game.tuto.active ? 1.35 : 1.68) + (gkStat - shotOff) * 0.008 - closePen - unmarkPen - powerPen;
+          const reach = clamp(rawReach, 1.02, 2.22);
           if (Math.abs(game.ball.shotGoalLineY - gk.y) < reach) {
             if (!game.tuto.active && !game.shootout?.active) {
               game.matchStats.away.saves += 1;

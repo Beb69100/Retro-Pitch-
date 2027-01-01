@@ -92,11 +92,27 @@ function initNationalCup(career) {
 function ensurePlayerFields(p) {
   if (!p) return;
   if (!Array.isArray(p.gs) || p.gs.length < 7) p.gs = [0, 0, 0, 0, 0, 0, 0];
+  if (!p.gsBy || typeof p.gsBy !== 'object') {
+    p.gsBy = { EURO: [0, 0, 0, 0, 0, 0, 0], CUP: [0, 0, 0, 0, 0, 0, 0], NAT: [0, 0, 0, 0, 0, 0, 0] };
+  } else {
+    for (const k of ['EURO', 'CUP', 'NAT']) {
+      if (!Array.isArray(p.gsBy[k]) || p.gsBy[k].length < 7) p.gsBy[k] = [0, 0, 0, 0, 0, 0, 0];
+    }
+  }
   if (typeof p.mor !== 'number') p.mor = 75;
   if (typeof p.con !== 'number') p.con = 2;
   if (typeof p.fit !== 'number') p.fit = 100;
   migratePlayerV2(p);
   ensurePlayerTrait(p);
+  p.val = calcPlayerValue(p.ovr, p.age ?? 25, p.pot ?? p.ovr, { con: p.con, apps: p.gs[0], goals: p.gs[1] });
+}
+
+function getCompStatsBucket(p, comp) {
+  ensurePlayerFields(p);
+  if (comp === 'EURO') return p.gsBy.EURO;
+  if (comp === 'CUP') return p.gsBy.CUP;
+  if (comp === 'NAT') return p.gsBy.NAT;
+  return p.gs; // LEAGUE
 }
 
 function ensureCareerFields(career, runWorldMigration = false) {
@@ -477,7 +493,7 @@ function creditSimulatedAiMatch(homeClub, awayClub, scorers) {
   }
 }
 
-function creditMatchGoalsAndAssists({ userClub, oppClub, hClub, aClub, scorers, simulated, playerStats }) {
+function creditMatchGoalsAndAssists({ userClub, oppClub, hClub, aClub, scorers, simulated, playerStats, comp = 'LEAGUE' }) {
   if (simulated) {
     if (!Array.isArray(scorers)) return;
     for (const s of scorers) {
@@ -485,14 +501,14 @@ function creditMatchGoalsAndAssists({ userClub, oppClub, hClub, aClub, scorers, 
       const targetClub = s.side === 'away' ? aClub : hClub;
       const scorer = findPlayerByScorerEntry(targetClub, s);
       if (!scorer) continue;
-      ensurePlayerFields(scorer);
-      scorer.gs[1] += 1;
+      const sBucket = getCompStatsBucket(scorer, comp);
+      sBucket[1] += 1;
       if (targetClub?.id === userClub?.id) scorer.mor = clamp(scorer.mor + 4, 20, 100);
       if (Math.random() < 0.72) {
         const ast = pickAssister(targetClub, scorer.id);
         if (ast) {
-          ensurePlayerFields(ast);
-          ast.gs[2] += 1;
+          const aBucket = getCompStatsBucket(ast, comp);
+          aBucket[2] += 1;
           s.assist = ast.n.split(' ').slice(-1)[0];
           if (targetClub?.id === userClub?.id) ast.mor = clamp(ast.mor + 2, 20, 100);
         }
@@ -507,8 +523,8 @@ function creditMatchGoalsAndAssists({ userClub, oppClub, hClub, aClub, scorers, 
       const targetClub = s.team === 'away' ? oppClub : userClub;
       const scorer = findPlayerByScorerEntry(targetClub, s);
       if (!scorer) continue;
-      ensurePlayerFields(scorer);
-      scorer.gs[1] += 1;
+      const sBucket = getCompStatsBucket(scorer, comp);
+      sBucket[1] += 1;
       if (targetClub?.id === userClub?.id) scorer.mor = clamp(scorer.mor + 4, 20, 100);
     }
   }
@@ -527,8 +543,8 @@ function creditMatchGoalsAndAssists({ userClub, oppClub, hClub, aClub, scorers, 
         }) || null;
       }
       if (target) {
-        ensurePlayerFields(target);
-        target.gs[2] += ps.assists;
+        const aBucket = getCompStatsBucket(target, comp);
+        aBucket[2] += ps.assists;
         if (targetClub.id === userClub?.id) target.mor = clamp(target.mor + 2, 20, 100);
       }
     }
@@ -773,15 +789,15 @@ export async function recordCareerMatchResult({
   if (!shootoutPending) applyOutcomeMoraleAndRep(activeCareer, userClub, outcome);
 
   userClub.roster.forEach((p, idx) => {
-    ensurePlayerFields(p);
+    const bucket = getCompStatsBucket(p, comp);
     if (p.inj > 0) p.inj = Math.max(0, p.inj - 1);
     if (p.sus > 0) p.sus = Math.max(0, p.sus - 1);
-    if (idx < 11) { p.gs[0] += 1; p.fit = clamp(p.fit - 8, 40, 100); }
+    if (idx < 11) { bucket[0] += 1; p.fit = clamp(p.fit - 8, 40, 100); }
     else { p.fit = clamp(p.fit + 9, 40, 100); }
   });
-  oppClub?.roster?.slice(0, 11).forEach((p) => { ensurePlayerFields(p); p.gs[0] += 1; });
+  oppClub?.roster?.slice(0, 11).forEach((p) => { getCompStatsBucket(p, comp)[0] += 1; });
 
-  creditMatchGoalsAndAssists({ userClub, oppClub, hClub, aClub, scorers, simulated, playerStats });
+  creditMatchGoalsAndAssists({ userClub, oppClub, hClub, aClub, scorers, simulated, playerStats, comp });
 
   for (const inj of injuries) {
     const p = userClub.roster.find((x) => x.id === inj.playerId);
@@ -790,9 +806,9 @@ export async function recordCareerMatchResult({
   for (const cd of cards) {
     const p = userClub.roster.find((x) => x.id === cd.playerId);
     if (!p) continue;
-    ensurePlayerFields(p);
-    if (cd.type === 'R') { p.sus = 1; p.gs[5] += 1; }
-    else { p.yc += 1; p.gs[4] += 1; if (p.yc >= 5) { p.yc = 0; p.sus = 1; } }
+    const bucket = getCompStatsBucket(p, comp);
+    if (cd.type === 'R') { p.sus = 1; bucket[5] += 1; }
+    else { p.yc += 1; bucket[4] += 1; if (p.yc >= 5) { p.yc = 0; p.sus = 1; } }
   }
 
   runAiTransferTick(activeCareer);

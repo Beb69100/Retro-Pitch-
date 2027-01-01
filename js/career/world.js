@@ -236,8 +236,11 @@ export function rollIncomingOfferForUser(career) {
   const buyer = buyers[0]?.c;
   if (!buyer) return null;
 
-  const mult = clamp(0.95 + Math.random() * 0.24, 0.92, 1.22);
-  const amount = Math.max(60000, Math.round(((picked.val || 100000) * mult) / 10000) * 10000);
+  const baseRef = Math.max(picked.val || 100000, Math.round((picked.val || 100000) * (picked.transferListed ? 0.92 : 1.08) / 10000) * 10000);
+  const mult = clamp(0.95 + Math.random() * 0.20, 0.92, 1.18);
+  const amount = Math.max(60000, Math.round((baseRef * mult) / 10000) * 10000);
+  const maxMult = picked.transferListed ? 1.16 : 1.32;
+  const maxAmount = Math.max(amount, Math.round((baseRef * maxMult) / 10000) * 10000);
   const offer = {
     id: `inc_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
     playerId: picked.id,
@@ -249,6 +252,8 @@ export function rollIncomingOfferForUser(career) {
     buyerFlag: COUNTRIES[buyer.country]?.flag || '',
     buyerDiv: buyer.div,
     amount,
+    maxAmount,
+    countered: false,
     round: (career.roundIdx || 0) + 1,
   };
   career.incomingOffers.unshift(offer);
@@ -312,4 +317,35 @@ export function rejectIncomingOffer(career, offerId) {
   if (oIdx < 0) return { ok: false, msg: 'Offre introuvable.' };
   const [removed] = list.splice(oIdx, 1);
   return { ok: true, msg: `Offre de ${removed.buyerName} pour ${removed.playerName} refusée.` };
+}
+
+export function counterIncomingOffer(career, offerId, rawAmount) {
+  const list = career?.incomingOffers || [];
+  const oIdx = list.findIndex((o) => o.id === offerId);
+  if (oIdx < 0) return { ok: false, msg: 'Offre introuvable.' };
+  const offer = list[oIdx];
+  const wanted = Math.max(offer.amount + 10000, Math.round((Number(rawAmount) || 0) / 10000) * 10000);
+  if (!Number.isFinite(wanted) || wanted <= offer.amount) {
+    return { ok: false, msg: 'Indique un montant supérieur à l\'offre actuelle.' };
+  }
+  const maxAmt = offer.maxAmount || Math.round(offer.amount * 1.24 / 10000) * 10000;
+  const buyer = career.clubs?.[offer.buyerId];
+  const buyerCap = buyer ? Math.max(offer.amount, buyer.budget || 0) : maxAmt;
+  const ceiling = Math.min(maxAmt, buyerCap > 0 ? buyerCap : maxAmt);
+
+  if (wanted <= ceiling) {
+    offer.amount = wanted;
+    offer.countered = true;
+    offer.status = 'ACCEPTED';
+    return { ok: true, msg: `${offer.buyerName} accepte ta contre-proposition à ${(wanted / 1e6).toFixed(2)} M€ pour ${offer.playerName} !` };
+  }
+  if (wanted <= ceiling * 1.15 && !offer.countered) {
+    const mid = Math.max(offer.amount + 10000, Math.round(((offer.amount + ceiling) * 0.5) / 10000) * 10000);
+    offer.amount = Math.min(mid, ceiling);
+    offer.countered = true;
+    offer.status = 'COUNTER';
+    return { ok: true, msg: `${offer.buyerName} refuse ${(wanted / 1e6).toFixed(2)} M€ mais relance à ${(offer.amount / 1e6).toFixed(2)} M€ (dernière offre).` };
+  }
+  const [removed] = list.splice(oIdx, 1);
+  return { ok: false, msg: `${removed.buyerName} juge ${(wanted / 1e6).toFixed(2)} M€ trop élevé et retire son offre pour ${removed.playerName}.` };
 }

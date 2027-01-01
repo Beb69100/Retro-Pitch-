@@ -383,41 +383,112 @@ function renderCalendarView(career, club) {
   const rounds = career.roundFixtures || [];
   const curIdx = career.roundIdx || 0;
   const hist = Array.isArray(career.history) ? career.history : [];
+  const euro = career.europe;
+  const cup = career.cup;
+  const euroMeta = euro?.active && euro.userComp ? getEuroCompMeta(euro.userComp) : null;
+  const euroRounds = euro?.active && euro.userComp ? (euro.triggerRounds || [4, 8, 12, 16, 20, 24, 28]) : [];
+  const cupRounds = cup?.active ? (cup.triggerRounds || [6, 12, 18, 24, 30]) : [];
+  const euroHist = hist.filter((h) => h.s === career.season && h.r === 'E').slice().reverse();
+  const cupHist = hist.filter((h) => h.s === career.season && h.r === 'C').slice().reverse();
 
-  const rows = rounds.map((rf, idx) => {
+  const items = [];
+  rounds.forEach((rf, idx) => {
     const pair = (rf.pairs || []).find(([h, a]) => h === club.id || a === club.id);
-    if (!pair) return null;
-    const isHome = pair[0] === club.id;
-    const oppId = isHome ? pair[1] : pair[0];
-    const opp = career.clubs[oppId];
-    const wx = WEATHER_TYPES[rf.weather] || WEATHER_TYPES.CLEAR;
-    const isPast = idx < curIdx;
-    const isNext = idx === curIdx;
-    const rec = isPast ? hist.find((h) => h.s === career.season && h.r === rf.round) : null;
-    let scoreBadge = `<span class="cr-badge">${isNext ? 'Suivant' : 'À venir'}</span>`;
-    if (rec) {
-      const myG = isHome ? rec.hg : rec.ag;
-      const opG = isHome ? rec.ag : rec.hg;
-      const cls = myG > opG ? 'win' : myG < opG ? 'loss' : 'draw';
-      scoreBadge = `<span class="cr-badge ${cls}">${rec.hg} - ${rec.ag}</span>`;
-    } else if (isPast) {
-      scoreBadge = `<span class="cr-badge">Joué</span>`;
+    if (pair) {
+      const isHome = pair[0] === club.id;
+      const oppId = isHome ? pair[1] : pair[0];
+      const opp = career.clubs[oppId];
+      const wx = WEATHER_TYPES[rf.weather] || WEATHER_TYPES.CLEAR;
+      const isPast = idx < curIdx;
+      const isNext = idx === curIdx && !euro?.pendingMatch && !cup?.pendingMatch;
+      const rec = isPast ? hist.find((h) => h.s === career.season && h.r === rf.round) : null;
+      let scoreBadge = `<span class="cr-badge">${isNext ? 'Suivant' : 'À venir'}</span>`;
+      if (rec) {
+        const myG = isHome ? rec.hg : rec.ag;
+        const opG = isHome ? rec.ag : rec.hg;
+        const cls = myG > opG ? 'win' : myG < opG ? 'loss' : 'draw';
+        scoreBadge = `<span class="cr-badge ${cls}">${rec.hg} - ${rec.ag}</span>`;
+      } else if (isPast) {
+        scoreBadge = `<span class="cr-badge">Joué</span>`;
+      }
+      items.push({
+        badge: `J${rf.round}`,
+        badgeCls: isNext ? 'gold' : '',
+        title: `${isHome ? 'Dom.' : 'Ext.'} · ${esc(opp?.name || oppId)}`,
+        sub: `${wx.icon} ${wx.label} · OVR ${opp ? computeTeamOvr(opp) : '?'}`,
+        oppId,
+        isPast,
+        isNext,
+        scoreBadge,
+      });
     }
-    return { round: rf.round, isHome, oppId, opp, wx, isPast, isNext, scoreBadge };
-  }).filter(Boolean);
+
+    const rNum = idx + 1;
+    const eIdx = euroRounds.indexOf(rNum);
+    if (eIdx >= 0 && euroMeta && (!euro.eliminated || euroHist[eIdx])) {
+      const rec = euroHist[eIdx] || null;
+      const isPending = Boolean(euro.pendingMatch) && rNum === curIdx;
+      const isPast = Boolean(rec) || (rNum < curIdx && !isPending);
+      const stageLabels = ['Phase ligue J1', 'Phase ligue J2', 'Phase ligue J3', 'Phase ligue J4', 'Quart', 'Demi', 'Finale'];
+      const oppId = !isPast && isPending ? euro.opponentId : (rec ? (rec.oppId || null) : (euro.opponentId && !euro.eliminated && eIdx === (euro.stage || 1) - 1 ? euro.opponentId : null));
+      const opp = oppId ? career.clubs?.[oppId] : null;
+      let scoreBadge = `<span class="cr-badge">${isPending ? 'Suivant' : 'Europe'}</span>`;
+      if (rec) {
+        const myG = rec.isHome === false ? rec.ag : rec.hg;
+        const opG = rec.isHome === false ? rec.hg : rec.ag;
+        const cls = myG > opG ? 'win' : myG < opG ? 'loss' : 'draw';
+        scoreBadge = `<span class="cr-badge ${cls}">${rec.hg} - ${rec.ag}</span>`;
+      }
+      items.push({
+        badge: euroMeta.short || 'EUR',
+        badgeCls: isPending ? 'gold' : '',
+        title: `${euroMeta.icon} ${stageLabels[eIdx] || 'Match européen'}${opp ? ` · ${esc(opp.name)}` : ''}`,
+        sub: `${euroMeta.name}${opp ? ` · OVR ${computeTeamOvr(opp)}` : ' · Tirage à venir'}`,
+        oppId: opp ? oppId : null,
+        isPast,
+        isNext: isPending,
+        scoreBadge,
+        accent: 'border-left:3px solid #60a5fa;',
+      });
+    }
+
+    const cIdx = cupRounds.indexOf(rNum);
+    if (cIdx >= 0 && (!cup.eliminated || cupHist[cIdx])) {
+      const rec = cupHist[cIdx] || null;
+      const isPending = Boolean(cup.pendingMatch) && rNum === curIdx;
+      const isPast = Boolean(rec) || (rNum < curIdx && !isPending);
+      const oppId = isPending ? cup.opponentId : (rec?.oppId || null);
+      const opp = oppId ? career.clubs?.[oppId] : null;
+      let scoreBadge = `<span class="cr-badge">${isPending ? 'Suivant' : 'Coupe'}</span>`;
+      if (rec) {
+        scoreBadge = `<span class="cr-badge">${rec.hg} - ${rec.ag}</span>`;
+      }
+      items.push({
+        badge: 'CP',
+        badgeCls: isPending ? 'gold' : '',
+        title: `🏅 Coupe nat.${opp ? ` · ${esc(opp.name)}` : ''}`,
+        sub: `${isPending ? esc(cup.roundName || 'Tour à jouer') : 'Coupe nationale'}${opp ? ` · OVR ${computeTeamOvr(opp)}` : ''}`,
+        oppId: opp ? oppId : null,
+        isPast,
+        isNext: isPending,
+        scoreBadge,
+        accent: 'border-left:3px solid #eab308;',
+      });
+    }
+  });
 
   return `
     <div class="cr-panel">
-      <label class="cr-lbl">Calendrier · ${career.phase === 'INTRO' ? 'Intro' : `Saison ${career.season}`} (${rows.length} journées)</label>
-      <div class="cr-meta">Touche un adversaire pour inspecter son effectif et sa compo.</div>
+      <label class="cr-lbl">Calendrier · ${career.phase === 'INTRO' ? 'Intro' : `Saison ${career.season}`} (${items.length} matchs)</label>
+      <div class="cr-meta">Championnat, Coupe d'Europe et Coupe nat. · Touche un adversaire pour inspecter sa compo.</div>
     </div>
     <div class="cr-stack">
-      ${rows.map((r) => `
-        <div class="cr-card ${r.isNext ? 'picked' : ''}" style="${r.isPast ? 'opacity:0.78;' : ''}cursor:pointer;" data-club-id="${r.oppId}">
-          <span class="cr-badge ${r.isNext ? 'gold' : ''}">J${r.round}</span>
+      ${items.map((r) => `
+        <div class="cr-card ${r.isNext ? 'picked' : ''}" style="${r.isPast ? 'opacity:0.78;' : ''}${r.oppId ? 'cursor:pointer;' : ''}${r.accent || ''}" ${r.oppId ? `data-club-id="${r.oppId}"` : ''}>
+          <span class="cr-badge ${r.badgeCls}">${r.badge}</span>
           <div class="cr-grow">
-            <strong>${r.isHome ? 'Dom.' : 'Ext.'} · ${esc(r.opp?.name || r.oppId)}</strong>
-            <span class="cr-meta">${r.wx.icon} ${r.wx.label} · OVR ${r.opp ? computeTeamOvr(r.opp) : '?'}</span>
+            <strong>${r.title}</strong>
+            <span class="cr-meta">${r.sub}</span>
           </div>
           ${r.scoreBadge}
         </div>

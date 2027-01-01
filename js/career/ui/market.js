@@ -1,7 +1,7 @@
 import { COUNTRIES } from '../../data/countries.js';
 import { saveActiveCareer } from '../state.js';
 import { TRAIT_LIST, getTraitMeta } from '../traits.js';
-import { acceptIncomingOffer, rejectIncomingOffer } from '../world.js';
+import { acceptIncomingOffer, rejectIncomingOffer, counterIncomingOffer } from '../world.js';
 import {
   ALL_POSITIONS,
   STAT_FILTER_DEFS,
@@ -281,7 +281,7 @@ export function renderMarketTab(career, club, ui) {
             <span class="cr-pos ${posGroup(p.pos)}">${p.pos}</span>
             <div class="cr-grow" data-detail="${p.id}" style="cursor:pointer;">
               <strong>${esc(p.n)} <span class="cr-ovr-pill ${p.known ? ovrClass(p.ovr) : 'fog'}">${ovrTxt}</span>${renderTraitTag(p)}${isListed ? ` <span class="cr-tag warn">🏷️</span>` : ''}</strong>
-              <span class="cr-meta">${p.age} ans · ${esc(c.name)} · ${fmtMoney(buyPrice)}</span>
+              <span class="cr-meta">${p.age} ans · <span data-club-id="${c.id}" style="text-decoration:underline;cursor:pointer;">${esc(c.name)}</span> · ${fmtMoney(buyPrice)}</span>
             </div>
             <div class="cr-actions-inline">
               ${!p.known ? `<button class="cr-btn-ghost xs" data-scout="${p.id}" title="Observer">👁️</button>` : ''}
@@ -344,18 +344,31 @@ export function renderMarketTab(career, club, ui) {
         <div class="cr-panel accent-gold">
           <label class="cr-lbl">Offres spontanées reçues (${incoming.length})</label>
           <div class="cr-stack" style="margin-top:4px;">
-            ${incoming.map((o) => `
-              <div class="cr-card" style="padding:8px 10px;">
-                <div class="cr-grow" data-detail="${o.playerId}" style="cursor:pointer;">
-                  <strong>${esc(o.playerName)} <span class="cr-ovr-pill ${ovrClass(o.playerOvr)}">${o.playerOvr}</span></strong>
-                  <span class="cr-meta">${o.buyerFlag} ${esc(o.buyerName)} · <b class="pos">${fmtMoney(o.amount)}</b></span>
+            ${incoming.map((o) => {
+              const suggestedM = ((o.amount * 1.15) / 1e6).toFixed(2);
+              return `
+              <div class="cr-card" style="flex-direction:column;align-items:stretch;gap:6px;padding:8px 10px;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <div class="cr-grow" data-detail="${o.playerId}" style="cursor:pointer;">
+                    <strong>${esc(o.playerName)} <span class="cr-ovr-pill ${ovrClass(o.playerOvr)}">${o.playerOvr}</span></strong>
+                    <span class="cr-meta"><span data-club-id="${o.buyerId}" style="text-decoration:underline;cursor:pointer;">${o.buyerFlag} ${esc(o.buyerName)}</span> · <b class="pos">${fmtMoney(o.amount)}</b>${o.status === 'ACCEPTED' ? ' · <i>Accepté</i>' : o.status === 'COUNTER' ? ' · <i>Dernière offre</i>' : ''}</span>
+                  </div>
+                  <div class="cr-actions-inline">
+                    <button class="cr-btn-primary xs" data-inc-acc="${o.id}">Accepter</button>
+                    <button class="cr-btn-danger xs" data-inc-rej="${o.id}">Refuser</button>
+                  </div>
                 </div>
-                <div class="cr-actions-inline">
-                  <button class="cr-btn-primary xs" data-inc-acc="${o.id}">Accepter</button>
-                  <button class="cr-btn-danger xs" data-inc-rej="${o.id}">Refuser</button>
+                ${o.status !== 'ACCEPTED' ? `
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  ${!o.countered ? `<button class="cr-btn-ghost xs" data-inc-pct="${o.id}" data-pct="15">+15%</button>` : ''}
+                  ${!o.countered ? `<button class="cr-btn-ghost xs" data-inc-pct="${o.id}" data-pct="30">+30%</button>` : ''}
+                  <input type="number" step="0.1" min="${(o.amount / 1e6 + 0.1).toFixed(2)}" value="${suggestedM}" data-inc-input="${o.id}" class="cr-input" style="flex:1;min-width:80px;padding:4px 6px;font-size:11px;" aria-label="Contre-proposition en M€" />
+                  <button class="cr-btn-gold xs" data-inc-custom="${o.id}">Proposer M€</button>
                 </div>
+                ` : ''}
               </div>
-            `).join('')}
+              `;
+            }).join('')}
           </div>
         </div>
       ` : ''}
@@ -559,6 +572,28 @@ export function bindMarketEvents(rootEl, career, ui, rerender) {
   });
   rootEl.querySelectorAll('[data-inc-rej]').forEach((b) => {
     b.onclick = async (e) => { e.stopPropagation(); ui.noticeMsg = rejectIncomingOffer(career, b.dataset.incRej).msg; await saveActiveCareer(); rerender(); };
+  });
+  rootEl.querySelectorAll('[data-inc-pct]').forEach((b) => {
+    b.onclick = async (e) => {
+      e.stopPropagation();
+      const offer = (career.incomingOffers || []).find((o) => o.id === b.dataset.incPct);
+      if (!offer) return;
+      const pct = Number(b.dataset.pct) || 15;
+      const amt = Math.round((offer.amount * (1 + pct / 100)) / 10000) * 10000;
+      ui.noticeMsg = counterIncomingOffer(career, offer.id, amt).msg;
+      await saveActiveCareer(); rerender();
+    };
+  });
+  rootEl.querySelectorAll('[data-inc-custom]').forEach((b) => {
+    b.onclick = async (e) => {
+      e.stopPropagation();
+      const id = b.dataset.incCustom;
+      const inp = rootEl.querySelector(`[data-inc-input="${id}"]`);
+      const mVal = parseFloat(String(inp?.value || '').replace(',', '.'));
+      if (!Number.isFinite(mVal) || mVal <= 0) { ui.noticeMsg = 'Montant invalide.'; rerender(); return; }
+      ui.noticeMsg = counterIncomingOffer(career, id, Math.round(mVal * 1e6)).msg;
+      await saveActiveCareer(); rerender();
+    };
   });
 
   rootEl.querySelectorAll('[data-ask-offers]').forEach((b) => {

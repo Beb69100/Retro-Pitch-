@@ -117,20 +117,35 @@ export function generatePlayerStatCaps(pos, st, ovr, pot) {
 }
 
 // Formule unique de valeur marchande cohérente avec les revenus du club (econV = 3)
-export function calcPlayerValue(ovr, age = 25, pot = ovr) {
+export function calcPlayerValue(ovr, age = 25, pot = ovr, opts = null) {
   const safeOvr = clamp(ovr || 60, 45, 96);
   const baseVal = 260000 * Math.pow(1.158, safeOvr - 60);
+  // Prime de marché pour les joueurs d'élite (80+ OVR) sans bouleverser l'économie D2/milieu de tableau
+  const eliteMult = safeOvr >= 80 ? 1 + (safeOvr - 80) * 0.14 : 1.0;
   let ageFactor = 1.0;
-  if (age <= 21) ageFactor = 1.25;
-  else if (age <= 24) ageFactor = 1.12;
+  if (age <= 21) ageFactor = 1.28;
+  else if (age <= 24) ageFactor = 1.16;
   else if (age <= 27) ageFactor = 1.00;
-  else if (age <= 29) ageFactor = 0.86;
-  else if (age <= 31) ageFactor = 0.66;
-  else ageFactor = 0.44;
+  else if (age <= 29) ageFactor = 0.85;
+  else if (age <= 31) ageFactor = 0.65;
+  else ageFactor = 0.42;
   const potBonus = (age <= 24 && (pot || safeOvr) > safeOvr + 3)
     ? clamp(1 + (pot - safeOvr - 3) * 0.015, 1, 1.15)
     : 1.0;
-  return Math.max(60000, Math.round((baseVal * ageFactor * potBonus) / 10000) * 10000);
+  let contextMult = 1.0;
+  if (opts && typeof opts === 'object') {
+    const con = opts.con ?? 2;
+    if (con >= 4) contextMult *= 1.12;
+    else if (con === 3) contextMult *= 1.05;
+    else if (con <= 1) contextMult *= 0.82;
+    const apps = opts.apps || 0;
+    const goals = opts.goals || 0;
+    if (apps >= 5 && goals > 0) {
+      const gpm = goals / apps;
+      if (gpm >= 0.45) contextMult *= clamp(1 + (gpm - 0.35) * 0.45, 1, 1.25);
+    }
+  }
+  return Math.max(60000, Math.round((baseVal * eliteMult * ageFactor * potBonus * contextMult) / 10000) * 10000);
 }
 
 // Formule unique de salaire hebdomadaire (liée à la note, econV = 4)

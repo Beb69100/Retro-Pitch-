@@ -143,7 +143,7 @@ function computeEuroPlayerStats(career, clubIds, userClubId) {
     if (!c?.roster) continue;
     const flag = COUNTRIES[c.country]?.flag || '';
     for (const p of c.roster) {
-      const gs = Array.isArray(p.gs) ? p.gs : [0, 0, 0, 0, 0, 0, 0];
+      const gs = Array.isArray(p.gsBy?.EURO) ? p.gsBy.EURO : [0, 0, 0, 0, 0, 0, 0];
       const mp = gs[0] || 0;
       const g = gs[1] || 0;
       const a = gs[2] || 0;
@@ -277,9 +277,9 @@ export function renderTableTab(career, club, _userLg, ui) {
             : `<span class="cr-badge">${ids.length} clubs</span>`}
         </div>
         ${isMineComp && euro.opponentId && !euro.eliminated && !euro.won ? `
-          <div class="cr-meta" style="margin-top:4px;">Prochain duel : <b>${esc(career.clubs?.[euro.opponentId]?.name || '')}</b> (${euro.isHome ? 'Dom.' : 'Ext.'})</div>
+          <div class="cr-meta" style="margin-top:4px;">Prochain duel : <b data-club-id="${euro.opponentId}" style="text-decoration:underline;cursor:pointer;">${esc(career.clubs?.[euro.opponentId]?.name || '')}</b> (${euro.isHome ? 'Dom.' : 'Ext.'})</div>
         ` : ''}
-        ${champId && career.clubs?.[champId] ? `<div class="cr-meta" style="margin-top:4px;">Champion : <b>${esc(career.clubs[champId].name)}</b></div>` : ''}
+        ${champId && career.clubs?.[champId] ? `<div class="cr-meta" style="margin-top:4px;">Champion : <b data-club-id="${champId}" style="text-decoration:underline;cursor:pointer;">${esc(career.clubs[champId].name)}</b></div>` : ''}
       </div>
 
       ${euro?.brackets?.[compKey] ? (() => {
@@ -290,7 +290,9 @@ export function renderTableTab(career, club, _userLg, ui) {
           const b = career.clubs?.[t.bId]?.short || '—';
           const sc = t.ga !== null && t.gb !== null ? `<b>${t.ga}-${t.gb}${t.pen ? ' (tab)' : ''}</b>` : '<span class="cr-meta">vs</span>';
           const me = t.aId === club.id || t.bId === club.id;
-          return `<div class="cr-kv ${me ? 'pos' : ''}" style="font-size:12px;"><span>${esc(a)}</span>${sc}<span>${esc(b)}</span></div>`;
+          const aAttr = t.aId ? `data-club-id="${t.aId}" style="cursor:pointer;text-decoration:underline;"` : '';
+          const bAttr = t.bId ? `data-club-id="${t.bId}" style="cursor:pointer;text-decoration:underline;"` : '';
+          return `<div class="cr-kv ${me ? 'pos' : ''}" style="font-size:12px;"><span ${aAttr}>${esc(a)}</span>${sc}<span ${bAttr}>${esc(b)}</span></div>`;
         };
         return `
           <div class="cr-panel">

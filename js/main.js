@@ -109,33 +109,113 @@ function showQuickSubPrompt(titleText = "🔄 60' · CHANGEMENTS RAPIDES") {
   if (qb) qb.style.display = 'flex';
 }
 
+function getSlotGroup(role) {
+  if (['DC', 'DG', 'DD'].includes(role)) return 'DEF';
+  if (['MDC', 'MC', 'MOC', 'MG', 'MD'].includes(role)) return 'MID';
+  if (['BU', 'AG', 'AD'].includes(role)) return 'ATT';
+  return 'MID';
+}
+function isFullbackRole(role) { return role === 'DG' || role === 'DD'; }
+function isWingerSlot(role) { return ['AG', 'AD', 'MG', 'MD'].includes(role); }
 function isAttRole(role) { return ['BU', 'AG', 'AD', 'MOC', 'MG', 'MD'].includes(role); }
 function isDefRole(role) { return ['DC', 'DG', 'DD', 'MDC'].includes(role); }
+
+function getSlotLabelForIndex(idx, player) {
+  const layout = PITCH_LAYOUTS[game.homeFormation] || PITCH_LAYOUTS['433'];
+  return (layout[idx] && layout[idx][0]) || player.role || 'MC';
+}
+
+function getBenchDefenseRating(b) {
+  return b.stats?.defense ?? b.stats?.defending ?? b.ovr ?? 70;
+}
+function getBenchOffenseRating(b) {
+  return b.stats?.offense ?? b.stats?.shooting ?? b.ovr ?? 70;
+}
 
 function applyQuickAutoSubs(mode) {
   const pitch = game.homeSquad.pitch;
   const bench = game.homeSquad.bench;
   if (!bench.length) return;
 
-  const candidatesOut = pitch
-    .map((p, idx) => ({ p, idx }))
-    .filter(({ p, idx }) => idx > 0 && !p.hidden && !p.sentOff)
-    .sort((a, b) => a.p.stamina - b.p.stamina);
+  const remainingTotal = Math.max(0, 6 - (game.subsMade || 0));
+  const waveLimit = Math.min(3, remainingTotal);
+  if (waveLimit <= 0) return;
+
+  const starters = pitch
+    .map((p, idx) => ({ p, idx, slot: getSlotLabelForIndex(idx, p), grp: getSlotGroup(getSlotLabelForIndex(idx, p)) }))
+    .filter(({ p, idx }) => idx > 0 && !p.hidden && !p.sentOff);
+
+  let candidatesOut;
+  if (mode === 'ATT') {
+    // Priorité : attaquants / ailiers / milieux offensifs fatigués, jamais remplacer un DC par un BU
+    candidatesOut = starters
+      .filter(({ slot, grp }) => grp === 'ATT' || ['MOC', 'MG', 'MD', 'MC'].includes(slot))
+      .sort((a, b) => {
+        const aPri = a.grp === 'ATT' ? -12 : (['MOC', 'MG', 'MD'].includes(a.slot) ? -6 : 0);
+        const bPri = b.grp === 'ATT' ? -12 : (['MOC', 'MG', 'MD'].includes(b.slot) ? -6 : 0);
+        return (a.p.stamina + aPri) - (b.p.stamina + bPri);
+      });
+  } else {
+    // DEF : priorité aux défenseurs et milieux fatigués, et ailiers (remplacés par latéraux frais si dispo)
+    candidatesOut = starters
+      .filter(({ slot, grp }) => grp === 'DEF' || grp === 'MID' || isWingerSlot(slot))
+      .sort((a, b) => {
+        const aPri = a.grp === 'DEF' ? -10 : (a.grp === 'MID' ? -6 : 0);
+        const bPri = b.grp === 'DEF' ? -10 : (b.grp === 'MID' ? -6 : 0);
+        return (a.p.stamina + aPri) - (b.p.stamina + bPri);
+      });
+  }
 
   let made = 0;
-  for (const { p: pOut, idx: pitchIdx } of candidatesOut) {
-    if (made >= 3 || !bench.length) break;
+  for (const { p: pOut, idx: pitchIdx, slot, grp } of candidatesOut) {
+    if (made >= waveLimit || !bench.length) break;
     let bestBIdx = -1;
     let bestScore = -999;
+
     bench.forEach((b, bIdx) => {
-      const nat = b.naturalRole || b.role;
+      const nat = b.naturalRole && b.naturalRole !== 'SUB' ? b.naturalRole : b.role;
       if (nat === 'GK' || (b.stats?.gk || 0) >= 55) return;
-      let sc = (b.stamina || 100) * 0.6 + (b.ovr || 70) * 0.8;
-      if (mode === 'ATT' && isAttRole(nat)) sc += 25;
-      if (mode === 'DEF' && isDefRole(nat)) sc += 25;
+      const bGrp = getSlotGroup(nat);
+      const stam = b.stamina ?? 100;
+      const defStat = getBenchDefenseRating(b);
+      const offStat = getBenchOffenseRating(b);
+      const ovr = b.ovr || 70;
+
+      // Ne pas faire entrer un joueur nettement moins frais que le titulaire
+      if (stam < Math.min(62, (pOut.stamina ?? 100) + 4)) return;
+
+      let sc = -999;
+      if (mode === 'ATT') {
+        // Strict : pour un poste ATT ou ailier, il faut un joueur offensif (jamais un défenseur en attaque)
+        if (grp === 'ATT' && !isAttRole(nat)) return;
+        if (grp === 'MID' && bGrp === 'DEF') return;
+        const exactBonus = nat === slot ? 28 : (bGrp === grp ? 16 : (isAttRole(nat) ? 8 : 0));
+        sc = stam * 0.45 + offStat * 0.8 + ovr * 0.35 + exactBonus;
+      } else {
+        // DEF :
+        // - Poste défensif : uniquement un défenseur (ou MDC en dernier recours pour DC)
+        if (grp === 'DEF' && !isDefRole(nat)) return;
+        // - Ailier : on privilégie un latéral frais (DG/DD) pour verrouiller le couloir
+        if (isWingerSlot(slot)) {
+          if (!isFullbackRole(nat) && nat !== slot && nat !== 'MDC') return;
+          const fbBonus = isFullbackRole(nat) ? 26 : 10;
+          sc = stam * 0.45 + defStat * 0.85 + ovr * 0.3 + fbBonus;
+        } else if (grp === 'MID') {
+          // Milieu : joueur frais avec la meilleure note en défense (MDC/MC/latéral selon profil)
+          if (bGrp === 'ATT' && !['MOC', 'MG', 'MD'].includes(nat)) return;
+          const midBonus = nat === 'MDC' ? 24 : (bGrp === 'MID' ? 14 : (bGrp === 'DEF' ? 12 : 0));
+          sc = stam * 0.45 + defStat * 0.9 + ovr * 0.3 + midBonus;
+        } else {
+          // Défense pure
+          const exactBonus = nat === slot ? 30 : (bGrp === 'DEF' ? 18 : 6);
+          sc = stam * 0.45 + defStat * 0.85 + ovr * 0.3 + exactBonus;
+        }
+      }
+
       if (sc > bestScore) { bestScore = sc; bestBIdx = bIdx; }
     });
-    if (bestBIdx < 0) break;
+
+    if (bestBIdx < 0) continue;
     const pIn = bench[bestBIdx];
     pIn.x = pOut.x; pIn.y = pOut.y; pIn.role = pOut.role; pOut.role = 'SUB';
     pIn.hidden = pOut.hidden; pOut.hidden = false;
@@ -143,6 +223,7 @@ function applyQuickAutoSubs(mode) {
     bench[bestBIdx] = pOut;
     if (game.ball.ownerId === pOut.id) game.ball.ownerId = pIn.id;
     made += 1;
+    game.subsMade = (game.subsMade || 0) + 1;
   }
 
   if (mode === 'ATT') game.homeStratIdx = Math.min(STRATEGIES.length - 1, Math.max(game.homeStratIdx, 2));
@@ -150,11 +231,12 @@ function applyQuickAutoSubs(mode) {
 
   if (made > 0) {
     sfx.whistle(false);
+    const left = Math.max(0, 6 - (game.subsMade || 0));
     showBanner(
       mode === 'ATT' ? 'CHANGEMENTS OFFENSIFS' : 'CHANGEMENTS DÉFENSIFS',
-      `${made} joueur(s) frais entré(s) en jeu !`,
+      `${made} entrant(s) ciblé(s) · ${left} changement(s) restant(s)`,
       'setpiece',
-      1300
+      1400
     );
   }
 }
@@ -618,6 +700,8 @@ function startHalf(n) {
   game.fatigueSubPrompted = false;
   if (n === 1) {
     game.quickSubPrompted = false;
+    game.subWave = 0;
+    game.subsMade = 0;
     game.matchScorers = [];
     game.matchStats = createEmptyMatchStats();
   } else if (n === 2) {
