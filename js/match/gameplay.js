@@ -42,8 +42,8 @@ import {
   stepReplay,
 } from './replay.js';
 
-const OFFSIDE_MARGIN = 0.4;     // bride des coéquipiers derrière la ligne
-const OFFSIDE_TOLERANCE = 0.4;  // seuil de la faute (ancienne marge : 1.4 / bride 1.2)
+const OFFSIDE_MARGIN = 0.9;     // bride des coéquipiers derrière la ligne
+const OFFSIDE_TOLERANCE = 0.25; // seuil de la faute sur passe verticale / appel
 
 // Bride un coéquipier derrière la ligne de hors-jeu ; recul progressif (8 m/s max) si la ligne remonte
 function limitToOffside(curX, wantedX, cap, dt) {
@@ -883,7 +883,8 @@ export function doDirectPass(mate, isLob = false, manualLead = null) {
   game.kickOffWaiting = false; game.waveWaiting = false; game.pendingPass = null; game.throughPreview = null;
   if (!game.tuto.active) { game.state = 'WAVE_ATTACK'; game.setPieceType = 'KICKOFF'; hooks.onCornerReady(false); }
 
-  const strictOffside = !game.tuto.active && !isCorner && mate.x > offsideX + OFFSIDE_TOLERANCE && mate.x > game.ball.x + 1.5;
+  const isVerticalForward = mate.x - owner.x >= 10 && Math.abs(mate.y - owner.y) <= 14;
+  const strictOffside = !game.tuto.active && !isCorner && mate.x > offsideX + (isVerticalForward ? 0.15 : OFFSIDE_TOLERANCE) && mate.x > game.ball.x + (isVerticalForward ? 0.5 : 1.5);
   // Appel mal synchronisé : une passe en profondeur vers un joueur collé à la ligne a 12 % de risque de hors-jeu
   const mistimedRun = !game.tuto.active && !isCorner && isThroughPass && finalX > offsideX && mate.x > offsideX - 0.9 && mate.x > game.ball.x + 1.5 && Math.random() < 0.12;
   const isOffside = strictOffside || mistimedRun;
@@ -1018,8 +1019,8 @@ export function doShotFromSwipe(dx, dy, len) {
     const gkErr = (isUnmarkedShot && shotDist < 18) ? (Math.random() - 0.5) * 0.9 : 0;
     if (Math.abs(goalLineY) <= GOAL_HALF_W + 2.2) game.gkDiveY = clamp(goalLineY + gkErr, -GOAL_HALF_W + 0.3, GOAL_HALF_W - 0.3);
     else game.gkDiveY = clamp(goalLineY * 0.45, -GOAL_HALF_W + 0.35, GOAL_HALF_W - 0.35);
-    const baseDelay = (isUnmarkedShot && shotDist < 18) ? 0.16 : 0.105;
-    gk.diveDelay = game.tuto.active ? 0.24 : clamp(baseDelay - ((gk.stats.gk || 80) - 80) * 0.0022, 0.065, 0.22);
+    const baseDelay = (isUnmarkedShot && shotDist < 18) ? 0.135 : 0.10;
+    gk.diveDelay = game.tuto.active ? 0.24 : clamp(baseDelay - ((gk.stats.gk || 80) - 80) * 0.0022, 0.055, 0.19);
   }
   gk.diveTimer = 0.75;
   gk.diveDir = game.gkDiveY >= gk.y ? 1 : -1;
@@ -1197,7 +1198,7 @@ function finishCatch(receiver) {
   game.ball.trail = [];
   game.ball.ownerId = receiver.id; game.ball.ownerTeam = 'home';
   game.ball.mode = 'NONE'; game.ball.prevMode = 'NONE'; game.ball.pendingOffside = false;
-  receiver.graceTimer = 0.85; receiver.contactTimer = 0; receiver.stopped = false;
+  receiver.graceTimer = 0.42; receiver.contactTimer = 0; receiver.stopped = false;
   receiver.receivedAt = game.clockAnim;
   receiver.dribbleChain = 0; receiver.dribbleResetTimer = 0;
   if (!game.tuto.active && game.ball.passerId && game.ball.passerId !== receiver.id) {
@@ -1993,22 +1994,19 @@ export function step(dt) {
 
   if (!game.tuto.active && !game.shootout?.active) {
     game.elapsed += dt;
-    if (game.homeSquad.bench.length > 0 && game.half === 2 && (game.subsMade || 0) < 6) {
+    const maxSubs = game.maxSubs || 3;
+    if (game.homeSquad.bench.length > 0 && game.half === 2 && (game.subsMade || 0) < maxSubs) {
       const min = getMinute();
       const wave = game.subWave || 0;
       const tiredStarters = game.home.filter((p, idx) => idx > 0 && !p.hidden && !p.sentOff && p.stamina < 48);
       if (wave === 0 && (min >= 60 || (min >= 52 && tiredStarters.length >= 2))) {
         game.subWave = 1;
         game.quickSubPrompted = true;
-        const left = 6 - (game.subsMade || 0);
+        const left = maxSubs - (game.subsMade || 0);
         const label = min < 60 && tiredStarters.length >= 2
-          ? `⚠️ ${min}' · FATIGUE (${tiredStarters.length} joueurs) · VAGUE 1/2`
-          : `🔄 ${min}' · REMPLACEMENTS (Vague 1/2 · ${left} restants)`;
+          ? `⚠️ ${min}' · FATIGUE (${tiredStarters.length} joueurs) · ${left}/${maxSubs} rempl.`
+          : `🔄 ${min}' · REMPLACEMENTS (${left}/${maxSubs} restants)`;
         hooks.onQuickSubPrompt(label);
-      } else if (wave === 1 && (min >= 75 || (min >= 70 && tiredStarters.filter((p) => p.stamina < 44).length >= 2))) {
-        game.subWave = 2;
-        const left = 6 - (game.subsMade || 0);
-        hooks.onQuickSubPrompt(`🔄 ${min}' · 2e VAGUE DE REMPLACEMENTS (${left} restants)`);
       }
     }
     if (game.elapsed >= game.halfDuration) {
@@ -2521,8 +2519,8 @@ export function step(dt) {
           const closePen = shotDist < 14 ? 0.26 : (shotDist < 18 ? 0.12 : 0);
           const unmarkPen = game.ball.shotIsUnmarked ? 0.22 : 0;
           const powerPen = (game.ball.shotPower ?? 0.6) > 0.72 ? 0.26 : 0;
-          const rawReach = (game.tuto.active ? 1.35 : 1.68) + (gkStat - shotOff) * 0.008 - closePen - unmarkPen - powerPen;
-          const reach = clamp(rawReach, 1.02, 2.22);
+          const rawReach = (game.tuto.active ? 1.35 : 1.78) + (gkStat - shotOff) * 0.008 - closePen - unmarkPen - powerPen;
+          const reach = clamp(rawReach, 1.22, 2.26);
           if (Math.abs(game.ball.shotGoalLineY - gk.y) < reach) {
             if (!game.tuto.active && !game.shootout?.active) {
               game.matchStats.away.saves += 1;

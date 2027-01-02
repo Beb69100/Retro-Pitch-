@@ -323,16 +323,16 @@ export function buildCareerSquad(payload, side) {
       const natRole = i === 0 ? 'GK' : (p.naturalRole === 'GK' ? (ROLES[i] || 'MC') : (p.naturalRole || slotRole));
       return {
         ...createPlayerObj(p.name, p.num, p.ovr, slotRole, p.id, side, i, natRole),
-        stats: p.stats,
+        stats: p.stats ? { ...p.stats } : undefined,
         stamina: clamp(p.fit ?? 100, 35, 100),
-        trait: p.trait || null,
+        trait: p.trait && typeof p.trait === 'object' ? { ...p.trait } : (p.trait || null),
       };
     }),
     bench: payload.bench.map((p, i) => ({
       ...createPlayerObj(p.name, p.num, p.ovr, 'SUB', p.id, side, i, p.naturalRole || (p.stats?.gk >= 50 ? 'GK' : 'MC')),
-      stats: p.stats,
+      stats: p.stats ? { ...p.stats } : undefined,
       stamina: clamp(p.fit ?? 100, 35, 100),
-      trait: p.trait || null,
+      trait: p.trait && typeof p.trait === 'object' ? { ...p.trait } : (p.trait || null),
     })),
   };
 }

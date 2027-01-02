@@ -137,7 +137,8 @@ function applyQuickAutoSubs(mode) {
   const bench = game.homeSquad.bench;
   if (!bench.length) return;
 
-  const remainingTotal = Math.max(0, 6 - (game.subsMade || 0));
+  const maxSubs = game.maxSubs || 3;
+  const remainingTotal = Math.max(0, maxSubs - (game.subsMade || 0));
   const waveLimit = Math.min(3, remainingTotal);
   if (waveLimit <= 0) return;
 
@@ -231,7 +232,7 @@ function applyQuickAutoSubs(mode) {
 
   if (made > 0) {
     sfx.whistle(false);
-    const left = Math.max(0, 6 - (game.subsMade || 0));
+    const left = Math.max(0, (game.maxSubs || 3) - (game.subsMade || 0));
     showBanner(
       mode === 'ATT' ? 'CHANGEMENTS OFFENSIFS' : 'CHANGEMENTS DÉFENSIFS',
       `${made} entrant(s) ciblé(s) · ${left} changement(s) restant(s)`,
@@ -787,6 +788,12 @@ function syncSettingsUi() {
    ÉCRAN DES REMPLACEMENTS (VISUEL TERRAIN DESSINÉ + BANC HORIZONTAL)
    ========================================================================= */
 function doMatchSubSwap(pitchIdx, benchIdx) {
+  const maxSubs = game.maxSubs || 3;
+  if ((game.subsMade || 0) >= maxSubs) {
+    game.subPick = { pitchIdx: null, benchIdx: null };
+    renderTacticsDrawer();
+    return;
+  }
   const pOut = game.homeSquad.pitch[pitchIdx];
   const pIn = game.homeSquad.bench[benchIdx];
   if (!pOut || !pIn || pOut.sentOff) return;
@@ -795,12 +802,27 @@ function doMatchSubSwap(pitchIdx, benchIdx) {
   game.homeSquad.pitch[pitchIdx] = pIn;
   game.homeSquad.bench[benchIdx] = pOut;
   if (game.ball.ownerId === pOut.id) game.ball.ownerId = pIn.id;
+  game.subsMade = (game.subsMade || 0) + 1;
   game.subPick = { pitchIdx: null, benchIdx: null };
   renderTacticsDrawer();
 }
 
 function renderTacticsDrawer() {
-  document.getElementById('subsLeftBadge').textContent = `${game.homeSquad.bench.length} banc`;
+  const maxSubs = game.maxSubs || 3;
+  const subsMade = game.subsMade || 0;
+  const subsLeft = Math.max(0, maxSubs - subsMade);
+  const badgeEl = document.getElementById('subsLeftBadge');
+  if (badgeEl) {
+    badgeEl.textContent = subsLeft > 0 ? `${subsLeft}/${maxSubs} rempl. restants` : `${maxSubs}/${maxSubs} · LIMITE`;
+  }
+  const applyBtn = document.getElementById('applySubBtn');
+  if (applyBtn) {
+    const ready = subsLeft > 0 && game.subPick.pitchIdx !== null && game.subPick.benchIdx !== null;
+    applyBtn.disabled = !ready;
+    applyBtn.style.opacity = ready ? '1' : '0.5';
+    applyBtn.textContent = subsLeft > 0 ? 'Permuter sélection' : 'Limite atteinte (3/3)';
+  }
+
   const fRow = document.getElementById('drawerFormRow');
   fRow.innerHTML = '';
   FORMATIONS.forEach((f) => {
@@ -826,10 +848,17 @@ function renderTacticsDrawer() {
   const { homeKit } = resolveMatchKits(game.homeTeamId, game.awayTeamId);
   const shirt = homeKit?.shirt || '#1d4ed8';
   const numCol = homeKit?.num || '#ffffff';
+  const hintTxt = subsLeft <= 0
+    ? 'Limite de 3 remplacements atteinte pour ce match.'
+    : game.subPick.pitchIdx !== null
+      ? 'Titulaire sélectionné · touche maintenant un remplaçant ci-dessous.'
+      : game.subPick.benchIdx !== null
+        ? 'Remplaçant sélectionné · touche maintenant un titulaire sur le terrain.'
+        : `Touche un titulaire puis un remplaçant (${subsLeft} restant(s)) · ⚠️ = fatigue < 55 %`;
 
   subGrid.innerHTML = `
-    <div style="font-size:10px;color:#a8b7c4;margin-bottom:6px;">
-      Touche un titulaire puis un remplaçant pour effectuer le changement · ⚠️ = fatigue &lt; 55 %
+    <div style="font-size:10px;color:${subsLeft <= 0 ? '#fca5a5' : '#a8b7c4'};margin-bottom:6px;font-weight:700;">
+      ${hintTxt}
     </div>
     <div class="cr-pitch" style="max-height:320px;margin-bottom:8px;">
       <div class="cr-pitch-line-mid"></div>
@@ -843,13 +872,14 @@ function renderTacticsDrawer() {
         const stam = Math.round(p.stamina ?? 100);
         const fitCol = stam >= 72 ? 'good' : stam >= 55 ? 'warn' : 'low';
         const isGk = idx === 0;
+        const disabled = subsLeft <= 0 || Boolean(p.sentOff);
         const picked = game.subPick.pitchIdx === idx;
         return `
-          <div class="cr-node ${picked ? 'picked' : ''}" data-mpitch="${idx}" style="left:${leftPct}%;top:${topPct}%;">
+          <div class="cr-node ${picked ? 'picked' : ''} ${disabled ? 'disabled' : ''}" role="button" tabindex="0" data-mpitch="${idx}" style="left:${leftPct}%;top:${topPct}%;">
             <span class="cr-node-jersey" style="background:${isGk ? '#f59e0b' : shirt};color:${isGk ? '#111827' : numCol};">
               ${p.num}
               <span class="cr-node-ovr">${p.ovr}</span>
-              ${stam < 55 ? `<span class="cr-node-flag">⚠️</span>` : ''}
+              ${p.sentOff ? `<span class="cr-node-flag">🟥</span>` : (stam < 55 ? `<span class="cr-node-flag">⚠️</span>` : '')}
             </span>
             <span class="cr-node-name">${p.name}</span>
             <span class="cr-node-role">${slotLabel} · ${stam}%</span>
@@ -862,10 +892,11 @@ function renderTacticsDrawer() {
       ${game.homeSquad.bench.map((p, idx) => {
         const stam = Math.round(p.stamina ?? 100);
         const fitCol = stam >= 72 ? 'good' : stam >= 55 ? 'warn' : 'low';
+        const disabled = subsLeft <= 0;
         const picked = game.subPick.benchIdx === idx;
         const pos = p.naturalRole && p.naturalRole !== 'SUB' ? p.naturalRole : 'SUB';
         return `
-          <div class="cr-bench-card ${picked ? 'picked' : ''}" data-mbench="${idx}">
+          <div class="cr-bench-card ${picked ? 'picked' : ''} ${disabled ? 'disabled' : ''}" role="button" tabindex="0" data-mbench="${idx}">
             <div class="cr-bench-top">
               <span class="badge" style="font-size:9px;">${pos}</span>
               <span style="font-size:10px;font-weight:900;color:#fde047;">${p.ovr}</span>
@@ -879,28 +910,31 @@ function renderTacticsDrawer() {
     </div>
   `;
 
-  subGrid.querySelectorAll('[data-mpitch]').forEach((el) => {
-    el.onclick = () => {
-      const idx = Number(el.dataset.mpitch);
-      if (game.subPick.benchIdx !== null) {
-        doMatchSubSwap(idx, game.subPick.benchIdx);
-      } else {
+  // Délégation fiable : un clic sur n'importe quel sous-élément (maillot, nom, OVR) est toujours capté
+  subGrid.onclick = (e) => {
+    if (subsLeft <= 0) return;
+    const pitchEl = e.target.closest('[data-mpitch]');
+    if (pitchEl) {
+      const idx = Number(pitchEl.dataset.mpitch);
+      const p = game.homeSquad.pitch[idx];
+      if (!p || p.sentOff) return;
+      if (game.subPick.benchIdx !== null) doMatchSubSwap(idx, game.subPick.benchIdx);
+      else {
         game.subPick.pitchIdx = game.subPick.pitchIdx === idx ? null : idx;
         renderTacticsDrawer();
       }
-    };
-  });
-  subGrid.querySelectorAll('[data-mbench]').forEach((el) => {
-    el.onclick = () => {
-      const idx = Number(el.dataset.mbench);
-      if (game.subPick.pitchIdx !== null) {
-        doMatchSubSwap(game.subPick.pitchIdx, idx);
-      } else {
+      return;
+    }
+    const benchEl = e.target.closest('[data-mbench]');
+    if (benchEl) {
+      const idx = Number(benchEl.dataset.mbench);
+      if (game.subPick.pitchIdx !== null) doMatchSubSwap(game.subPick.pitchIdx, idx);
+      else {
         game.subPick.benchIdx = game.subPick.benchIdx === idx ? null : idx;
         renderTacticsDrawer();
       }
-    };
-  });
+    }
+  };
 }
 
 /* =========================================================================
